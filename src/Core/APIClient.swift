@@ -110,4 +110,135 @@ final class APIClient {
     func dump() async throws -> [String: Any] {
         J.dict(try await call("api/dump", method: "GET")) ?? [:]
     }
+
+    // MARK: - Sections (hub pages)
+
+    /// GET /api/settings/customization → {settings: {background_*, ...}}
+    func customization() async throws -> [String: Any] {
+        J.dict(try await call("api/settings/customization", method: "GET"))?["settings"] as? [String: Any] ?? [:]
+    }
+
+    /// POST /api/settings/customization — body {settings: {background_*...}}
+    func saveCustomization(_ settings: [String: Any]) async throws {
+        _ = try await call("api/settings/customization", method: "POST", body: ["settings": settings])
+    }
+
+    /// GET /api/websites — saved websites [{name, url, ...}].
+    func websites() async throws -> [[String: Any]] {
+        J.array(J.dict(try await call("api/websites/", method: "GET"))?["websites"])
+    }
+
+    /// POST /api/websites/add — returns the refreshed websites list.
+    @discardableResult
+    func websiteAdd(name: String, url: String) async throws -> [[String: Any]] {
+        J.array(J.dict(try await call("api/websites/add", method: "POST", body: ["name": name, "url": url]))?["websites"])
+    }
+
+    /// POST /api/websites/update {oldName, newName, newUrl}
+    @discardableResult
+    func websiteUpdate(oldName: String, newName: String, newUrl: String) async throws -> [[String: Any]] {
+        J.array(J.dict(try await call("api/websites/update", method: "POST",
+            body: ["oldName": oldName, "newName": newName, "newUrl": newUrl]))?["websites"])
+    }
+
+    func websiteDelete(name: String) async throws {
+        _ = try await call("api/websites/delete/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name)", method: "DELETE")
+    }
+
+    // MARK: - Files (MEGA via /api/files/*)
+
+    struct FileItem: Identifiable {
+        var id: String { path }
+        let name: String
+        let path: String
+        let size: Int
+        let modified: String
+        let isFolder: Bool
+    }
+
+    /// GET /api/files/list/<path> — directory listing {files, folders, path}.
+    func filesList(_ path: String = "") async throws -> (files: [FileItem], folders: [FileItem]) {
+        let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
+        let resp = J.dict(try await call("api/files/list/\(encoded)", method: "GET")) ?? [:]
+        func items(_ key: String, _ isFolder: Bool) -> [FileItem] {
+            J.array(resp[key]).map {
+                FileItem(name: J.str($0, "name"), path: J.str($0, "path"),
+                         size: J.int($0, "size"), modified: J.str($0, "modified"), isFolder: isFolder)
+            }
+        }
+        return (items("files", false), items("folders", true))
+    }
+
+    /// GET /api/files/read/<path> — public MEGA download URL.
+    func fileDownloadURL(_ path: String) async throws -> URL {
+        let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
+        let resp = J.dict(try await call("api/files/read/\(encoded)", method: "GET")) ?? [:]
+        guard let urlStr = J.optStr(resp, "url"), let url = URL(string: urlStr) else {
+            throw APIError.workerError(J.optStr(resp, "error") ?? "Fichier introuvable")
+        }
+        return url
+    }
+
+    func fileDelete(_ path: String) async throws {
+        let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
+        _ = try await call("api/files/delete/\(encoded)", method: "DELETE")
+    }
+
+    func fileRename(oldPath: String, newName: String) async throws {
+        _ = try await call("api/files/rename", body: ["oldPath": oldPath, "newName": newName])
+    }
+
+    // MARK: - AI (via /api/ai/*)
+
+    /// GET /api/ai/categories → {availableModels, categorizedModels}
+    func aiCategories() async throws -> [String: Any] {
+        J.dict(try await call("api/ai/categories", method: "GET")) ?? [:]
+    }
+
+    /// POST /api/ai/chat — {prompt, model, category, conversationId, ...}
+    /// Returns the assistant text and conversation identifiers.
+    func aiChat(prompt: String, model: String? = nil, category: String = "basic",
+                conversationId: String? = nil) async throws -> (text: String, conversationId: String?) {
+        var body: [String: Any] = ["prompt": prompt, "category": category]
+        if let model, !model.isEmpty { body["model"] = model }
+        if let conversationId { body["conversationId"] = conversationId }
+        let resp = J.dict(try await call("api/ai/chat", method: "POST", body: body)) ?? [:]
+        let result = J.dict(resp["result"]) ?? resp
+        let text = J.str(result, "response")
+        let convId = J.optStr(resp, "conversationId") ?? J.optStr(result, "conversationId")
+        return (text, convId)
+    }
+
+    /// GET /api/ai/conversations — chat history list.
+    func aiConversations() async throws -> [[String: Any]] {
+        let resp = J.dict(try await call("api/ai/conversations", method: "GET")) ?? [:]
+        return J.array(resp["conversations"]) + J.array(resp["items"]) + J.array(resp["history"])
+    }
+
+    /// GET /api/ai/conversations/<id> — full transcript.
+    func aiConversation(_ id: String) async throws -> [[String: Any]] {
+        let resp = J.dict(try await call("api/ai/conversations/\(id)", method: "GET")) ?? [:]
+        return J.array(resp["messages"]) + J.array(resp["conversation"])
+    }
+
+    // MARK: - Tools
+
+    /// GET /api/tools/calcul-history → history entries.
+    func calcHistory() async throws -> [[String: Any]] {
+        let resp = J.dict(try await call("api/tools/calcul-history", method: "GET")) ?? [:]
+        return J.array(resp["history"])
+    }
+
+    func calcHistoryAdd(calculation: String, result: String) async throws {
+        _ = try await call("api/tools/calcul-history", body: ["calculation": calculation, "result": result])
+    }
+
+    /// POST /api/tools/convert {type, value, from, to} → result
+    func convert(type: String, value: Double, from: String, to: String) async throws -> String {
+        let resp = J.dict(try await call("api/tools/convert",
+            body: ["type": type, "value": value, "from": from, "to": to])) ?? [:]
+        if let inner = J.dict(resp["result"]) { return J.str(inner, "result") }
+        if let s = resp["result"] as? String { return s }
+        return J.str(resp, "result")
+    }
 }

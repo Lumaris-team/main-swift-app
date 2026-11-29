@@ -115,7 +115,7 @@ final class WorkspaceStore: ObservableObject {
     // MARK: - Mutations
 
     func toggleDone(table: String, taskId: Int) async {
-        _ = try? await api.tasks("toggle", ["table": table, "task_id": taskId])
+        _ = try? await api.tasks("toggle", ["table": table, "task_id": taskId, "today": J.todayKey()])
         await loadAll()
     }
 

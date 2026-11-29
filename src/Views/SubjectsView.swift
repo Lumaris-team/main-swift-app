@@ -42,6 +42,7 @@ struct SubjectsView: View {
                 }
             }
             .navigationTitle("Matières")
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { newSubject = true } label: { Image(systemName: "plus") }

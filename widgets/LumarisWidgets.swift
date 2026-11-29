@@ -338,6 +338,434 @@ struct NextTestWidgetView: View {
     }
 }
 
+// MARK: - Payload helpers (JSON strings from ShortcutJSONStore)
+
+/// Small readers for the Shortcut JSON payloads — same data the App Intents
+/// use, so widgets can show schedule/grades/cancelled detail too.
+enum WP {
+    static func load(_ key: String) -> [String: Any]? {
+        guard let raw = ShortcutJSONStore.load(key),
+              let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        return obj
+    }
+    static func str(_ d: [String: Any], _ k: String) -> String {
+        if let s = d[k] as? String { return s }
+        if let n = d[k] as? NSNumber { return n.stringValue }
+        return ""
+    }
+    static func int(_ d: [String: Any], _ k: String) -> Int {
+        (d[k] as? NSNumber)?.intValue ?? Int(str(d, k)) ?? 0
+    }
+    static func array(_ d: [String: Any]?, _ k: String) -> [[String: Any]] {
+        (d?[k] as? [[String: Any]]) ?? []
+    }
+    static func todayCourses() -> [[String: Any]] { array(load("todayCourses"), "courses") }
+    static func cancelledCourses() -> [[String: Any]] { array(load("cancelledCourses"), "courses") }
+    static func newGrades() -> [[String: Any]] { array(load("newGrades"), "grades") }
+    static func allGrades() -> [[String: Any]] { array(load("allGrades"), "grades") }
+    static func averages() -> [String: Double] {
+        guard let a = load("averages") else { return [:] }
+        var out: [String: Double] = [:]
+        for (k, v) in a {
+            if let n = v as? NSNumber { out[k] = n.doubleValue }
+        }
+        return out
+    }
+    static func openTasks() -> [[String: Any]] { array(load("tasksOpen"), "tasks") }
+
+    /// "HH:mm"/"HH:mm:ss" → minutes since midnight (nil if unparsable).
+    static func minutes(_ s: String) -> Int? {
+        let parts = s.prefix(5).split(separator: ":")
+        guard parts.count >= 2, let h = Int(parts[0]), let m = Int(parts[1]) else { return nil }
+        return h * 60 + m
+    }
+
+    static func nowMinutes(_ date: Date = Date()) -> Int {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return (c.hour ?? 0) * 60 + (c.minute ?? 0)
+    }
+
+    /// First course still ongoing or next to start today.
+    static func nextCourse(_ courses: [[String: Any]], now: Int) -> (course: [String: Any], state: String, delta: Int)? {
+        var best: ([String: Any], String, Int)?
+        for c in courses {
+            guard let s = minutes(str(c, "start")), let e = minutes(str(c, "end")) else { continue }
+            if now >= s && now < e {
+                return (c, "En cours", e - now)
+            }
+            if s > now {
+                let d = s - now
+                if best == nil || d < best!.2 { best = (c, "Prochain", d) }
+            }
+        }
+        return best
+    }
+}
+
+private func courseLine(_ c: [String: Any]) -> String {
+    let subj = WP.str(c, "subject")
+    let hours = "\(WP.str(c, "start"))–\(WP.str(c, "end"))"
+    return "\(subj) \(hours)"
+}
+
+// MARK: - 7. Emploi du temps aujourd'hui
+
+struct ScheduleWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "ScheduleWidget", provider: SnapshotProvider()) { entry in
+            ScheduleWidgetView(entry: entry)
+                .containerBackground(widgetBG, for: .widget)
+        }
+        .configurationDisplayName("Emploi du temps")
+        .description("Les cours d'aujourd'hui, le cours en cours mis en avant.")
+        .supportedFamilies([.systemMedium, .systemLarge])
+    }
+}
+
+struct ScheduleWidgetView: View {
+    let entry: SnapshotEntry
+    @Environment(\.widgetFamily) var family
+
+    private var courses: [[String: Any]] { WP.todayCourses() }
+    private var now: Int { WP.nowMinutes(entry.date) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Emploi du temps", systemImage: "calendar").font(.caption2.weight(.semibold)).foregroundStyle(accent)
+                Spacer()
+                Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
+            }
+            if let next = WP.nextCourse(courses, now: now) {
+                HStack(spacing: 6) {
+                    Circle().fill(next.state == "En cours" ? .green : accent).frame(width: 7, height: 7)
+                    Text(next.state == "En cours" ? "EN COURS" : "PROCHAIN")
+                        .font(.caption2.weight(.bold)).foregroundStyle(next.state == "En cours" ? .green : accent)
+                    Text(courseLine(next.course)).font(.subheadline.weight(.semibold)).lineLimit(1)
+                }
+            }
+            let list = courses.prefix(family == .systemLarge ? 8 : 4)
+            ForEach(Array(list.enumerated()), id: \.offset) { _, c in
+                let s = WP.minutes(WP.str(c, "start")) ?? 0
+                let ongoing = now >= s && now < (WP.minutes(WP.str(c, "end")) ?? 0)
+                HStack(spacing: 6) {
+                    Text(WP.str(c, "start")).font(.caption2.monospacedDigit()).foregroundStyle(ongoing ? .green : .secondary).frame(width: 38, alignment: .leading)
+                    Text(WP.str(c, "subject")).font(.caption.weight(.medium)).lineLimit(1)
+                    Spacer(minLength: 0)
+                    let room = WP.str(c, "room")
+                    if !room.isEmpty { Text(room).font(.caption2).foregroundStyle(.tertiary).lineLimit(1) }
+                }
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(ongoing ? Color.green.opacity(0.15) : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            if courses.isEmpty {
+                EmptyHint(text: "Aucun cours aujourd'hui")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+    }
+}
+
+// MARK: - 8. Prochain cours (small)
+
+struct NextCourseWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "NextCourseWidget", provider: SnapshotProvider()) { entry in
+            NextCourseWidgetView(entry: entry)
+                .containerBackground(widgetBG, for: .widget)
+        }
+        .configurationDisplayName("Prochain cours")
+        .description("Le prochain cours d'aujourd'hui avec compte à rebours.")
+        .supportedFamilies([.systemSmall])
+    }
+}
+
+struct NextCourseWidgetView: View {
+    let entry: SnapshotEntry
+
+    var body: some View {
+        let courses = WP.todayCourses()
+        let now = WP.nowMinutes(entry.date)
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Prochain cours", systemImage: "clock").font(.caption2.weight(.semibold)).foregroundStyle(accent)
+            if let next = WP.nextCourse(courses, now: now) {
+                let mins = next.delta
+                Text(next.state == "En cours" ? "En cours" : "Dans \(mins) min")
+                    .font(.title3.weight(.bold)).foregroundStyle(next.state == "En cours" ? .green : accent)
+                Text(WP.str(next.course, "subject")).font(.headline).lineLimit(2)
+                Text("\(WP.str(next.course, "start"))–\(WP.str(next.course, "end"))")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(courses.isEmpty ? "Aucun cours" : "Journée terminée")
+                    .font(.headline).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
+        }
+        .padding(14)
+    }
+}
+
+// MARK: - 9. Cours annulés
+
+struct CancelledWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "CancelledWidget", provider: SnapshotProvider()) { entry in
+            CancelledWidgetView(entry: entry)
+                .containerBackground(widgetBG, for: .widget)
+        }
+        .configurationDisplayName("Cours annulés")
+        .description("Les cours annulés des semaines A et B.")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct CancelledWidgetView: View {
+    let entry: SnapshotEntry
+    @Environment(\.widgetFamily) var family
+
+    private var courses: [[String: Any]] { WP.cancelledCourses() }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Annulés", systemImage: "xmark.circle.fill").font(.caption2.weight(.semibold)).foregroundStyle(.red)
+                Spacer()
+                Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
+            }
+            BigStat(value: "\(courses.count)", label: "cours annulé\(courses.count > 1 ? "s" : "")", color: .red)
+            if family == .systemMedium {
+                ForEach(Array(courses.prefix(3).enumerated()), id: \.offset) { _, c in
+                    HStack(spacing: 6) {
+                        Text("\(WP.str(c, "week"))·\(WP.str(c, "day").capitalized)")
+                            .font(.caption2.weight(.bold)).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
+                        Text(WP.str(c, "subject")).font(.caption.weight(.medium)).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text("\(WP.str(c, "start"))–\(WP.str(c, "end"))").font(.caption2).foregroundStyle(.tertiary)
+                    }
+                }
+            } else if let first = courses.first {
+                Text("\(WP.str(first, "day").capitalized) \(WP.str(first, "week")) : \(WP.str(first, "subject"))")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+    }
+}
+
+// MARK: - 10. Nouvelles notes
+
+struct NewGradesWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "NewGradesWidget", provider: SnapshotProvider()) { entry in
+            NewGradesWidgetView(entry: entry)
+                .containerBackground(widgetBG, for: .widget)
+        }
+        .configurationDisplayName("Nouvelles notes")
+        .description("Les notes apparues depuis la dernière synchronisation.")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct NewGradesWidgetView: View {
+    let entry: SnapshotEntry
+    @Environment(\.widgetFamily) var family
+
+    private var grades: [[String: Any]] { WP.newGrades() }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Nouvelles notes", systemImage: "star.fill").font(.caption2.weight(.semibold)).foregroundStyle(.yellow)
+                Spacer()
+                Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
+            }
+            BigStat(value: "\(grades.count)", label: "nouvelle\(grades.count > 1 ? "s" : "")", color: .yellow)
+            if family == .systemMedium {
+                ForEach(Array(grades.prefix(3).enumerated()), id: \.offset) { _, g in
+                    HStack(spacing: 6) {
+                        Text(WP.str(g, "subject")).font(.caption.weight(.medium)).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(WP.str(g, "value20")).font(.caption.weight(.bold).monospacedDigit())
+                    }
+                }
+            } else if let g = grades.first {
+                Text("\(WP.str(g, "subject")) — \(WP.str(g, "value20"))")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+    }
+}
+
+// MARK: - 11. Moyennes par période
+
+struct AveragesWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "AveragesWidget", provider: SnapshotProvider()) { entry in
+            AveragesWidgetView(entry: entry)
+                .containerBackground(widgetBG, for: .widget)
+        }
+        .configurationDisplayName("Moyennes")
+        .description("Moyennes par période : trimestres, examen blanc, année.")
+        .supportedFamilies([.systemMedium, .systemLarge])
+    }
+}
+
+struct AveragesWidgetView: View {
+    let entry: SnapshotEntry
+    private let order = ["trimestre1", "trimestre2", "trimestre3", "examen_blanc", "annee"]
+    private let labels = ["trimestre1": "T1", "trimestre2": "T2", "trimestre3": "T3", "examen_blanc": "EB", "annee": "Année"]
+
+    var body: some View {
+        let avgs = WP.averages()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Moyennes", systemImage: "chart.bar.fill").font(.caption2.weight(.semibold)).foregroundStyle(.green)
+                Spacer()
+                Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
+            }
+            let shown = order.filter { (avgs[$0] ?? 0) > 0 }
+            if shown.isEmpty {
+                EmptyHint(text: "Aucune moyenne")
+            } else {
+                ForEach(shown, id: \.self) { k in
+                    let v = avgs[k] ?? 0
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(labels[k] ?? k).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            Spacer()
+                            Text(String(format: "%.2f", v)).font(.caption.weight(.bold).monospacedDigit()).foregroundStyle(.green)
+                        }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.12)).frame(height: 5)
+                                RoundedRectangle(cornerRadius: 3).fill(Color.green)
+                                    .frame(width: geo.size.width * min(v / 20, 1), height: 5)
+                            }
+                        }
+                        .frame(height: 5)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+    }
+}
+
+// MARK: - 12. Tâches en retard
+
+struct OverdueWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "OverdueWidget", provider: SnapshotProvider()) { entry in
+            OverdueWidgetView(entry: entry)
+                .containerBackground(widgetBG, for: .widget)
+        }
+        .configurationDisplayName("Tâches en retard")
+        .description("Les tâches dont l'échéance est dépassée.")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct OverdueWidgetView: View {
+    let entry: SnapshotEntry
+    @Environment(\.widgetFamily) var family
+
+    /// Tasks whose remind_date is strictly before today.
+    private var overdue: [[String: Any]] {
+        let today = Calendar.current.startOfDay(for: entry.date)
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.timeZone = .current
+        let todayStr = df.string(from: today)
+        return WP.openTasks().filter { WP.str($0, "date") < todayStr }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("En retard", systemImage: "exclamationmark.triangle.fill").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
+                Spacer()
+                Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
+            }
+            BigStat(value: "\(overdue.count)", label: "tâche\(overdue.count > 1 ? "s" : "") en retard", color: .orange)
+            if family == .systemMedium {
+                ForEach(Array(overdue.prefix(3).enumerated()), id: \.offset) { _, t in
+                    HStack(spacing: 6) {
+                        Text(WP.str(t, "date")).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
+                        Text(WP.str(t, "title")).font(.caption.weight(.medium)).lineLimit(1)
+                    }
+                }
+            } else if let t = overdue.first {
+                Text(WP.str(t, "title")).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+    }
+}
+
+// MARK: - 13. Tableau de bord (large / extraLarge)
+
+struct DashboardWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "DashboardWidget", provider: SnapshotProvider()) { entry in
+            DashboardWidgetView(entry: entry)
+                .containerBackground(widgetBG, for: .widget)
+        }
+        .configurationDisplayName("Tableau de bord")
+        .description("Vue d'ensemble : tâches, cours, notes, devoirs et prochain test.")
+        .supportedFamilies([.systemLarge, .systemExtraLarge])
+    }
+}
+
+struct DashboardWidgetView: View {
+    let entry: SnapshotEntry
+    var snap: WidgetSnapshot? { entry.snapshot }
+
+    private var courses: [[String: Any]] { WP.todayCourses() }
+    private var newGrades: [[String: Any]] { WP.newGrades() }
+
+    var body: some View {
+        let now = WP.nowMinutes(entry.date)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Tableau de bord", systemImage: "square.grid.2x2.fill").font(.caption2.weight(.bold)).foregroundStyle(accent)
+                Spacer()
+                Text(freshnessText(snap)).font(.caption2).foregroundStyle(.tertiary)
+            }
+            HStack(alignment: .top, spacing: 18) {
+                BigStat(value: "\(snap?.tasksDueToday ?? 0)", label: "tâches aujourd'hui")
+                BigStat(value: "\(courses.count)", label: "cours aujourd'hui", color: .orange)
+                BigStat(value: "\(newGrades.count)", label: "nouvelles notes", color: .yellow)
+                BigStat(value: "\(snap?.cardsDue ?? 0)", label: "cartes dues", color: violet)
+                if let avg = snap?.average {
+                    BigStat(value: String(format: "%.1f", avg), label: "moyenne", color: .green)
+                }
+            }
+            if let next = WP.nextCourse(courses, now: now) {
+                Label("\(next.state == "En cours" ? "En cours" : "Prochain") : \(WP.str(next.course, "subject")) \(WP.str(next.course, "start"))–\(WP.str(next.course, "end"))",
+                      systemImage: "clock.fill")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.orange).lineLimit(1)
+            }
+            if let t = snap?.nextTestTitle, !t.isEmpty {
+                Label("Test J+\(snap?.nextTestDays ?? 0) : \(t)", systemImage: "flag.checkered")
+                    .font(.caption2).foregroundStyle(.pink).lineLimit(1)
+            }
+            if let items = snap?.taskItems, !items.isEmpty {
+                ForEach(items.prefix(4), id: \.title) { ItemRow(item: $0) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+    }
+}
+
 // MARK: - Bundle
 
 @main
@@ -349,5 +777,12 @@ struct LumarisWidgetBundle: WidgetBundle {
         FlashcardsWidget()
         HomeworkWidget()
         NextTestWidget()
+        ScheduleWidget()
+        NextCourseWidget()
+        CancelledWidget()
+        NewGradesWidget()
+        AveragesWidget()
+        OverdueWidget()
+        DashboardWidget()
     }
 }

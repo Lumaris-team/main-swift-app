@@ -56,6 +56,33 @@ enum J {
         return sqlite.date(from: s)
     }
 
+
+    /// Repeat rows (repeat_tasks / repeat_events) have no is_done column:
+    /// done state is tracked per occurrence in done_dates, and next_date
+    /// points at the nearest pending occurrence. A repeat row counts as done
+    /// only when no occurrence remains.
+    static func rowDone(_ row: [String: Any], _ table: String) -> Bool {
+        table.contains("repeat") ? str(row, "next_date").isEmpty : bool(row, "is_done")
+    }
+
+    /// Display/sort date for a row: repeat rows surface their next pending
+    /// occurrence rather than the (possibly old) remind_date anchor.
+    static func rowDate(_ row: [String: Any], _ table: String) -> Date? {
+        if table.contains("repeat"), let s = optStr(row, "next_date") {
+            return date(["v": s], "v")
+        }
+        return date(row, "remind_date")
+    }
+
+    /// Local "YYYY-MM-DD" — sent with task toggles so the backend resolves
+    /// recurring occurrences against the user's day, not UTC.
+    static func todayKey() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f.string(from: Date())
+    }
+
     static func fmtDate(_ d: Date?) -> String {
         guard let d else { return "—" }
         let f = DateFormatter()
@@ -63,6 +90,15 @@ enum J {
         f.timeStyle = .none
         f.locale = Locale(identifier: "fr_FR")
         return f.string(from: d)
+    }
+
+    /// Estimated work time stored in minutes (may exceed 60).
+    static func fmtDuration(_ minutes: Int) -> String {
+        guard minutes > 0 else { return "" }
+        let h = minutes / 60, m = minutes % 60
+        if h > 0 && m > 0 { return "\(h)h\(String(format: "%02d", m))" }
+        if h > 0 { return "\(h)h" }
+        return "\(m) min"
     }
 
     static func fmtDateTime(_ d: Date?) -> String {

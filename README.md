@@ -1,9 +1,18 @@
-# Lumaris — iOS app
+# Lumaris — apps Apple (iOS · watchOS · macOS)
 
 Application iPhone native (SwiftUI) du workspace Lumaris : authentification,
 tâches / événements / récurrentes, matières & chapitres, et emploi du temps
 ÉcoleDirecte. Backend = les workers Cloudflare existants, aucun backend
 propre à ce repo.
+
+## Projets
+
+| Dossier | Plateforme | Contenu |
+|---|---|---|
+| `Lumaris.xcodeproj` | iOS 17+ | App complète + widgets iOS (`src/`, `widgets/`, `Shared/`) |
+| `watchos/LumarisWatch.xcodeproj` | watchOS 10+ | App simplifiée (login, listes) + widgets Smart Stack / complications (`watch/`, `watchwidgets/`) |
+| `macos/LumarisMac.xcodeproj` | macOS 14+ | App complète (sidebar, menus ⌘N/⌘R, Settings) + widgets bureau/Notification Center (`mac/`, `macwidgets/`) |
+| `SharedCore/` | toutes | Code plateforme-neutre partagé par watchOS et macOS (Config, JSON, Keychain, Auth, APIClient, WorkspaceStore, WidgetSync…) |
 
 ## Stack
 
