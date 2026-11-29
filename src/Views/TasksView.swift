@@ -15,8 +15,6 @@ struct TasksView: View {
 
     private typealias Entry = (table: String, row: [String: Any])
 
-    private let filters = ["Aujourd'hui", "Toutes", "Corbeille"]
-
     private let groupOptions: [(String, String)] = [
         ("due", "Échéance"), ("subject", "Matière"), ("priority", "Priorité"),
         ("label", "Étiquette"), ("type", "Type"), ("path", "Dossier"), ("none", "Aucun"),
@@ -229,37 +227,14 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                PillPicker(options: filters, selection: $filter, accent: store.theme.accent)
-                    .padding(.horizontal)
-                    .padding(.vertical, 10)
-
-                // Search + quick-add on a single compact row
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        TextField("Rechercher…", text: $query)
-                            .font(.subheadline)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .liquidGlass()
-
-                    Button { editingNew = true } label: {
-                        Image(systemName: "plus")
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(store.theme.accent)
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
+                Picker("Filtre", selection: $filter) {
+                    Text("Aujourd'hui").tag(0)
+                    Text("Toutes").tag(1)
+                    Text("Corbeille").tag(2)
                 }
+                .pickerStyle(.segmented)
                 .padding(.horizontal)
-                .padding(.bottom, 8)
+                .padding(.vertical, 10)
 
                 // Group / sort controls
                 HStack(spacing: 8) {
@@ -306,8 +281,13 @@ struct TasksView: View {
                     }
                 }
             }
-            .navigationTitle("Tâches")
             .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { editingNew = true } label: { Image(systemName: "plus") }
+                }
+            }
+            .searchable(text: $query, placement: .automatic)
             .refreshable { await store.loadAll() }
             .sheet(item: Binding(
                 get: { selected.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) } },

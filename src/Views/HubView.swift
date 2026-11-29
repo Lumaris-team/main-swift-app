@@ -45,7 +45,6 @@ struct HubView: View {
                 }
                 .padding()
             }
-            .navigationTitle("Tout")
             .toolbarBackground(.hidden, for: .navigationBar)
         }
     }
