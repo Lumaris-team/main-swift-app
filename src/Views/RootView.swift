@@ -33,6 +33,9 @@ struct WorkspaceTabs: View {
                     TimetableView(store: store)
                         .tabItem { Label("Planning", systemImage: "calendar") }
                         .tag(2)
+                    HubView(store: store)
+                        .tabItem { Label("Tout", systemImage: "square.grid.2x2") }
+                        .tag(3)
                 }
                 .tint(store.theme.accent)
                 .font(store.theme.font)
@@ -42,6 +45,8 @@ struct WorkspaceTabs: View {
                     await store.loadAll()
                     // Force a fresh widget snapshot on every app launch.
                     Task { await WidgetSync.refresh(store: store, force: true) }
+                    // Register the APNs token so the cron can push new grades.
+                    PushManager.shared.bind(api: store.api)
                 }
             } else {
                 ProgressView()

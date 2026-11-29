@@ -17,7 +17,7 @@ struct TaskDetailView: View {
                         Text(J.str(row, "title").isEmpty ? "Sans titre" : J.str(row, "title"))
                             .font(.title3.weight(.semibold))
                         Spacer()
-                        if J.bool(row, "is_done") {
+                        if J.rowDone(row, table) {
                             Label("Fait", systemImage: "checkmark.circle.fill")
                                 .foregroundStyle(.green)
                                 .font(.caption)
@@ -26,9 +26,13 @@ struct TaskDetailView: View {
                 }
 
                 Section("Échéance") {
-                    LabeledContent("Date", value: J.fmtDateTime(J.date(row, "remind_date")))
+                    LabeledContent("Date", value: J.fmtDateTime(J.rowDate(row, table)))
                     if !J.str(row, "frequency").isEmpty {
                         LabeledContent("Fréquence", value: freqLabel(J.str(row, "frequency")))
+                    }
+                    let dur = J.fmtDuration(J.int(row, "duration"))
+                    if !dur.isEmpty {
+                        LabeledContent("Durée estimée", value: dur)
                     }
                 }
 
@@ -69,7 +73,7 @@ struct TaskDetailView: View {
                         Button {
                             Task { await store.toggleDone(table: table, taskId: J.int(row, "task_id")) }
                         } label: {
-                            Image(systemName: J.bool(row, "is_done") ? "circle" : "checkmark.circle")
+                            Image(systemName: J.rowDone(row, table) ? "circle" : "checkmark.circle")
                         }
                         Button("Modifier") { editing = true }
                     }
@@ -117,6 +121,8 @@ struct TaskEditorView: View {
     @State private var labelId = 0
     @State private var linkedAction = ""
     @State private var frequency = ""
+    @State private var durHours = 0
+    @State private var durMinutes = 0
     @State private var busy = false
     @State private var error: String?
 
@@ -149,7 +155,9 @@ struct TaskEditorView: View {
                     TextField("Titre", text: $title)
                     TextField("Détails", text: $bodyText, axis: .vertical)
                         .lineLimit(3...6)
-                    Toggle("Terminée", isOn: $isDone)
+                    if !table.contains("repeat") {
+                        Toggle("Terminée", isOn: $isDone)
+                    }
                     Toggle("Devoir", isOn: $isHomework)
                     Toggle("Notifications push", isOn: $pushTasks)
                 }
@@ -163,6 +171,8 @@ struct TaskEditorView: View {
                     Picker("Fréquence", selection: $frequency) {
                         ForEach(freqOptions, id: \.0) { Text($1).tag($0) }
                     }
+                    Stepper("Durée : \(durHours) h", value: $durHours, in: 0...99)
+                    Stepper("Durée : \(durMinutes) min", value: $durMinutes, in: 0...59)
                 }
 
                 Section("Organisation") {
@@ -240,7 +250,7 @@ struct TaskEditorView: View {
         title = J.str(row, "title")
         bodyText = J.str(row, "text_body")
         comments = J.str(row, "comments")
-        isDone = J.bool(row, "is_done")
+        isDone = J.rowDone(row, table)
         isHomework = J.bool(row, "is_homework")
         pushTasks = J.bool(row, "push_tasks")
         remind = J.bool(row, "remind")
@@ -257,6 +267,9 @@ struct TaskEditorView: View {
             hasDate = true
             remindDate = d
         }
+        let total = J.int(row, "duration")
+        durHours = total / 60
+        durMinutes = total % 60
     }
 
     private func fields() -> [String: Any] {
@@ -277,6 +290,7 @@ struct TaskEditorView: View {
             "labels_id": labelId,
             "linked_action": linkedAction,
             "frequency": frequency,
+            "duration": durHours * 60 + durMinutes,
         ]
         if hasDate {
             let iso = ISO8601DateFormatter()

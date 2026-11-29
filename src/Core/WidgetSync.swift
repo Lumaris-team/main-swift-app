@@ -28,10 +28,10 @@ enum WidgetSync {
         var today = 0
         let cal = Calendar.current
         for table in ["tasks", "repeat_tasks"] {
-            for row in store.tables[table] ?? [] where !J.bool(row, "is_done") {
+            for row in store.tables[table] ?? [] where !J.rowDone(row, table) {
                 let title = J.str(row, "title")
                 guard !title.isEmpty else { continue }
-                let d = J.date(row, "remind_date")
+                let d = J.rowDate(row, table)
                 let subject = store.subjectName(J.int(row, "subject_id"))
                 open.append((title, d, subject))
                 if let d, cal.isDateInToday(d) { today += 1 }

@@ -1,0 +1,459 @@
+import SwiftUI
+
+/// Tasks tab — mirrors the web workspace: pill filter (Aujourd'hui / Toutes
+/// grouped by day / Corbeille), attribute grouping + sorting, search,
+/// swipe to done/trash, detail sheet.
+struct TasksView: View {
+    @ObservedObject var store: WorkspaceStore
+    @State private var filter = 1 // 0 aujourd'hui, 1 toutes, 2 corbeille
+    @State private var query = ""
+    @State private var selected: (table: String, row: [String: Any])?
+    @State private var editingNew = false
+    @AppStorage("taskGroupBy") private var groupBy = "due"
+    @AppStorage("taskSortBy") private var sortBy = "date"
+    @AppStorage("taskSortDir") private var sortDir = 1 // 1 asc, -1 desc
+
+    private typealias Entry = (table: String, row: [String: Any])
+
+    private let filters = ["Aujourd'hui", "Toutes", "Corbeille"]
+
+    private let groupOptions: [(String, String)] = [
+        ("due", "Échéance"), ("subject", "Matière"), ("priority", "Priorité"),
+        ("label", "Étiquette"), ("type", "Type"), ("path", "Dossier"), ("none", "Aucun"),
+    ]
+    private let sortOptions: [(String, String)] = [
+        ("date", "Date"), ("priority", "Priorité"), ("title", "Titre"), ("recent", "Récent"),
+    ]
+    private let sortDefaultDir: [String: Int] = ["date": 1, "priority": -1, "title": 1, "recent": -1]
+
+    private var allEntries: [Entry] { store.allRows() }
+
+    private var trashEntries: [Entry] {
+        ["trash_tasks", "trash_events"].flatMap { t in
+            (store.tables[t] ?? []).map { (t, $0) }
+        }
+    }
+
+    private func matches(_ e: Entry) -> Bool {
+        guard !query.isEmpty else { return true }
+        let q = query.lowercased()
+        return J.str(e.row, "title").lowercased().contains(q)
+            || J.str(e.row, "text_body").lowercased().contains(q)
+    }
+
+    private func isToday(_ e: Entry) -> Bool {
+        guard let d = J.rowDate(e.row, e.table) else { return false }
+        return Calendar.current.isDateInToday(d)
+    }
+
+    // MARK: - Grouping
+
+    private struct Group {
+        var title: String
+        var color: String
+        var rows: [Entry]
+    }
+
+    private var visibleEntries: [Entry] {
+        switch filter {
+        case 0: return allEntries.filter { isToday($0) && matches($0) }
+        case 2: return trashEntries.filter(matches)
+        default: return allEntries.filter(matches)
+        }
+    }
+
+    private func lookup(_ key: String, idKey: String, id: Int, fallback: String) -> (name: String, color: String) {
+        guard id > 0 else { return ("", "") }
+        guard let o = store.lookupOptions(key, idKey: idKey).first(where: { $0.id == id }) else {
+            return (fallback, "")
+        }
+        return (o.name.isEmpty ? fallback : o.name, o.color)
+    }
+
+    private func folderName(_ path: String) -> String {
+        guard path != "/", !path.isEmpty else { return "Racine" }
+        return (store.meta["folders"] ?? []).first { J.str($0, "path") == path }
+            .map { J.str($0, "name").isEmpty ? path : J.str($0, "name") } ?? path
+    }
+
+    /// Bucket key for the "Échéance" grouping — same buckets as the web
+    /// (overdue / today / this week / later / no date / done).
+    private func dueBucket(_ e: Entry) -> String {
+        if J.rowDone(e.row, e.table) { return "done" }
+        guard let d = J.rowDate(e.row, e.table) else { return "nodate" }
+        let cal = Calendar.current
+        let startToday = cal.startOfDay(for: Date())
+        let startTomorrow = cal.date(byAdding: .day, value: 1, to: startToday)!
+        let startWeek = cal.date(byAdding: .day, value: 7, to: startToday)!
+        if d < startToday { return "overdue" }
+        if d < startTomorrow { return "today" }
+        if d < startWeek { return "week" }
+        return "later"
+    }
+
+    private let dueOrder = ["overdue", "today", "week", "later", "nodate", "done"]
+    private let dueTitles = [
+        "overdue": "En retard", "today": "Aujourd'hui", "week": "Cette semaine",
+        "later": "Plus tard", "nodate": "Sans date", "done": "Terminées",
+    ]
+
+    /// (key, title, color) for attribute grouping modes.
+    private func attrGroup(_ e: Entry) -> (key: String, title: String, color: String) {
+        let row = e.row
+        switch groupBy {
+        case "subject":
+            let id = J.int(row, "subject_id")
+            return ("s\(id)", id > 0 ? store.subjectName(id) : "Sans matière", "")
+        case "priority":
+            let o = lookup("priorities", idKey: "priority_id", id: J.int(row, "priority_id"), fallback: "")
+            return ("p\(J.int(row, "priority_id"))",
+                    o.name.isEmpty ? (J.int(row, "priority_id") > 0 ? "Priorité \(J.int(row, "priority_id"))" : "Sans priorité") : o.name,
+                    o.color)
+        case "label":
+            let id = J.int(row, "labels_id")
+            let o = lookup("labels", idKey: "label_id", id: id, fallback: "")
+            return ("l\(id)", o.name.isEmpty ? (id > 0 ? "Étiquette \(id)" : "Sans étiquette") : o.name, o.color)
+        case "type":
+            let id = J.int(row, "type_id")
+            let o = lookup("types", idKey: "type_id", id: id, fallback: "")
+            return ("t\(id)", o.name.isEmpty ? (id > 0 ? "Type \(id)" : "Sans type") : o.name, o.color)
+        case "path":
+            let p = J.str(row, "path")
+            return ("d\(p)", folderName(p.isEmpty ? "/" : p), "")
+        default:
+            return ("", "", "")
+        }
+    }
+
+    private var groups: [Group] {
+        let entries = visibleEntries
+        guard !entries.isEmpty else { return [] }
+
+        var result: [Group]
+
+        if groupBy == "none" {
+            result = [Group(title: "", color: "", rows: sortRows(entries))]
+        } else if ["subject", "priority", "label", "type", "path"].contains(groupBy) {
+            var buckets: [String: Group] = [:]
+            var order: [String] = []
+            for e in entries {
+                let g = attrGroup(e)
+                if buckets[g.key] == nil {
+                    buckets[g.key] = Group(title: g.title, color: g.color, rows: [])
+                    order.append(g.key)
+                }
+                buckets[g.key]!.rows.append(e)
+            }
+            result = order.compactMap { buckets[$0] }
+                .sorted {
+                    let aEmpty = $0.title.hasPrefix("Sans") || $0.title == "Racine"
+                    let bEmpty = $1.title.hasPrefix("Sans") || $1.title == "Racine"
+                    if aEmpty != bEmpty { return !aEmpty }
+                    return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+                }
+                .map { Group(title: $0.title, color: $0.color, rows: sortRows($0.rows)) }
+        } else if filter == 1 {
+            // « Toutes » + échéance → sections par jour (comportement d'origine)
+            result = dayGroups(entries)
+        } else {
+            // Échéance hors « Toutes » → buckets retard/aujourd'hui/semaine/…
+            var buckets: [String: [Entry]] = [:]
+            for e in entries { buckets[dueBucket(e), default: []].append(e) }
+            result = dueOrder.compactMap { k in
+                buckets[k].map { Group(title: dueTitles[k] ?? k, color: "", rows: sortRows($0)) }
+            }
+        }
+        return result
+    }
+
+    /// « Toutes » day sections — chronological buckets, "Sans date" last.
+    private func dayGroups(_ entries: [Entry]) -> [Group] {
+        let cal = Calendar.current
+        var buckets: [Date: [Entry]] = [:]
+        var undated: [Entry] = []
+        for e in entries {
+            if let d = J.rowDate(e.row, e.table) {
+                buckets[cal.startOfDay(for: d), default: []].append(e)
+            } else {
+                undated.append(e)
+            }
+        }
+        func title(for day: Date) -> String {
+            if cal.isDateInToday(day) { return "Aujourd'hui" }
+            if cal.isDateInTomorrow(day) { return "Demain" }
+            let f = DateFormatter(); f.locale = Locale(identifier: "fr_FR")
+            f.dateFormat = "EEEE d MMMM"
+            return f.string(from: day).capitalized
+        }
+        var groups = buckets.keys.sorted().map { day in
+            Group(title: title(for: day), color: "", rows: sortRows(buckets[day]!))
+        }
+        if !undated.isEmpty { groups.append(Group(title: "Sans date", color: "", rows: sortRows(undated))) }
+        return groups
+    }
+
+    // MARK: - Sorting
+
+    private func sortKey(_ e: Entry) -> Date? {
+        J.rowDate(e.row, e.table)
+    }
+
+    private func compare(_ a: Entry, _ b: Entry) -> Bool {
+        let ra = a.row, rb = b.row
+        var c = 0
+        switch sortBy {
+        case "priority":
+            c = J.int(ra, "priority_id") - J.int(rb, "priority_id")
+        case "title":
+            c = J.str(ra, "title").localizedCaseInsensitiveCompare(J.str(rb, "title")) == .orderedAscending ? -1
+              : J.str(ra, "title").localizedCaseInsensitiveCompare(J.str(rb, "title")) == .orderedDescending ? 1 : 0
+        case "recent":
+            c = J.int(ra, "task_id") - J.int(rb, "task_id")
+        default: // date — sans date toujours à la fin
+            let da = sortKey(a), db = sortKey(b)
+            if da == nil && db == nil { c = 0 }
+            else if da == nil { return false }
+            else if db == nil { return true }
+            else { c = da!.timeIntervalSince(db!) < 0 ? -1 : da == db ? 0 : 1 }
+        }
+        if c == 0 { c = J.int(ra, "task_id") - J.int(rb, "task_id") }
+        return sortDir == 1 ? c < 0 : c > 0
+    }
+
+    private func sortRows(_ rows: [Entry]) -> [Entry] {
+        rows.sorted(by: compare)
+    }
+
+    // MARK: - Body
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                PillPicker(options: filters, selection: $filter, accent: store.theme.accent)
+                    .padding(.horizontal)
+                    .padding(.vertical, 10)
+
+                // Search + quick-add on a single compact row
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        TextField("Rechercher…", text: $query)
+                            .font(.subheadline)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .liquidGlass()
+
+                    Button { editingNew = true } label: {
+                        Image(systemName: "plus")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(store.theme.accent)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 8)
+
+                // Group / sort controls
+                HStack(spacing: 8) {
+                    groupMenu
+                    sortMenu
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 8)
+
+                List {
+                    ForEach(groups.indices, id: \.self) { gi in
+                        let group = groups[gi]
+                        if !group.title.isEmpty {
+                            Section {
+                                ForEach(group.rows.indices, id: \.self) { i in
+                                    taskRow(group.rows[i])
+                                }
+                            } header: {
+                                HStack(spacing: 6) {
+                                    if !group.color.isEmpty, let c = AppTheme.hex(group.color) {
+                                        Circle().fill(c).frame(width: 8, height: 8)
+                                    }
+                                    Text(group.title)
+                                    Text("\(group.rows.count)")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        } else {
+                            ForEach(group.rows.indices, id: \.self) { i in
+                                taskRow(group.rows[i])
+                            }
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .overlay {
+                    if groups.isEmpty && !store.isLoading {
+                        ContentUnavailableView(
+                            "Rien ici",
+                            systemImage: "tray",
+                            description: Text(query.isEmpty ? "Aucune tâche dans cette vue." : "Aucun résultat pour « \(query) ».")
+                        )
+                    }
+                }
+            }
+            .navigationTitle("Tâches")
+            .refreshable { await store.loadAll() }
+            .task { MacActions.shared.newTask = { editingNew = true } }
+            .sheet(item: Binding(
+                get: { selected.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) } },
+                set: { if $0 == nil { selected = nil } }
+            )) { item in
+                TaskDetailView(store: store, table: item.entry.table, row: item.entry.row) {
+                    selected = nil
+                }
+            }
+            .sheet(isPresented: $editingNew) {
+                TaskEditorView(store: store, table: "tasks", row: nil) { editingNew = false }
+            }
+        }
+    }
+
+    private var groupMenu: some View {
+        Menu {
+            Picker("Grouper par", selection: $groupBy) {
+                ForEach(groupOptions, id: \.0) { Text($0.1).tag($0.0) }
+            }
+        } label: {
+            Label(groupOptions.first { $0.0 == groupBy }?.1 ?? "Échéance", systemImage: "square.3.layers.3d")
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .liquidGlass()
+        }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Trier par", selection: $sortBy) {
+                ForEach(sortOptions, id: \.0) { Text($0.1).tag($0.0) }
+            }
+            Divider()
+            Button {
+                withAnimation(.snappy) { sortDir = -sortDir }
+            } label: {
+                Label(sortDir == 1 ? "Ordre croissant" : "Ordre décroissant",
+                      systemImage: sortDir == 1 ? "arrow.up" : "arrow.down")
+            }
+        } label: {
+            Label(sortOptions.first { $0.0 == sortBy }?.1 ?? "Date", systemImage: "arrow.up.arrow.down")
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .liquidGlass()
+        }
+        .onChange(of: sortBy) { _, new in
+            if let d = sortDefaultDir[new] { sortDir = d }
+        }
+    }
+
+    @ViewBuilder
+    private func taskRow(_ entry: Entry) -> some View {
+        TaskRow(entry: entry, store: store) {
+            selected = entry
+        }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+        .contextMenu {
+            if !entry.table.hasPrefix("trash") {
+                Button {
+                    Task { await store.toggleDone(table: entry.table, taskId: J.int(entry.row, "task_id")) }
+                } label: {
+                    Label(J.rowDone(entry.row, entry.table) ? "À faire" : "Fait", systemImage: J.rowDone(entry.row, entry.table) ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                }
+                Button {
+                    Task { await store.deleteTask(table: entry.table, taskId: J.int(entry.row, "task_id")) }
+                } label: { Label("Corbeille", systemImage: "trash") }
+            } else {
+                Button {
+                    Task {
+                        _ = try? await store.api.tasks("restore", ["table": entry.table, "task_id": J.int(entry.row, "task_id")])
+                        await store.loadAll()
+                    }
+                } label: { Label("Restaurer", systemImage: "arrow.uturn.backward") }
+            }
+        }
+    }
+}
+
+private struct IdentifiedRow: Identifiable {
+    let id: String
+    let entry: (table: String, row: [String: Any])
+}
+
+private extension Dictionary where Key == String, Value == Any {
+    var taskId: Int { J.int(self, "task_id") }
+}
+
+// MARK: - Row
+
+private struct TaskRow: View {
+    let entry: (table: String, row: [String: Any])
+    @ObservedObject var store: WorkspaceStore
+    let onTap: () -> Void
+
+    private var dueBucket: String {
+        guard let d = J.rowDate(entry.row, entry.table) else { return "none" }
+        let cal = Calendar.current
+        if cal.isDateInToday(d) { return "today" }
+        if d < Date() { return "overdue" }
+        return "later"
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: J.rowDone(entry.row, entry.table) ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(J.rowDone(entry.row, entry.table) ? .green : .secondary)
+                    .font(.title3)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(J.str(entry.row, "title").isEmpty ? "Sans titre" : J.str(entry.row, "title"))
+                        .font(.body.weight(.medium))
+                        .strikethrough(J.rowDone(entry.row, entry.table))
+                        .foregroundStyle(J.rowDone(entry.row, entry.table) ? .secondary : .primary)
+                    HStack(spacing: 8) {
+                        if let d = J.rowDate(entry.row, entry.table) {
+                            Label(J.fmtDate(d), systemImage: "calendar")
+                                .font(.caption)
+                                .foregroundStyle(dueBucket == "overdue" ? .red : .secondary)
+                        }
+                        if J.int(entry.row, "chapter_id") > 0 {
+                            Text(store.chapterName(J.int(entry.row, "chapter_id")))
+                                .font(.caption2)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(store.theme.accent.opacity(0.15))
+                                .clipShape(Capsule())
+                        }
+                        if !J.str(entry.row, "frequency").isEmpty {
+                            Image(systemName: "repeat")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        let dur = J.fmtDuration(J.int(entry.row, "duration"))
+                        if !dur.isEmpty {
+                            Label(dur, systemImage: "clock")
+                                .font(.caption2)
+                                .foregroundStyle(store.theme.accent)
+                        }
+                    }
+                }
+                Spacer()
+            }
+            .themeCard()
+        }
+        .buttonStyle(.plain)
+    }
+}

@@ -1,0 +1,140 @@
+import Foundation
+import WidgetKit
+
+/// Session state — mirrors `lib/auth.js`: JWT (1h) + one-time refresh token
+/// (30 days, single-use rotating), renewed via `/api/auth/exchange` on the
+/// main worker. Platform-neutral variant for macOS/watchOS (no web bridge).
+@MainActor
+final class AuthManager: ObservableObject {
+    @Published private(set) var username: String?
+    @Published private(set) var jwt: String?
+    @Published private(set) var jwtExp: Date = .distantPast
+    @Published private(set) var isAuthenticated = false
+
+    private(set) var oneTimeToken: String?
+
+    init() { restore() }
+
+    private func restore() {
+        guard let user = Keychain.read("username"),
+              let token = Keychain.read("oneTimeToken"),
+              let expStr = Keychain.read("jwtExp"),
+              let exp = Double(expStr) else { return }
+        username = user
+        oneTimeToken = token
+        jwtExp = Date(timeIntervalSince1970: exp)
+        jwt = Keychain.read("jwt")
+        isAuthenticated = true
+    }
+
+    var workerBase: URL? {
+        username.map { Config.mainWorkerBase(username: $0) }
+    }
+
+    var isJWTValid: Bool {
+        jwt != nil && jwtExp > Date().addingTimeInterval(30)
+    }
+
+    // MARK: - Login (authentication-client-worker)
+
+    /// POST /api/login. The worker intentionally never responds on failure —
+    /// a timeout surfaces as the generic credentials error, like the web.
+    /// The app authenticates with `appKey` instead of a Turnstile token.
+    func login(username: String, password: String) async throws {
+        let url = Config.authWorkerBase(username: username).appendingPathComponent("api/login")
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 15
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "username": username,
+            "password": password,
+            "appKey": Config.appLoginKey,
+        ])
+
+        let (data, resp): (Data, URLResponse)
+        do {
+            (data, resp) = try await URLSession.shared.data(for: req)
+        } catch {
+            throw AuthError.badCredentials
+        }
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let jwt = json["jwt"] as? String,
+              let ott = json["oneTimeToken"] as? String else {
+            throw AuthError.badCredentials
+        }
+        self.username = username
+        self.jwt = jwt
+        self.oneTimeToken = ott
+        persist(jwt: jwt, oneTimeToken: ott, username: username)
+        await exchange() // get a fresh JWT + rotated one-time token
+        isAuthenticated = true
+    }
+
+    // MARK: - Exchange / renewal
+
+    /// POST /api/auth/exchange { username, oneTimeToken } → fresh JWT.
+    @discardableResult
+    func exchange() async -> Bool {
+        guard let base = workerBase, let ott = oneTimeToken, let user = username else { return false }
+        var req = URLRequest(url: base.appendingPathComponent("api/auth/exchange"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 15
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "username": user,
+            "oneTimeToken": ott,
+        ])
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["valid"] as? Bool == true,
+              let newJWT = json["jwt"] as? String,
+              let newOTT = json["oneTimeToken"] as? String else { return false }
+        jwt = newJWT
+        oneTimeToken = newOTT
+        persist(jwt: newJWT, oneTimeToken: newOTT, username: user)
+        return true
+    }
+
+    func signOut() {
+        username = nil
+        jwt = nil
+        oneTimeToken = nil
+        isAuthenticated = false
+        for key in ["jwt", "oneTimeToken", "username", "jwtExp"] {
+            Keychain.delete(key)
+        }
+        WidgetSnapshotStore.clear()
+        ShortcutJSONStore.clearAll()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    private func persist(jwt: String, oneTimeToken: String, username: String) {
+        var exp: TimeInterval = 3600
+        let parts = jwt.split(separator: ".")
+        if parts.count >= 2,
+           let payload = Data(base64Encoded: padBase64(String(parts[1]))),
+           let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+           let e = json["exp"] as? Double {
+            exp = e - Date().timeIntervalSince1970
+        }
+        jwtExp = Date().addingTimeInterval(max(60, exp))
+        Keychain.save("jwt", jwt)
+        Keychain.save("oneTimeToken", oneTimeToken)
+        Keychain.save("username", username)
+        Keychain.save("jwtExp", String(jwtExp.timeIntervalSince1970))
+    }
+
+    private func padBase64(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while t.count % 4 != 0 { t += "=" }
+        return t
+    }
+
+    enum AuthError: LocalizedError {
+        case badCredentials
+        var errorDescription: String? { "Identifiant ou mot de passe incorrect." }
+    }
+}

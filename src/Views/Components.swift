@@ -26,8 +26,7 @@ struct PillPicker: View {
             }
         }
         .padding(4)
-        .background(.ultraThinMaterial)
-        .clipShape(Capsule())
+        .liquidGlass()
     }
 }
 
@@ -38,5 +37,16 @@ extension View {
             .padding(padding)
             .background(.ultraThinMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    /// iOS 26 Liquid Glass capsule; falls back to material below iOS 26.
+    @ViewBuilder
+    func liquidGlass() -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(.regular, in: Capsule())
+        } else {
+            background(.ultraThinMaterial)
+                .clipShape(Capsule())
+        }
     }
 }

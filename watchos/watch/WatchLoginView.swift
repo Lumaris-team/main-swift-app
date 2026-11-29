@@ -1,0 +1,46 @@
+import SwiftUI
+
+/// Login minimal — même flow que l'app iOS (appKey, pas de Turnstile).
+struct WatchLoginView: View {
+    @EnvironmentObject var auth: AuthManager
+    @State private var username = ""
+    @State private var password = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Identifiant", text: $username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("Mot de passe", text: $password)
+                }
+                if let error {
+                    Section { Text(error).foregroundStyle(.red).font(.footnote) }
+                }
+                Section {
+                    Button {
+                        Task { await submit() }
+                    } label: {
+                        if busy { ProgressView() } else { Text("Se connecter") }
+                    }
+                    .disabled(busy || username.isEmpty || password.isEmpty)
+                }
+            }
+            .navigationTitle("Lumaris")
+        }
+    }
+
+    private func submit() async {
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await auth.login(username: username.trimmingCharacters(in: .whitespaces), password: password)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
