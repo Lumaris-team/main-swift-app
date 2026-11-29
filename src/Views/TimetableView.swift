@@ -85,7 +85,6 @@ struct TimetableView: View {
                     }
                 }
             }
-            .navigationTitle("Emploi du temps")
             .toolbarBackground(.hidden, for: .navigationBar)
             .refreshable { await load() }
             .task { if data == nil { await load() } }

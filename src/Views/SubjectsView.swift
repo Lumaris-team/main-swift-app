@@ -41,7 +41,6 @@ struct SubjectsView: View {
                                            description: Text("Créez votre première matière avec +."))
                 }
             }
-            .navigationTitle("Matières")
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
