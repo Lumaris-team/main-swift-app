@@ -238,6 +238,36 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                // Recherche — même capsule/liquid glass et même hauteur que les
+                // GlassPicker, qui s'arrête juste avant le « + » (style bouton
+                // identique à celui de Matières).
+                HStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        TextField("Rechercher", text: $query)
+                            .textFieldStyle(.plain)
+                            .font(.subheadline)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .padding(4)
+                    .liquidGlass()
+                    .frame(maxWidth: .infinity)
+
+                    Button { editingNew = true } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(store.theme.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+
                 GlassPicker(items: [
                     (icon: firstFilterIcon, title: firstFilterTitle),
                     (icon: "square.grid.2x2", title: "Toutes"),
@@ -293,28 +323,7 @@ struct TasksView: View {
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbar {
-                // Recherche principale — occupe toute la largeur dispo entre
-                // le bord gauche de l'écran et le bouton « + ».
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        TextField("Rechercher", text: $query)
-                            .textFieldStyle(.plain)
-                            .font(.subheadline)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
-                    .background(.ultraThinMaterial, in: Capsule())
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { editingNew = true } label: { Image(systemName: "plus") }
-                }
-            }
+            .navigationBarHidden(true)
             .refreshable { await store.loadAll() }
             .sheet(item: Binding(
                 get: { selected.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) } },
