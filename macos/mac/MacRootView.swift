@@ -107,7 +107,6 @@ struct MacWorkspaceView: View {
                 }
                 .tint(store.theme.accent)
                 .font(store.theme.font)
-                .background { store.theme.backgroundView() }
                 .task {
                     MacActions.shared.store = store
                     MacActions.shared.refresh = { await store.loadAll() }
@@ -135,6 +134,9 @@ struct MacWorkspaceView: View {
                     }
             }
         }
+        // Fond global : couvre toute la fenêtre, y compris l'état de chargement
+        // et les zones hors split-view — jamais de rectangle limité.
+        .background { (store?.theme ?? .fallback).backgroundView() }
     }
 
     @ViewBuilder

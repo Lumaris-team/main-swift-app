@@ -5,11 +5,9 @@ import SwiftUI
 struct HubView: View {
     @ObservedObject var store: WorkspaceStore
 
+    // Tâches / Matières / Planning / Accueil sont déjà dans la barre du bas
+    // ou masqués — ce hub ne liste que les espaces « autres ».
     private let sections: [(String, String, String)] = [
-        ("house.fill", "Accueil", "home"),
-        ("checklist", "Tâches", "tasks"),
-        ("calendar", "Planning", "timetable"),
-        ("book.fill", "Matières", "subjects"),
         ("sparkles", "Intelligence IA", "ai"),
         ("folder.fill", "Fichiers", "files"),
         ("globe", "Websites", "websites"),
@@ -52,10 +50,6 @@ struct HubView: View {
     @ViewBuilder
     private func destination(for title: String) -> some View {
         switch title {
-        case "Accueil": HomeView(store: store)
-        case "Tâches": TasksView(store: store)
-        case "Planning": TimetableView(store: store)
-        case "Matières": SubjectsView(store: store)
         case "Intelligence IA": AIView(store: store)
         case "Fichiers": FilesView(store: store)
         case "Websites": WebsitesView(store: store)

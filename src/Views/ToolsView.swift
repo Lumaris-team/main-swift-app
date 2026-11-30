@@ -9,10 +9,12 @@ struct ToolsView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                PillPicker(options: ["Calculatrice", "Convertisseur"], selection: $section,
-                           accent: store.theme.accent)
-                    .padding(.horizontal)
-                    .padding(.vertical, 10)
+                GlassPicker(items: [
+                    (icon: "plusminus.circle", title: "Calculatrice"),
+                    (icon: "arrow.left.arrow.right", title: "Convertisseur"),
+                ], selection: $section, accent: store.theme.accent)
+                .padding(.horizontal)
+                .padding(.vertical, 10)
                 if section == 0 {
                     CalculatorPane(store: store)
                 } else {
@@ -115,8 +117,8 @@ private struct CalculatorPane: View {
 
     private func keyColor(_ k: String) -> Color {
         if k == "=" { return store.theme.accent }
-        if ["÷", "×", "−", "+", "%"].contains(k) { return Color.white.opacity(0.2) }
-        return Color.white.opacity(0.1)
+        if ["÷", "×", "−", "+", "%"].contains(k) { return Color(.tertiarySystemFill) }
+        return Color(.secondarySystemFill)
     }
 
     private func keyForeground(_ k: String) -> Color {
@@ -201,8 +203,8 @@ private struct ConverterPane: View {
     ]
 
     var body: some View {
-        Form {
-            Section("Type") {
+        ScrollView {
+            VStack(spacing: 16) {
                 Picker("Type", selection: $type) {
                     ForEach(types, id: \.0) { Text($0.1).tag($0.0) }
                 }
@@ -213,33 +215,68 @@ private struct ConverterPane: View {
                     to = list.count > 1 ? list[1].0 : list.first?.0 ?? ""
                     result = nil
                 }
-            }
 
-            Section("Valeur") {
-                TextField("Valeur", text: $valueText)
-                    .keyboardType(.decimalPad)
-                HStack {
-                    Picker("De", selection: $from) {
-                        ForEach(units[type] ?? [], id: \.0) { Text("\($0.1) (\($0.0))").tag($0.0) }
+                VStack(spacing: 10) {
+                    TextField("Valeur", text: $valueText)
+                        .keyboardType(.decimalPad)
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.primary)
+                    if let result {
+                        Text("= \(result)")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(store.theme.accent)
+                    } else {
+                        Text(" ")
+                            .font(.title3)
                     }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 20)
+                .themeCard()
+
+                HStack(spacing: 10) {
+                    unitPicker($from)
                     Button {
                         swap(&from, &to)
                         result = nil
                     } label: {
                         Image(systemName: "arrow.left.arrow.right")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
                     }
-                    Picker("Vers", selection: $to) {
-                        ForEach(units[type] ?? [], id: \.0) { Text("\($0.1) (\($0.0))").tag($0.0) }
-                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(store.theme.accent)
+                    .liquidGlass()
+                    unitPicker($to)
                 }
-                Button("Convertir") { Task { await convert() } }
-                    .disabled(converting || Double(valueText) == nil || from.isEmpty || to.isEmpty)
-                if let result {
-                    Text("= \(result)").font(.headline).foregroundStyle(store.theme.accent)
+
+                Button {
+                    Task { await convert() }
+                } label: {
+                    Text(converting ? "Conversion…" : "Convertir")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(store.theme.accent)
+                .disabled(converting || Double(valueText.replacingOccurrences(of: ",", with: ".")) == nil || from.isEmpty || to.isEmpty)
             }
+            .padding()
         }
         .scrollContentBackground(.hidden)
+    }
+
+    private func unitPicker(_ selection: Binding<String>) -> some View {
+        Picker("Unité", selection: selection) {
+            ForEach(units[type] ?? [], id: \.0) { Text("\($0.1) (\($0.0))").tag($0.0) }
+        }
+        .pickerStyle(.menu)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .liquidGlass()
     }
 
     private func convert() async {
