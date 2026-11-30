@@ -238,10 +238,10 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Recherche — même capsule/liquid glass et même hauteur que les
-                // GlassPicker, qui s'arrête juste avant le « + » (style bouton
-                // identique à celui de Matières).
-                HStack(spacing: 10) {
+                // Recherche — capsule liquid glass pleine largeur, mêmes
+                // marges que le GlassPicker ; le « + » vit dans la nav bar
+                // comme dans Matières.
+                HStack(spacing: 8) {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
                             .font(.subheadline)
@@ -257,14 +257,8 @@ struct TasksView: View {
                     .padding(4)
                     .liquidGlass()
                     .frame(maxWidth: .infinity)
-
-                    Button { editingNew = true } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(store.theme.accent)
-                    }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal)
                 .padding(.top, 10)
                 .padding(.bottom, 6)
 
@@ -323,7 +317,13 @@ struct TasksView: View {
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
-            .navigationBarHidden(true)
+            .toolbar {
+                // Même bouton « + » que dans Matières — iOS 26 lui donne
+                // automatiquement l'effet Liquid Glass dans la nav bar.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { editingNew = true } label: { Image(systemName: "plus") }
+                }
+            }
             .refreshable { await store.loadAll() }
             .sheet(item: Binding(
                 get: { selected.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) } },
