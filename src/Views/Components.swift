@@ -58,12 +58,14 @@ struct GlassPicker: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .foregroundStyle(selection == i ? accent : .secondary)
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(4)
         .liquidGlass()
+        .frame(maxWidth: .infinity)
     }
 }
 

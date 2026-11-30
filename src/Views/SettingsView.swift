@@ -42,21 +42,23 @@ struct SettingsView: View {
                         .pickerStyle(.segmented)
 
                         if gradientStyle == "linear" {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 4) {
-                                    ForEach(orientations, id: \.self) { o in
-                                        Button { gradientOrientation = o } label: {
-                                            Text(o.replacingOccurrences(of: "deg", with: "°"))
-                                                .font(.caption.weight(.semibold))
-                                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                                .foregroundStyle(gradientOrientation == o ? store.theme.accent : .secondary)
-                                        }
-                                        .buttonStyle(.plain)
+                            HStack(spacing: 4) {
+                                ForEach(orientations, id: \.self) { o in
+                                    Button { gradientOrientation = o } label: {
+                                        Text(o.replacingOccurrences(of: "deg", with: "°"))
+                                            .font(.caption.weight(.semibold))
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.7)
+                                            .padding(.horizontal, 12).padding(.vertical, 7)
+                                            .foregroundStyle(gradientOrientation == o ? store.theme.accent : .secondary)
+                                            .frame(maxWidth: .infinity)
                                     }
+                                    .buttonStyle(.plain)
                                 }
-                                .padding(4)
-                                .liquidGlass()
                             }
+                            .padding(4)
+                            .liquidGlass()
+                            .frame(maxWidth: .infinity)
                             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                         }
 

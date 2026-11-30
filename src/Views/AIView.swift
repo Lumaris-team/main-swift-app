@@ -93,23 +93,24 @@ struct AIView: View {
             .pickerStyle(.menu)
 
             if let models = modelsForCategory, !models.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(models, id: \.name) { m in
-                            Button { model = m.id } label: {
-                                Text(m.name)
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .foregroundStyle(model == m.id || (model.isEmpty && m.id == models.first?.id)
-                                                     ? store.theme.accent : .secondary)
-                            }
-                            .buttonStyle(.plain)
+                HStack(spacing: 4) {
+                    ForEach(models, id: \.name) { m in
+                        Button { model = m.id } label: {
+                            Text(m.name)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .foregroundStyle(model == m.id || (model.isEmpty && m.id == models.first?.id)
+                                                 ? store.theme.accent : .secondary)
+                                .frame(maxWidth: .infinity)
                         }
+                        .buttonStyle(.plain)
                     }
-                    .padding(4)
-                    .liquidGlass()
                 }
+                .padding(4)
+                .liquidGlass()
+                .frame(maxWidth: .infinity)
             }
         }
     }
