@@ -294,9 +294,9 @@ struct TasksView: View {
             }
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    // Recherche compacte — même ligne que « + », hauteur =
-                    // diamètre du bouton (capsule glass, pas la barre système).
+                // Recherche principale — occupe toute la largeur dispo entre
+                // le bord gauche de l'écran et le bouton « + ».
+                ToolbarItem(placement: .principal) {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
                             .font(.subheadline)
@@ -308,8 +308,10 @@ struct TasksView: View {
                             .textInputAutocapitalization(.never)
                     }
                     .padding(.horizontal, 10)
-                    .frame(width: 168, height: 36)
+                    .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
                     .background(.ultraThinMaterial, in: Capsule())
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { editingNew = true } label: { Image(systemName: "plus") }
                 }
             }

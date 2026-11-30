@@ -46,30 +46,25 @@ struct TimetableView: View {
                 ], selection: $week, accent: store.theme.accent)
                 .padding(.horizontal).padding(.top, 10)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        Spacer(minLength: 0)
-                        HStack(spacing: 4) {
-                            ForEach(days.indices, id: \.self) { i in
-                                Button {
-                                    dayIndex = i
-                                } label: {
-                                    Text(dayLabels[i])
-                                        .font(.subheadline.weight(.semibold))
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 8)
-                                        .foregroundStyle(i == selectedDay ? store.theme.accent : .secondary)
-                                }
-                                .buttonStyle(.plain)
-                            }
+                HStack(spacing: 4) {
+                    ForEach(days.indices, id: \.self) { i in
+                        Button {
+                            dayIndex = i
+                        } label: {
+                            Text(dayLabels[i])
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .foregroundStyle(i == selectedDay ? store.theme.accent : .secondary)
+                                .frame(maxWidth: .infinity)
                         }
-                        .padding(4)
-                        .liquidGlass()
-                        Spacer(minLength: 0)
+                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal).padding(.vertical, 10)
                 }
+                .padding(4)
+                .liquidGlass()
+                .padding(.horizontal).padding(.vertical, 10)
 
                 if loading {
                     ProgressView("Connexion à ÉcoleDirecte…")
