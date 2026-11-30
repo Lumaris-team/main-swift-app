@@ -94,21 +94,21 @@ struct AIView: View {
 
             if let models = modelsForCategory, !models.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 4) {
                         ForEach(models, id: \.name) { m in
                             Button { model = m.id } label: {
                                 Text(m.name)
                                     .font(.caption.weight(.semibold))
                                     .lineLimit(1)
                                     .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .background(model == m.id || (model.isEmpty && m.id == models.first?.id)
-                                                ? store.theme.accent : Color.white.opacity(0.14))
-                                    .foregroundStyle(model == m.id || (model.isEmpty && m.id == models.first?.id) ? .white : .primary)
-                                    .clipShape(Capsule())
+                                    .foregroundStyle(model == m.id || (model.isEmpty && m.id == models.first?.id)
+                                                     ? store.theme.accent : .secondary)
                             }
                             .buttonStyle(.plain)
                         }
                     }
+                    .padding(4)
+                    .liquidGlass()
                 }
             }
         }
@@ -176,7 +176,7 @@ struct AIView: View {
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
                 .padding(12)
-                .background(m.role == "user" ? store.theme.accent : Color.white.opacity(0.14))
+                .background(m.role == "user" ? store.theme.accent : Color(.secondarySystemFill))
                 .foregroundStyle(m.role == "user" ? Color.white : Color.primary)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             if m.role != "user" { Spacer(minLength: 40) }

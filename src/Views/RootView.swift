@@ -34,13 +34,12 @@ struct WorkspaceTabs: View {
                         .tabItem { Label("Planning", systemImage: "calendar") }
                         .tag(2)
                     HubView(store: store)
-                        .tabItem { Label("Tout", systemImage: "square.grid.2x2") }
+                        .tabItem { Label("Autres", systemImage: "square.grid.2x2") }
                         .tag(3)
                 }
                 .tint(store.theme.accent)
                 .font(store.theme.font)
                 .background { store.theme.backgroundView() }
-                .preferredColorScheme(.dark)
                 .task {
                     await store.loadAll()
                     // Force a fresh widget snapshot on every app launch.

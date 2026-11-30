@@ -12,6 +12,10 @@ struct TasksView: View {
     @AppStorage("taskGroupBy") private var groupBy = "due"
     @AppStorage("taskSortBy") private var sortBy = "date"
     @AppStorage("taskSortDir") private var sortDir = 1 // 1 asc, -1 desc
+    /// Posé par TimetableView : les cours adjacents ont disparu à
+    /// l'actualisation → le premier filtre fond de « Aujourd'hui » vers
+    /// « Après-cours » et désigne l'affichage après-cours.
+    @AppStorage("edAfterClassMorph") private var afterClassMorph = false
 
     private typealias Entry = (table: String, row: [String: Any])
 
@@ -52,9 +56,16 @@ struct TasksView: View {
         var rows: [Entry]
     }
 
+    private var firstFilterIcon: String { afterClassMorph ? "moon.stars" : "sun.max" }
+    private var firstFilterTitle: String { afterClassMorph ? "Après-cours" : "Aujourd'hui" }
+
     private var visibleEntries: [Entry] {
         switch filter {
-        case 0: return allEntries.filter { isToday($0) && matches($0) }
+        case 0:
+            if afterClassMorph {
+                return allEntries.filter { J.int($0.row, "after_class") == 1 && matches($0) }
+            }
+            return allEntries.filter { isToday($0) && matches($0) }
         case 2: return trashEntries.filter(matches)
         default: return allEntries.filter(matches)
         }
@@ -227,14 +238,14 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Filtre", selection: $filter) {
-                    Text("Aujourd'hui").tag(0)
-                    Text("Toutes").tag(1)
-                    Text("Corbeille").tag(2)
-                }
-                .pickerStyle(.segmented)
+                GlassPicker(items: [
+                    (icon: firstFilterIcon, title: firstFilterTitle),
+                    (icon: "square.grid.2x2", title: "Toutes"),
+                    (icon: "trash", title: "Corbeille"),
+                ], selection: $filter, accent: store.theme.accent)
                 .padding(.horizontal)
                 .padding(.vertical, 10)
+                .animation(.easeInOut(duration: 0.45), value: firstFilterTitle)
 
                 // Group / sort controls
                 HStack(spacing: 8) {
@@ -283,11 +294,25 @@ struct TasksView: View {
             }
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    // Recherche compacte — même ligne que « + », hauteur =
+                    // diamètre du bouton (capsule glass, pas la barre système).
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        TextField("Rechercher", text: $query)
+                            .textFieldStyle(.plain)
+                            .font(.subheadline)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(width: 168, height: 36)
+                    .background(.ultraThinMaterial, in: Capsule())
                     Button { editingNew = true } label: { Image(systemName: "plus") }
                 }
             }
-            .searchable(text: $query, placement: .automatic)
             .refreshable { await store.loadAll() }
             .sheet(item: Binding(
                 get: { selected.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) } },

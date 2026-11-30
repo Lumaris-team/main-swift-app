@@ -40,24 +40,33 @@ struct TimetableView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                PillPicker(options: ["Cette semaine", "Semaine prochaine"], selection: $week, accent: store.theme.accent)
-                    .padding(.horizontal).padding(.top, 10)
+                GlassPicker(items: [
+                    (icon: "calendar", title: "Cette semaine"),
+                    (icon: "calendar.badge.plus", title: "Semaine prochaine"),
+                ], selection: $week, accent: store.theme.accent)
+                .padding(.horizontal).padding(.top, 10)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(days.indices, id: \.self) { i in
-                            Button {
-                                dayIndex = i
-                            } label: {
-                                Text(dayLabels[i])
-                                    .font(.subheadline.weight(.semibold))
-                                    .padding(.horizontal, 16).padding(.vertical, 8)
-                                    .background(i == selectedDay ? store.theme.accent : Color.white.opacity(0.14))
-                                    .foregroundStyle(i == selectedDay ? Color.white : Color.primary)
-                                    .clipShape(Capsule())
+                    HStack {
+                        Spacer(minLength: 0)
+                        HStack(spacing: 4) {
+                            ForEach(days.indices, id: \.self) { i in
+                                Button {
+                                    dayIndex = i
+                                } label: {
+                                    Text(dayLabels[i])
+                                        .font(.subheadline.weight(.semibold))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .foregroundStyle(i == selectedDay ? store.theme.accent : .secondary)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
+                        .padding(4)
+                        .liquidGlass()
+                        Spacer(minLength: 0)
                     }
                     .padding(.horizontal).padding(.vertical, 10)
                 }
@@ -115,9 +124,35 @@ struct TimetableView: View {
                 throw APIClient.APIError.workerError(J.str(resp, "error"))
             }
             data = resp
+            updateAdjacentState()
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// « Cours adj » = deux cours consécutifs sans trou (fin = début).
+    /// Si le planning avait des cours adjacents et qu'il n'y en a plus à
+    /// l'actualisation, on mémorise le déclencheur : la barre des tâches
+    /// fait alors fondre « Aujourd'hui » en « Après-cours ».
+    private func updateAdjacentState() {
+        let wd = Calendar.current.component(.weekday, from: Date()) // 1 = dimanche
+        guard wd >= 2 && wd <= 7 else { return } // pas de cours le dimanche
+        let names = ["", "dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"]
+        let day = J.array(J.dict(data?["semaineA"])?[names[wd]])
+            .filter { !J.bool($0, "isAnnule") }
+            .sorted { J.str($0, "horaireDebut") < J.str($1, "horaireDebut") }
+        guard !day.isEmpty else { return }
+        func hm(_ c: [String: Any], _ k: String) -> String { String(J.str(c, k).prefix(5)) }
+        let hasAdjacent = (0..<(day.count - 1)).contains { i in
+            hm(day[i], "horaireFin") == hm(day[i + 1], "horaireDebut")
+        }
+        let d = UserDefaults.standard
+        if hasAdjacent {
+            d.set(false, forKey: "edAfterClassMorph")
+        } else if d.bool(forKey: "edHadAdjacentCourses") {
+            d.set(true, forKey: "edAfterClassMorph")
+        }
+        d.set(hasAdjacent, forKey: "edHadAdjacentCourses")
     }
 
     private func answerQCM(_ choice: Int) async {

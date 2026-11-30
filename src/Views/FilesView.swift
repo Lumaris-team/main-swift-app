@@ -112,7 +112,7 @@ struct FilesView: View {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(Color.white.opacity(0.14))
+                .background(Color(.secondarySystemFill))
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)

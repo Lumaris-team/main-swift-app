@@ -43,19 +43,19 @@ struct SettingsView: View {
 
                         if gradientStyle == "linear" {
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
+                                HStack(spacing: 4) {
                                     ForEach(orientations, id: \.self) { o in
                                         Button { gradientOrientation = o } label: {
                                             Text(o.replacingOccurrences(of: "deg", with: "°"))
                                                 .font(.caption.weight(.semibold))
                                                 .padding(.horizontal, 12).padding(.vertical, 7)
-                                                .background(gradientOrientation == o ? store.theme.accent : Color.white.opacity(0.14))
-                                                .foregroundStyle(gradientOrientation == o ? .white : .primary)
-                                                .clipShape(Capsule())
+                                                .foregroundStyle(gradientOrientation == o ? store.theme.accent : .secondary)
                                         }
                                         .buttonStyle(.plain)
                                     }
                                 }
+                                .padding(4)
+                                .liquidGlass()
                             }
                             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                         }

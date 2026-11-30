@@ -30,6 +30,43 @@ struct PillPicker: View {
     }
 }
 
+/// Compact selector styled like the iOS 26 tab bar — floating Liquid Glass
+/// capsule, icon + label per item, accent on the selection. Narrower than a
+/// real tab bar since it only switches a local filter.
+struct GlassPicker: View {
+    let items: [(icon: String?, title: String)]
+    @Binding var selection: Int
+    var accent: Color = .cyan
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(items.indices, id: \.self) { i in
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { selection = i }
+                } label: {
+                    HStack(spacing: 6) {
+                        if let icon = items[i].icon {
+                            Image(systemName: icon)
+                        }
+                        Text(items[i].title)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .id("\(i):\(items[i].icon ?? ""):\(items[i].title)")
+                    .transition(.opacity)
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .foregroundStyle(selection == i ? accent : .secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .liquidGlass()
+    }
+}
+
 extension View {
     /// Frosted card for rows floating over the themed gradient.
     func themeCard(padding: CGFloat = 12) -> some View {
