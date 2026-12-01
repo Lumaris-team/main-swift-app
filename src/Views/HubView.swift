@@ -43,6 +43,7 @@ struct HubView: View {
                 }
                 .padding()
             }
+            .background { store.theme.backgroundView() }
             .toolbarBackground(.hidden, for: .navigationBar)
         }
     }

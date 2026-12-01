@@ -21,6 +21,7 @@ struct ToolsView: View {
                     ConverterPane(store: store)
                 }
             }
+                        .background { store.theme.backgroundView() }
             .navigationTitle("Outils")
             .toolbarBackground(.hidden, for: .navigationBar)
         }

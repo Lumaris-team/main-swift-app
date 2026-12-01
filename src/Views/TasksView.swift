@@ -5,7 +5,6 @@ import SwiftUI
 /// swipe to done/trash, detail sheet.
 struct TasksView: View {
     @ObservedObject var store: WorkspaceStore
-    @EnvironmentObject var auth: AuthManager
     @State private var filter = 1 // 0 aujourd'hui, 1 toutes, 2 corbeille
     @State private var query = ""
     @State private var selected: (table: String, row: [String: Any])?
@@ -239,10 +238,7 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Rangée edge-to-edge : la nav bar impose ses marges système,
-                // impossible d'y coller les bords — on la masque et on dessine
-                // la ligne nous-mêmes : recherche (toute la place) + « + » +
-                // profil, tous en Liquid Glass comme la navbar iOS 26.
+                // Recherche — capsule liquid glass pleine largeur.
                 HStack(spacing: 8) {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
@@ -259,32 +255,6 @@ struct TasksView: View {
                     .padding(4)
                     .liquidGlass()
                     .frame(maxWidth: .infinity)
-
-                    // « + » — même action que dans Matières, rendu glass
-                    // circulaire identique aux items de navbar iOS 26.
-                    Button { editingNew = true } label: {
-                        Image(systemName: "plus")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(store.theme.accent)
-                            .frame(width: 44, height: 44)
-                            .liquidGlass()
-                    }
-                    .buttonStyle(.plain)
-
-                    // Profil / déconnexion — rapatrié depuis la nav bar.
-                    Menu {
-                        Button(role: .destructive) {
-                            auth.signOut()
-                        } label: {
-                            Label("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right")
-                        }
-                    } label: {
-                        Image(systemName: "person.crop.circle")
-                            .font(.title3)
-                            .foregroundStyle(store.theme.accent)
-                            .frame(width: 44, height: 44)
-                            .liquidGlass()
-                    }
                 }
                 .padding(.horizontal)
                 .padding(.top, 10)
@@ -344,8 +314,15 @@ struct TasksView: View {
                     }
                 }
             }
+            .background { store.theme.backgroundView() }
             .toolbarBackground(.hidden, for: .navigationBar)
-            .navigationBarHidden(true)
+            .toolbar {
+                // Même bouton « + » que dans Matières — iOS 26 lui donne
+                // automatiquement l'effet Liquid Glass dans la nav bar.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { editingNew = true } label: { Image(systemName: "plus") }
+                }
+            }
             .refreshable { await store.loadAll() }
             .sheet(item: Binding(
                 get: { selected.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) } },

@@ -59,6 +59,7 @@ struct WebsitesView: View {
                     .padding()
                 }
             }
+                        .background { store.theme.backgroundView() }
             .navigationTitle("Websites")
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {

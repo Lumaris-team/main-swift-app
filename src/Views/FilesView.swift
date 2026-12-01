@@ -63,6 +63,7 @@ struct FilesView: View {
                     .refreshable { await load() }
                 }
             }
+                        .background { store.theme.backgroundView() }
             .navigationTitle("Fichiers")
             .toolbarBackground(.hidden, for: .navigationBar)
             .task { await load() }
