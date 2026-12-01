@@ -71,7 +71,7 @@ struct SettingsView: View {
                 }
 
                 Section("Typographie") {
-                    Picker("Graisse", selection: $fontWeight) {
+                    Picker("Gras", selection: $fontWeight) {
                         ForEach(weights, id: \.0) { w in Text(w.1).tag(w.0) }
                     }
                     Picker("Taille", selection: $fontSize) {

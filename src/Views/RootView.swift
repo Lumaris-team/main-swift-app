@@ -39,7 +39,6 @@ struct WorkspaceTabs: View {
                 }
                 .tint(store.theme.accent)
                 .font(store.theme.font)
-                .background { store.theme.backgroundView() }
                 .task {
                     await store.loadAll()
                     // Force a fresh widget snapshot on every app launch.
@@ -54,6 +53,10 @@ struct WorkspaceTabs: View {
                     }
             }
         }
+        // Fond thème au niveau window — identique au fond global du site
+        // (documentElement). Sur TabView, iOS 26 repeint un fond opaque
+        // par-dessus → tout noir. Ici il couvre toute la fenêtre.
+        .background { (store?.theme ?? AppTheme.fallback).backgroundView() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
