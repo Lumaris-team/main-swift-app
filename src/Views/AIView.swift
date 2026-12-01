@@ -75,6 +75,7 @@ struct AIView: View {
                 .padding(.horizontal)
                 .padding(.vertical, 10)
             }
+                        .background { store.theme.backgroundView() }
             .navigationTitle("Intelligence IA")
             .toolbarBackground(.hidden, for: .navigationBar)
             .task { await loadCategories() }

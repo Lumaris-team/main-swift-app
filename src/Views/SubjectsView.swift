@@ -35,6 +35,7 @@ struct SubjectsView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .background { store.theme.backgroundView() }
             .overlay {
                 if store.subjects.isEmpty && !store.isLoading {
                     ContentUnavailableView("Aucune matière", systemImage: "book.closed",

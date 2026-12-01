@@ -89,6 +89,7 @@ struct TimetableView: View {
                     }
                 }
             }
+            .background { store.theme.backgroundView() }
             .toolbarBackground(.hidden, for: .navigationBar)
             .refreshable { await load() }
             .task { if data == nil { await load() } }

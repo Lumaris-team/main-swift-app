@@ -57,7 +57,7 @@ struct LoginView: View {
                 .padding(.horizontal, 32)
                 Spacer()
             }
-            .background(Color(.systemBackground))
+            .background { AppTheme.fallback.backgroundView() }
         }
     }
 
