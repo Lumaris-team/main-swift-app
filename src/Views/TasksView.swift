@@ -238,28 +238,6 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Recherche — capsule liquid glass pleine largeur.
-                HStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        TextField("Rechercher", text: $query)
-                            .textFieldStyle(.plain)
-                            .font(.subheadline)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .padding(4)
-                    .liquidGlass()
-                    .frame(maxWidth: .infinity)
-                }
-                .padding(.horizontal)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
-
                 GlassPicker(items: [
                     (icon: firstFilterIcon, title: firstFilterTitle),
                     (icon: "square.grid.2x2", title: "Toutes"),
@@ -317,6 +295,25 @@ struct TasksView: View {
             .background { store.theme.backgroundView() }
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
+                // Recherche dans la nav bar : .principal occupe tout
+                // l'espace disponible et s'arrête avant les items trailing.
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        TextField("Rechercher", text: $query)
+                            .textFieldStyle(.plain)
+                            .font(.subheadline)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .padding(4)
+                    .liquidGlass()
+                    .frame(maxWidth: .infinity)
+                }
                 // Même bouton « + » que dans Matières — iOS 26 lui donne
                 // automatiquement l'effet Liquid Glass dans la nav bar.
                 ToolbarItem(placement: .topBarTrailing) {
