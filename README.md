@@ -40,7 +40,7 @@ src/
     LoginView.swift       # identifiant + mot de passe + Turnstile (sheet WKWebView)
     RootView.swift        # Login ↔ TabView (Tâches / Matières / Emploi du temps)
     TasksView.swift       # filtres Toutes/Récurrentes/Événements/Corbeille, swipe actions
-    TaskDetailView.swift  # détail + éditeur natif (toutes colonnes D1 utiles)
+    TaskDetailView.swift  # détail, sous-tâches + éditeur natif
     SubjectsView.swift    # matières → chapitres → détail/édition
     TimetableView.swift   # grille ED 2 semaines + modale QCM 2FA
 ```

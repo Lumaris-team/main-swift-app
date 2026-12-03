@@ -2,22 +2,56 @@ import SwiftUI
 
 // MARK: - Detail (read view with quick actions)
 
+private struct RelatedTask: Identifiable {
+    let table: String
+    let row: [String: Any]
+    var id: String { "\(table)-\(J.int(row, "task_id"))" }
+}
+
+private enum TaskDetailSheet: Identifiable {
+    case editor(table: String, row: [String: Any]?, parentTaskId: Int?, closeDetailOnDone: Bool)
+    case detail(table: String, row: [String: Any])
+
+    var id: String {
+        switch self {
+        case .editor(let table, let row, let parentTaskId, _):
+            return "editor-\(table)-\(J.int(row ?? [:], "task_id"))-\(parentTaskId ?? 0)"
+        case .detail(let table, let row):
+            return "detail-\(table)-\(J.int(row, "task_id"))"
+        }
+    }
+}
+
 struct TaskDetailView: View {
     @ObservedObject var store: WorkspaceStore
     let table: String
     let row: [String: Any]
     let onClose: () -> Void
-    @State private var editing = false
+    @State private var activeSheet: TaskDetailSheet?
+
+    private var currentRow: [String: Any] {
+        store.taskEntry(taskId: J.int(row, "task_id"))?.row ?? row
+    }
+
+    private var subtaskEntries: [RelatedTask] {
+        store.subtasks(of: J.int(currentRow, "task_id")).map { RelatedTask(table: $0.table, row: $0.row) }
+    }
+
+    private var parentEntry: RelatedTask? {
+        let parentId = J.int(currentRow, "parenttasks_id")
+        guard parentId > 0, let entry = store.taskEntry(taskId: parentId) else { return nil }
+        return RelatedTask(table: entry.table, row: entry.row)
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     HStack {
-                        Text(J.str(row, "title").isEmpty ? "Sans titre" : J.str(row, "title"))
+                        Text(J.str(currentRow, "title").isEmpty ? "Sans titre" : J.str(currentRow, "title"))
                             .font(.title3.weight(.semibold))
                         Spacer()
-                        if J.rowDone(row, table) {
+                        if J.rowDone(currentRow, table) {
                             Label("Fait", systemImage: "checkmark.circle.fill")
                                 .foregroundStyle(.green)
                                 .font(.caption)
@@ -26,39 +60,104 @@ struct TaskDetailView: View {
                 }
 
                 Section("Échéance") {
-                    LabeledContent("Date", value: J.fmtDateTime(J.rowDate(row, table)))
-                    if !J.str(row, "frequency").isEmpty {
-                        LabeledContent("Fréquence", value: freqLabel(J.str(row, "frequency")))
+                    LabeledContent("Date", value: J.fmtDateTime(J.rowDate(currentRow, table)))
+                    if !J.str(currentRow, "frequency").isEmpty {
+                        LabeledContent("Fréquence", value: freqLabel(J.str(currentRow, "frequency")))
                     }
-                    let dur = J.fmtDuration(J.int(row, "duration"))
+                    let dur = J.fmtDuration(J.int(currentRow, "duration"))
                     if !dur.isEmpty {
                         LabeledContent("Durée estimée", value: dur)
                     }
                 }
 
                 Section("Liens") {
-                    if J.int(row, "subject_id") > 0 {
-                        LabeledContent("Matière", value: store.subjectName(J.int(row, "subject_id")))
+                    if J.int(currentRow, "subject_id") > 0 {
+                        LabeledContent("Matière", value: store.subjectName(J.int(currentRow, "subject_id")))
                     }
-                    if J.int(row, "chapter_id") > 0 {
-                        LabeledContent("Chapitre", value: store.chapterName(J.int(row, "chapter_id")))
+                    if J.int(currentRow, "chapter_id") > 0 {
+                        LabeledContent("Chapitre", value: store.chapterName(J.int(currentRow, "chapter_id")))
                     }
-                    if !J.str(row, "linked_action").isEmpty {
-                        LabeledContent("Action", value: J.str(row, "linked_action"))
+                    if !J.str(currentRow, "linked_action").isEmpty {
+                        LabeledContent("Action", value: J.str(currentRow, "linked_action"))
                     }
                 }
 
-                if !J.str(row, "text_body").isEmpty {
+                if !J.str(currentRow, "text_body").isEmpty {
                     Section("Détails") {
-                        Text(J.str(row, "text_body"))
+                        Text(J.str(currentRow, "text_body"))
                             .font(.callout)
                     }
                 }
-                if !J.str(row, "comments").isEmpty {
+                if !J.str(currentRow, "comments").isEmpty {
                     Section("Commentaires") {
-                        Text(J.str(row, "comments"))
+                        Text(J.str(currentRow, "comments"))
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                    }
+                }
+
+                if let parentEntry {
+                    Section("Tâche parente") {
+                        Button {
+                            activeSheet = .detail(table: parentEntry.table, row: parentEntry.row)
+                        } label: {
+                            Label(
+                                J.str(parentEntry.row, "title").isEmpty ? "Sans titre" : J.str(parentEntry.row, "title"),
+                                systemImage: "arrow.turn.up.left"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if !table.hasPrefix("trash") {
+                    Section("Sous-tâches (\(subtaskEntries.count))") {
+                        if subtaskEntries.isEmpty {
+                            Text("Aucune sous-tâche pour le moment.")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(subtaskEntries) { entry in
+                            HStack(spacing: 12) {
+                                Button {
+                                    Task { await store.toggleDone(table: entry.table, taskId: J.int(entry.row, "task_id")) }
+                                } label: {
+                                    Image(systemName: subtaskIsDone(entry) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(subtaskIsDone(entry) ? .green : .secondary)
+                                        .font(.title3)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(entry.table.contains("repeat") && J.str(entry.row, "next_date").isEmpty)
+
+                                Button {
+                                    activeSheet = .detail(table: entry.table, row: entry.row)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(J.str(entry.row, "title").isEmpty ? "Sans titre" : J.str(entry.row, "title"))
+                                            .font(.body.weight(.medium))
+                                            .strikethrough(subtaskIsDone(entry))
+                                            .foregroundStyle(subtaskIsDone(entry) ? .secondary : .primary)
+                                        if let date = J.rowDate(entry.row, entry.table) {
+                                            Text(J.fmtDate(date))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        Button {
+                            activeSheet = .editor(
+                                table: "tasks",
+                                row: nil,
+                                parentTaskId: J.int(currentRow, "task_id"),
+                                closeDetailOnDone: false
+                            )
+                        } label: {
+                            Label("Ajouter une sous-tâche", systemImage: "plus")
+                        }
                     }
                 }
             }
@@ -70,21 +169,35 @@ struct TaskDetailView: View {
                 ToolbarItem(placement: .primaryAction) {
                     HStack {
                         Button {
-                            Task { await store.toggleDone(table: table, taskId: J.int(row, "task_id")) }
+                            Task { await store.toggleDone(table: table, taskId: J.int(currentRow, "task_id")) }
                         } label: {
-                            Image(systemName: J.rowDone(row, table) ? "circle" : "checkmark.circle")
+                            Image(systemName: J.rowDone(currentRow, table) ? "circle" : "checkmark.circle")
                         }
-                        Button("Modifier") { editing = true }
+                        Button("Modifier") {
+                            activeSheet = .editor(table: table, row: currentRow, parentTaskId: nil, closeDetailOnDone: true)
+                        }
                     }
                 }
             }
-            .sheet(isPresented: $editing) {
-                TaskEditorView(store: store, table: table, row: row) {
-                    editing = false
-                    onClose()
+            .sheet(item: $activeSheet) { destination in
+                switch destination {
+                case .editor(let editorTable, let editorRow, let parentTaskId, let closeDetailOnDone):
+                    TaskEditorView(store: store, table: editorTable, row: editorRow, parentTaskId: parentTaskId) {
+                        activeSheet = nil
+                        if closeDetailOnDone { onClose() }
+                    }
+                case .detail(let detailTable, let detailRow):
+                    TaskDetailView(store: store, table: detailTable, row: detailRow) {
+                        activeSheet = nil
+                    }
                 }
             }
         }
+    }
+
+    private func subtaskIsDone(_ entry: RelatedTask) -> Bool {
+        if entry.table.contains("repeat") { return J.str(entry.row, "next_date").isEmpty }
+        return J.rowDone(entry.row, entry.table)
     }
 
     private func freqLabel(_ f: String) -> String {
@@ -100,6 +213,7 @@ struct TaskEditorView: View {
     @ObservedObject var store: WorkspaceStore
     let table: String
     let row: [String: Any]?
+    var parentTaskId: Int? = nil
     let onDone: () -> Void
 
     @State private var title = ""
@@ -296,6 +410,9 @@ struct TaskEditorView: View {
             f["remind_date"] = iso.string(from: remindDate)
         } else {
             f["remind_date"] = ""
+        }
+        if isNew, let parentTaskId {
+            f["parenttasks_id"] = parentTaskId
         }
         return f
     }

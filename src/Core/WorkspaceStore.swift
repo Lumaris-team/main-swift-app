@@ -100,6 +100,42 @@ final class WorkspaceStore: ObservableObject {
         return out
     }
 
+    func taskEntry(taskId: Int) -> (table: String, row: [String: Any])? {
+        allRows().first { J.int($0.row, "task_id") == taskId }
+    }
+
+    func subtasks(of taskId: Int) -> [(table: String, row: [String: Any])] {
+        let linkedIDs = taskEntry(taskId: taskId).map {
+            referencedTaskIDs($0.row["subtasks_id"])
+        } ?? []
+        return allRows().filter { entry in
+            let childId = J.int(entry.row, "task_id")
+            return childId != taskId &&
+                (J.int(entry.row, "parenttasks_id") == taskId || linkedIDs.contains(childId))
+        }
+    }
+
+    private func referencedTaskIDs(_ value: Any?) -> Set<Int> {
+        guard let value else { return [] }
+        if let id = value as? Int { return id > 0 ? [id] : [] }
+        if let ids = value as? [Any] {
+            return Set(ids.compactMap { item in
+                if let id = item as? Int, id > 0 { return id }
+                if let text = item as? String, let id = Int(text), id > 0 { return id }
+                return nil
+            })
+        }
+        guard let raw = value as? String else { return [] }
+        if let data = raw.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data),
+           let ids = parsed as? [Any] {
+            return referencedTaskIDs(ids)
+        }
+        return Set(raw.split(whereSeparator: { ",; \n\t".contains($0) })
+            .compactMap { Int($0) }
+            .filter { $0 > 0 })
+    }
+
     func chaptersOf(_ subjectId: Int) -> [[String: Any]] {
         chapters.filter { J.int($0, "subject_id") == subjectId }
     }
