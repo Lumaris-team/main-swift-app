@@ -231,7 +231,7 @@ struct TasksView: View {
             VStack(spacing: 0) {
                 PillPicker(options: filters, selection: $filter, accent: store.theme.accent)
                     .padding(.horizontal)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 4)
 
                 // Search + quick-add on a single compact row
                 HStack(spacing: 8) {
@@ -296,11 +296,22 @@ struct TasksView: View {
                 .scrollContentBackground(.hidden)
                 .overlay {
                     if groups.isEmpty && !store.isLoading {
-                        ContentUnavailableView(
-                            "Rien ici",
-                            systemImage: "tray",
-                            description: Text(query.isEmpty ? "Aucune tâche dans cette vue." : "Aucun résultat pour « \(query) ».")
-                        )
+                        if query.isEmpty, let error = store.taskLoadError {
+                            ContentUnavailableView {
+                                Label("Chargement impossible", systemImage: "exclamationmark.triangle")
+                            } description: {
+                                Text(error)
+                            } actions: {
+                                Button("Réessayer") { Task { await store.loadAll() } }
+                                    .buttonStyle(.borderedProminent)
+                            }
+                        } else {
+                            ContentUnavailableView(
+                                "Rien ici",
+                                systemImage: "tray",
+                                description: Text(query.isEmpty ? "Aucune tâche dans cette vue." : "Aucun résultat pour « \(query) ».")
+                            )
+                        }
                     }
                 }
             }

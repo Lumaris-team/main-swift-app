@@ -10,6 +10,7 @@ final class WorkspaceStore: ObservableObject {
     @Published var meta: [String: [[String: Any]]] = [:]
     @Published var isLoading = false
     @Published var lastError: String?
+    @Published var taskLoadError: String?
     @Published var theme = AppTheme()
 
     let api: APIClient
@@ -63,31 +64,47 @@ final class WorkspaceStore: ObservableObject {
         hydrateFromMirror()
         isLoading = true
         lastError = nil
+        taskLoadError = nil
         defer { isLoading = false }
+
+        async let subjectsResp = api.subjects("list", ["all_chapters": true])
+        async let metaResp = api.tasks("meta")
+        async let settingsResp = api.call("api/settings/customization", method: "GET")
+
         do {
-            async let tasksResp = api.tasks("list", ["tables": Self.tableOrder])
-            async let subjectsResp = api.subjects("list", ["all_chapters": true])
-            async let metaResp = api.tasks("meta")
-            async let settingsResp = api.call("api/settings/customization", method: "GET")
-            let (t, s, m) = try await (tasksResp, subjectsResp, metaResp)
-            if let tt = J.dict(t["tables"]) {
-                tables = tt.mapValues { J.array($0) }
-            } else {
-                tables = [:]
+            let response = try await api.tasks("list", ["tables": Self.tableOrder])
+            guard let taskTables = J.dict(response["tables"]) else {
+                throw APIClient.APIError.badResponse
             }
+            var loadedTables: [String: [[String: Any]]] = [:]
+            for table in Self.tableOrder {
+                guard let rows = taskTables[table] as? [[String: Any]] else {
+                    throw APIClient.APIError.badResponse
+                }
+                loadedTables[table] = rows
+            }
+            tables = loadedTables
+        } catch {
+            taskLoadError = error.localizedDescription
+            lastError = error.localizedDescription
+            return
+        }
+
+        do {
+            let (s, m) = try await (subjectsResp, metaResp)
             subjects = J.array(s["subjects"])
             chapters = J.array(s["chapters"])
             meta = J.dict(m["meta"])?.mapValues { J.array($0) } ?? [:]
-            if let resp = try? await settingsResp,
-               let settings = J.dict(J.dict(resp)?["settings"]) {
-                theme = AppTheme(settings: settings)
-            }
-            persistAndDump(tasksTables: tables, subjectsRows: subjects, chapterRows: chapters)
-            // Refresh home-screen widgets with the fresh data (throttled).
-            Task { await WidgetSync.refresh(store: self) }
         } catch {
             lastError = error.localizedDescription
         }
+        if let resp = try? await settingsResp,
+           let settings = J.dict(J.dict(resp)?["settings"]) {
+            theme = AppTheme(settings: settings)
+        }
+        persistAndDump(tasksTables: tables, subjectsRows: subjects, chapterRows: chapters)
+        // Refresh home-screen widgets with the fresh data (throttled).
+        Task { await WidgetSync.refresh(store: self) }
     }
 
     // MARK: - Row helpers
