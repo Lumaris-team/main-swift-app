@@ -50,6 +50,10 @@ final class APIClient {
                 request = try makeRequest(base: base, path: path, method: method, body: body, token: fresh, extraHeaders: extraHeaders)
                 (data, response) = try await URLSession.shared.data(for: request)
             }
+            if let retryResponse = response as? HTTPURLResponse, retryResponse.statusCode == 401 {
+                auth.signOut()
+                throw APIError.notAuthenticated
+            }
         }
 
         guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
