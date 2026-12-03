@@ -244,7 +244,8 @@ struct TasksView: View {
                     (icon: "trash", title: "Corbeille"),
                 ], selection: $filter, accent: store.theme.accent)
                 .padding(.horizontal)
-                .padding(.vertical, 10)
+                .padding(.top, 0)
+                .padding(.bottom, 6)
                 .animation(.easeInOut(duration: 0.45), value: firstFilterTitle)
 
                 // Group / sort controls
@@ -284,11 +285,22 @@ struct TasksView: View {
                 .scrollContentBackground(.hidden)
                 .overlay {
                     if groups.isEmpty && !store.isLoading {
-                        ContentUnavailableView(
-                            "Rien ici",
-                            systemImage: "tray",
-                            description: Text(query.isEmpty ? "Aucune tâche dans cette vue." : "Aucun résultat pour « \(query) ».")
-                        )
+                        if query.isEmpty, let error = store.taskLoadError {
+                            ContentUnavailableView {
+                                Label("Chargement impossible", systemImage: "exclamationmark.triangle")
+                            } description: {
+                                Text(error)
+                            } actions: {
+                                Button("Réessayer") { Task { await store.loadAll() } }
+                                    .buttonStyle(.borderedProminent)
+                            }
+                        } else {
+                            ContentUnavailableView(
+                                "Rien ici",
+                                systemImage: "tray",
+                                description: Text(query.isEmpty ? "Aucune tâche dans cette vue." : "Aucun résultat pour « \(query) ».")
+                            )
+                        }
                     }
                 }
             }
