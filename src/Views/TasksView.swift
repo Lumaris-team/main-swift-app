@@ -238,6 +238,36 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        TextField("Rechercher", text: $query)
+                            .textFieldStyle(.plain)
+                            .font(.subheadline)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .padding(4)
+                    .liquidGlass()
+
+                    Button { editingNew = true } label: {
+                        Image(systemName: "plus")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(store.theme.accent)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+
                 GlassPicker(items: [
                     (icon: firstFilterIcon, title: firstFilterTitle),
                     (icon: "square.grid.2x2", title: "Toutes"),
@@ -306,32 +336,6 @@ struct TasksView: View {
             }
             .background { store.theme.backgroundView() }
             .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbar {
-                // Recherche dans la nav bar : .principal occupe tout
-                // l'espace disponible et s'arrête avant les items trailing.
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        TextField("Rechercher", text: $query)
-                            .textFieldStyle(.plain)
-                            .font(.subheadline)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .padding(4)
-                    .liquidGlass()
-                    .frame(maxWidth: .infinity)
-                }
-                // Même bouton « + » que dans Matières — iOS 26 lui donne
-                // automatiquement l'effet Liquid Glass dans la nav bar.
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { editingNew = true } label: { Image(systemName: "plus") }
-                }
-            }
             .refreshable { await store.loadAll() }
             .sheet(item: Binding(
                 get: { selected.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) } },
