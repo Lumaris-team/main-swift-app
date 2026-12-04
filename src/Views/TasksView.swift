@@ -175,6 +175,16 @@ struct TasksView: View {
         return result
     }
 
+    private var taskListAnimationKey: [String] {
+        groups.flatMap { group in
+            group.rows.map { "\($0.table)-\(J.int($0.row, "task_id"))-\(J.rowDone($0.row, $0.table))" }
+        }
+    }
+
+    private func identifiedRows(_ rows: [Entry]) -> [IdentifiedRow] {
+        rows.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) }
+    }
+
     /// « Toutes » day sections — chronological buckets, "Sans date" last.
     private func dayGroups(_ entries: [Entry]) -> [Group] {
         let cal = Calendar.current
@@ -291,8 +301,8 @@ struct TasksView: View {
                         let group = groups[gi]
                         if !group.title.isEmpty {
                             Section {
-                                ForEach(group.rows.indices, id: \.self) { i in
-                                    taskRow(group.rows[i])
+                                ForEach(identifiedRows(group.rows)) { item in
+                                    taskRow(item.entry)
                                 }
                             } header: {
                                 HStack(spacing: 6) {
@@ -305,14 +315,15 @@ struct TasksView: View {
                                 }
                             }
                         } else {
-                            ForEach(group.rows.indices, id: \.self) { i in
-                                taskRow(group.rows[i])
+                            ForEach(identifiedRows(group.rows)) { item in
+                                taskRow(item.entry)
                             }
                         }
                     }
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .animation(.easeInOut(duration: 0.25), value: taskListAnimationKey)
                 .overlay {
                     if groups.isEmpty && !store.isLoading {
                         if query.isEmpty, let error = store.taskLoadError {
@@ -450,17 +461,37 @@ private struct TaskRow: View {
         return "later"
     }
 
+    private var isDone: Bool { J.rowDone(entry.row, entry.table) }
+
+    private var checkIcon: some View {
+        Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(isDone ? .green : .secondary)
+            .font(.title3)
+            .frame(width: 40, height: 40, alignment: .top)
+            .contentTransition(.symbolEffect(.replace))
+    }
+
     var body: some View {
-        Button(action: onTap) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: J.rowDone(entry.row, entry.table) ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(J.rowDone(entry.row, entry.table) ? .green : .secondary)
-                    .font(.title3)
+        HStack(alignment: .top, spacing: 12) {
+            if entry.table.hasPrefix("trash") {
+                Button(action: onTap) { checkIcon }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Ouvrir la tâche")
+            } else {
+                Button {
+                    Task { await store.toggleDone(table: entry.table, taskId: J.int(entry.row, "task_id")) }
+                } label: {
+                    checkIcon
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isDone ? "Marquer à faire" : "Marquer comme terminée")
+            }
+            Button(action: onTap) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(J.str(entry.row, "title").isEmpty ? "Sans titre" : J.str(entry.row, "title"))
                         .font(.body.weight(.medium))
-                        .strikethrough(J.rowDone(entry.row, entry.table))
-                        .foregroundStyle(J.rowDone(entry.row, entry.table) ? .secondary : .primary)
+                        .strikethrough(isDone)
+                        .foregroundStyle(isDone ? .secondary : .primary)
                     HStack(spacing: 8) {
                         if let d = J.rowDate(entry.row, entry.table) {
                             Label(J.fmtDate(d), systemImage: "calendar")
@@ -487,10 +518,11 @@ private struct TaskRow: View {
                         }
                     }
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .themeCard()
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        .themeCard()
     }
 }
