@@ -280,20 +280,32 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    TextField("Rechercher", text: $query)
-                        .textFieldStyle(.plain)
-                        .font(.subheadline)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        TextField("Rechercher", text: $query)
+                            .textFieldStyle(.plain)
+                            .font(.subheadline)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .padding(4)
+                    .liquidGlass()
+
+                    Button { editingNew = true } label: {
+                        Image(systemName: "plus")
+                            .font(.body)
+                            .foregroundStyle(.tint)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Ajouter une tâche")
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .padding(4)
-                .liquidGlass()
                 .padding(.horizontal)
                 .padding(.top, 4)
                 .padding(.bottom, 6)
@@ -378,11 +390,6 @@ struct TasksView: View {
             }
             .background { store.theme.backgroundView() }
             .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { editingNew = true } label: { Image(systemName: "plus") }
-                }
-            }
             .refreshable { await store.loadAll() }
             .sheet(item: Binding(
                 get: { selected.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) } },

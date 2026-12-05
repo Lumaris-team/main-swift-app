@@ -129,6 +129,7 @@ private struct WebsiteForm: View {
                 TextField("Nom", text: $name)
                 TextField("URL (ex. https://exemple.com)", text: $url)
             }
+            .frostedScrollSurface()
             .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
@@ -150,6 +151,7 @@ private struct WebsiteForm: View {
                 url = initialURL
             }
         }
+        .frostedSheet()
     }
 }
 

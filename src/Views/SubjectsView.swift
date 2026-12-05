@@ -166,6 +166,7 @@ struct SubjectDetailView: View {
                     Text("Chapitres (\(chapters.count))")
                 }
             }
+            .frostedScrollSurface()
             .navigationTitle(J.str(subject, "subject_name"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -199,6 +200,7 @@ struct SubjectDetailView: View {
                                     subjectName: J.str(subject, "subject_name"))
             }
         }
+        .frostedSheet()
     }
 }
 
@@ -235,6 +237,8 @@ struct ChapterDetailView: View {
                         }
                     }
                 }
+
+                ChapterLearningSection(store: store, chapter: chapter)
 
                 Section("Infos") {
                     LabeledContent("Matière", value: store.subjectName(J.int(chapter, "subject_id")))
@@ -286,6 +290,7 @@ struct ChapterDetailView: View {
                     }
                 }
             }
+            .frostedScrollSurface()
             .navigationTitle("Chapitre")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -310,6 +315,7 @@ struct ChapterDetailView: View {
                 ChapterEditorView(store: store, chapter: chapter) { editing = false }
             }
         }
+        .frostedSheet()
     }
 }
 
@@ -401,6 +407,7 @@ struct SubjectEditorView: View {
                 }
                 if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
             }
+            .frostedScrollSurface()
             .navigationTitle(isNew ? "Nouvelle matière" : "Modifier la matière")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -419,6 +426,7 @@ struct SubjectEditorView: View {
                 teacherNotes = J.str(s, "teacher_notes")
             }
         }
+        .frostedSheet()
     }
 
     private func save() async {
@@ -499,6 +507,7 @@ TextField("Description", text: $desc, axis: .vertical).lineLimit(2...4)
                 }
                 if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
             }
+            .frostedScrollSurface()
             .navigationTitle(isNew ? "Nouveau chapitre" : "Modifier le chapitre")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -538,6 +547,7 @@ TextField("Description", text: $desc, axis: .vertical).lineLimit(2...4)
                 if hasSession { selectCourseDay(for: newDate) }
             }
         }
+        .frostedSheet()
     }
 
     private func selectCourseDay(for date: Date) {
@@ -625,6 +635,7 @@ private struct GlobalSynthesisView: View {
                 }
             }
         }
+        .frostedSheet()
     }
 
     private var setupContent: some View {
@@ -662,6 +673,7 @@ private struct GlobalSynthesisView: View {
             }
             if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
         }
+        .frostedScrollSurface()
     }
 
     private func sessionContent(_ value: [String: Any]) -> some View {
@@ -702,7 +714,7 @@ private struct GlobalSynthesisView: View {
             .frame(maxWidth: .infinity)
             .focusable()
         }
-        .background(store.theme.backgroundView())
+        .frostedScrollSurface()
         .onKeyPress(.rightArrow) {
             guard isFlashcardMode, revealed, !saving else { return .ignored }
             gradeCard(4)

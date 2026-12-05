@@ -207,7 +207,7 @@ struct TaskDetailView: View {
                 }
                 .padding()
             }
-            .background { store.theme.backgroundView() }
+            .frostedScrollSurface()
             .navigationTitle("Tâche")
             .toolbar {
                 ToolbarItem(placement: .navigation) {
@@ -252,6 +252,7 @@ struct TaskDetailView: View {
                     }
                 }
             }
+            .frostedSheet()
         }
     }
 
@@ -444,6 +445,7 @@ struct TaskEditorView: View {
                     Section { Text(error).foregroundStyle(.red).font(.footnote) }
                 }
             }
+            .frostedScrollSurface()
             .navigationTitle(isNew ? "Nouvelle tâche" : "Modifier")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -456,6 +458,7 @@ struct TaskEditorView: View {
             }
             .onAppear(perform: load)
         }
+        .frostedSheet()
     }
 
     private func load() {

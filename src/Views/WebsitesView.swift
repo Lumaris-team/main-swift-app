@@ -134,6 +134,7 @@ private struct WebsiteForm: View {
                     .keyboardType(.URL)
                     .autocapitalization(.none)
             }
+            .frostedScrollSurface()
             .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
@@ -155,7 +156,8 @@ private struct WebsiteForm: View {
                 url = initialURL
             }
         }
-        .presentationDetents([.medium])
+        .frostedSheet()
+        .presentationDetents([.medium, .large])
     }
 }
 
