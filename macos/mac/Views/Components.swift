@@ -31,12 +31,17 @@ struct PillPicker: View {
 }
 
 extension View {
-    /// Frosted card for rows floating over the themed gradient.
+    /// Neutral Liquid Glass card with a strong frosted-material fallback.
     func themeCard(padding: CGFloat = 12) -> some View {
         self
             .padding(padding)
-            .background(.ultraThinMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background {
+                if #available(macOS 26.0, *) {
+                    Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                } else {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.thickMaterial)
+                }
+            }
     }
 
     /// Liquid Glass capsule on macOS 26+; falls back to material below.

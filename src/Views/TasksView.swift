@@ -5,7 +5,9 @@ import SwiftUI
 /// swipe to done/trash, detail sheet.
 struct TasksView: View {
     @ObservedObject var store: WorkspaceStore
-    @State private var filter = 1 // 0 aujourd'hui, 1 toutes, 2 corbeille
+    /// Clé de filtre stable : "today" | "all" | "afterclass" | "trash".
+    /// « afterclass » est la vue par défaut, comme le workspace web.
+    @State private var filterKey = "afterclass"
     @State private var query = ""
     @State private var selected: (table: String, row: [String: Any])?
     @State private var editingNew = false
@@ -59,14 +61,44 @@ struct TasksView: View {
     private var firstFilterIcon: String { afterClassMorph ? "moon.stars" : "sun.max" }
     private var firstFilterTitle: String { afterClassMorph ? "Après-cours" : "Aujourd'hui" }
 
+    /// Entrées du sélecteur : (key, icon, title). Quand le morph est actif,
+    /// le premier item EST « Après-cours » — l'entrée dédiée est omise pour
+    /// éviter le doublon.
+    private var pickerEntries: [(key: String, icon: String, title: String)] {
+        var list: [(key: String, icon: String, title: String)] = []
+        if afterClassMorph {
+            list.append(("afterclass", firstFilterIcon, firstFilterTitle))
+        } else {
+            list.append(("today", "sun.max", "Aujourd'hui"))
+        }
+        list.append(("all", "square.grid.2x2", "Toutes"))
+        if !afterClassMorph {
+            list.append(("afterclass", "moon.stars", "Après-cours"))
+        }
+        list.append(("trash", "trash", "Corbeille"))
+        return list
+    }
+
+    /// La clé demandée si elle existe dans le sélecteur courant, sinon la
+    /// première entrée (le morph peut faire disparaître « Aujourd'hui »).
+    private var effectiveFilterKey: String {
+        let keys = pickerEntries.map(\.key)
+        return keys.contains(filterKey) ? filterKey : keys[0]
+    }
+
+    private var filterSelection: Binding<Int> {
+        Binding(
+            get: { pickerEntries.firstIndex { $0.key == effectiveFilterKey } ?? 0 },
+            set: { filterKey = pickerEntries[$0].key }
+        )
+    }
+
     private var visibleEntries: [Entry] {
-        switch filter {
-        case 0:
-            if afterClassMorph {
-                return allEntries.filter { J.int($0.row, "after_class") == 1 && matches($0) }
-            }
-            return allEntries.filter { isToday($0) && matches($0) }
-        case 2: return trashEntries.filter(matches)
+        switch effectiveFilterKey {
+        case "afterclass":
+            return allEntries.filter { J.int($0.row, "after_class") == 1 && matches($0) }
+        case "trash": return trashEntries.filter(matches)
+        case "today": return allEntries.filter { isToday($0) && matches($0) }
         default: return allEntries.filter(matches)
         }
     }
@@ -161,7 +193,7 @@ struct TasksView: View {
                     return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
                 }
                 .map { Group(title: $0.title, color: $0.color, rows: sortRows($0.rows)) }
-        } else if filter == 1 {
+        } else if effectiveFilterKey == "all" {
             // « Toutes » + échéance → sections par jour (comportement d'origine)
             result = dayGroups(entries)
         } else {
@@ -248,41 +280,29 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        TextField("Rechercher", text: $query)
-                            .textFieldStyle(.plain)
-                            .font(.subheadline)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .padding(4)
-                    .liquidGlass()
-
-                    Button { editingNew = true } label: {
-                        Image(systemName: "plus")
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(store.theme.accent)
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    TextField("Rechercher", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.subheadline)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .padding(4)
+                .liquidGlass()
                 .padding(.horizontal)
                 .padding(.top, 4)
                 .padding(.bottom, 6)
 
-                GlassPicker(items: [
-                    (icon: firstFilterIcon, title: firstFilterTitle),
-                    (icon: "square.grid.2x2", title: "Toutes"),
-                    (icon: "trash", title: "Corbeille"),
-                ], selection: $filter, accent: store.theme.accent)
+                GlassPicker(
+                    items: pickerEntries.map { (icon: $0.icon as String?, title: $0.title) },
+                    selection: filterSelection,
+                    accent: store.theme.accent
+                )
                 .padding(.horizontal)
                 .padding(.top, 0)
                 .padding(.bottom, 6)
@@ -310,9 +330,20 @@ struct TasksView: View {
                                         Circle().fill(c).frame(width: 8, height: 8)
                                     }
                                     Text(group.title)
+                                        .font(.subheadline.weight(.semibold))
                                     Text("\(group.rows.count)")
-                                        .foregroundStyle(.secondary)
+                                        .font(.caption.weight(.bold))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(store.theme.accent.opacity(0.22))
+                                        .foregroundStyle(store.theme.accent)
+                                        .clipShape(Capsule())
                                 }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(.ultraThinMaterial)
+                                .clipShape(Capsule())
+                                .padding(.vertical, 3)
                             }
                         } else {
                             ForEach(identifiedRows(group.rows)) { item in
@@ -347,6 +378,11 @@ struct TasksView: View {
             }
             .background { store.theme.backgroundView() }
             .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { editingNew = true } label: { Image(systemName: "plus") }
+                }
+            }
             .refreshable { await store.loadAll() }
             .sheet(item: Binding(
                 get: { selected.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) } },
