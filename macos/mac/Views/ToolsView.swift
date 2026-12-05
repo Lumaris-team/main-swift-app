@@ -237,7 +237,7 @@ private struct ConverterPane: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
+        .frostedScrollSurface()
     }
 
     private func convert() async {

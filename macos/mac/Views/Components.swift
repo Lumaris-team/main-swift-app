@@ -31,6 +31,18 @@ struct PillPicker: View {
 }
 
 extension View {
+    func frostedSheet() -> some View {
+        presentationBackground(.thickMaterial)
+    }
+
+    @ViewBuilder
+    func frostedScrollSurface() -> some View {
+        scrollContentBackground(.hidden)
+            .background(.thickMaterial)
+            .scrollDisabled(false)
+            .scrollIndicators(.visible)
+    }
+
     /// Neutral Liquid Glass card with a strong frosted-material fallback.
     func themeCard(padding: CGFloat = 12) -> some View {
         self
