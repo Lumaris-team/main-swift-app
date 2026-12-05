@@ -165,6 +165,54 @@ final class WorkspaceStore: ObservableObject {
         chapters.first { J.int($0, "lesson_id") == id }.map { J.str($0, "lesson_name") } ?? ""
     }
 
+    static func courseDays(of chapter: [String: Any]) -> [(day: String, content: String)] {
+        let raw = J.str(chapter, "body")
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        var parsed: Any?
+        if let data = raw.data(using: .utf8) { parsed = try? JSONSerialization.jsonObject(with: data) }
+        if let dictionary = parsed as? [String: Any] {
+            let hasDateKey = dictionary.keys.contains { isCourseDay($0) }
+            if hasDateKey || dictionary["legacy"] is String {
+                var days = dictionary.compactMapValues { value -> String? in
+                    if let text = value as? String { return text }
+                    guard JSONSerialization.isValidJSONObject(value),
+                          let data = try? JSONSerialization.data(withJSONObject: value),
+                          let text = String(data: data, encoding: .utf8) else { return nil }
+                    return text
+                }
+                days = days.filter { isCourseDay($0.key) || $0.key == "legacy" }
+                return days.keys.sorted {
+                    if $0 == "legacy" { return false }
+                    if $1 == "legacy" { return true }
+                    return $0 > $1
+                }.compactMap { key in
+                    guard let content = days[key], !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                    return (day: key, content: content)
+                }
+            }
+        }
+        let fallback = J.str(chapter, "session_date").prefix(10)
+        let day = isCourseDay(String(fallback)) ? String(fallback) : "legacy"
+        return [(day: day, content: raw)]
+    }
+
+    static func serializeCourseDays(_ days: [String: String]) -> String {
+        let content = days.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !content.isEmpty, JSONSerialization.isValidJSONObject(content),
+              let data = try? JSONSerialization.data(withJSONObject: content, options: [.sortedKeys]),
+              let value = String(data: data, encoding: .utf8) else { return "" }
+        return value
+    }
+
+    private static func isCourseDay(_ value: String) -> Bool {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        guard let date = formatter.date(from: value) else { return false }
+        return formatter.string(from: date) == value
+    }
+
     // MARK: - Mutations
 
     func toggleDone(table: String, taskId: Int) async {
@@ -210,6 +258,19 @@ final class WorkspaceStore: ObservableObject {
     func updateChapter(lessonId: Int, fields: [String: Any]) async throws {
         _ = try await api.subjects("update-chapter", ["lesson_id": lessonId, "fields": fields])
         await loadAll()
+    }
+
+    func synthesize(amount: Int, unit: String, mode: String, subjectId: Int? = nil) async throws -> [String: Any] {
+        var payload: [String: Any] = ["amount": amount, "unit": unit, "mode": mode]
+        if let subjectId { payload["subject_id"] = subjectId }
+        return try await api.learning("synthesis", payload)
+    }
+
+    func gradeFlashcard(lessonId: Int, cardId: String, front: String, quality: Int) async throws {
+        _ = try await api.learning("review-log", [
+            "lesson_id": lessonId,
+            "grades": [["card_id": cardId, "front": front, "q": quality]],
+        ])
     }
 
     func deleteChapter(lessonId: Int) async {

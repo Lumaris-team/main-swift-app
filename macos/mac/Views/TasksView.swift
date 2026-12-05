@@ -243,29 +243,17 @@ struct TasksView: View {
                     .padding(.horizontal)
                     .padding(.vertical, 4)
 
-                // Search + quick-add on a single compact row
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        TextField("Rechercher…", text: $query)
-                            .font(.subheadline)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .liquidGlass()
-
-                    Button { editingNew = true } label: {
-                        Image(systemName: "plus")
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(store.theme.accent)
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
+                // Search row
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    TextField("Rechercher…", text: $query)
+                        .font(.subheadline)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .liquidGlass()
                 .padding(.horizontal)
                 .padding(.bottom, 8)
 
@@ -327,6 +315,11 @@ struct TasksView: View {
                 }
             }
             .navigationTitle("Tâches")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { editingNew = true } label: { Image(systemName: "plus") }
+                }
+            }
             .refreshable { await store.loadAll() }
             .task { MacActions.shared.newTask = { editingNew = true } }
             .sheet(item: Binding(
