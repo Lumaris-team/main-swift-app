@@ -437,12 +437,19 @@ struct ChapterDetailView: View {
     @State private var examPlan = false
     @State private var editCourse = false
     @State private var globalSynthesis = false
+    @State private var visualsTab: Int? = nil
+    @State private var lexiconOpen = false
+    @State private var errorsOpen = false
+    @State private var exportOpen = false
     @State private var sessionCount = 0
     @State private var pointsTotal = 0
 
     private var courseDaysEmpty: Bool {
         WorkspaceStore.courseDays(of: chapter).isEmpty
     }
+
+    private var lexiconCount: Int { ChapterLexicon.count(chapter) }
+    private var errorLog: ChapterErrorLog { ChapterErrorLog.parse(chapter) }
 
     /// Due-first SM-2 stats for the review button label.
     private var flashcardStats: (total: Int, due: Int) {
@@ -799,6 +806,23 @@ struct ChapterDetailView: View {
             .sheet(isPresented: $globalSynthesis) {
                 GlobalSynthesisView(store: store, subjectId: J.int(chapter, "subject_id"))
             }
+            .sheet(item: Binding(
+                get: { visualsTab.map { VisualsTab(id: $0) } },
+                set: { visualsTab = $0?.id }
+            )) { t in
+                ChapterVisualsSheet(chapter: chapter, initialTab: t.id)
+            }
+            .sheet(isPresented: $lexiconOpen) {
+                ChapterLexiconSheet(store: store, chapter: chapter) {
+                    Task { await store.loadAll() }
+                }
+            }
+            .sheet(isPresented: $errorsOpen) {
+                ChapterErrorsSheet(store: store, chapter: chapter)
+            }
+            .sheet(isPresented: $exportOpen) {
+                ChapterExportSheet(store: store, chapter: chapter)
+            }
         }
         .frostedSheet()
     }
@@ -906,6 +930,25 @@ struct ChapterDetailView: View {
                                         desc: "Créer les cartes à partir du cours") { Task { await generateFlashcards() } }
                     ChapterActionButton(icon: "checklist", title: "Générer des exercices",
                                         desc: "Créer quiz et activités") { Task { await generateActivities() } }
+                }
+                Text("VISUALISATIONS").eyebrowStyle
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    ChapterActionButton(icon: "circle.hexagongrid", title: "Carte mentale",
+                                        desc: J.optStr(chapter, "mind_card") != nil ? "Schéma arborescent du chapitre" : "Générée avec le cours") { visualsTab = 0 }
+                    ChapterActionButton(icon: "rectangle.on.rectangle.slash", title: "Schéma animé",
+                                        desc: J.optStr(chapter, "diagram") != nil ? "Diagramme du chapitre" : "Généré avec le cours") { visualsTab = 1 }
+                }
+                Text("LEXIQUE & ERREURS").eyebrowStyle
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    ChapterActionButton(icon: "book.closed", title: "Lexique",
+                                        desc: lexiconCount > 0 ? "\(lexiconCount) termes — définitions, notions, traductions" : "Définitions et vocabulaire du cours") { lexiconOpen = true }
+                    if !errorLog.isEmpty {
+                        ChapterActionButton(icon: "exclamationmark.triangle",
+                                            title: "Erreurs (\(errorLog.entries.count))",
+                                            desc: "Erreurs des séances, par degré") { errorsOpen = true }
+                    }
+                    ChapterActionButton(icon: "square.and.arrow.up", title: "Exporter",
+                                        desc: "PDF ou image — cours, lexique, flashcards") { exportOpen = true }
                 }
                 if !hasSources {
                     Text("Importe d'abord une leçon (Modifier → Texte de la leçon) pour générer.")
@@ -1139,7 +1182,7 @@ struct ChapterDetailView: View {
 
 /// Due-first review: flip → grade Encore(g-hard q=2)/Compris(q=4)/Parfait(q=5)
 /// → POST review-log → backend reschedules each card (ease/interval/due…).
-private struct FlashcardReviewSheet: View {
+struct FlashcardReviewSheet: View {
     @ObservedObject var store: WorkspaceStore
     let chapter: [String: Any]
     @Environment(\.dismiss) private var dismiss
@@ -1999,7 +2042,7 @@ private struct ChapterPickSheet: View {
     }
 }
 
-private struct GlobalSynthesisView: View {
+struct GlobalSynthesisView: View {
     @ObservedObject var store: WorkspaceStore
     var subjectId: Int? = nil
     var subjectName: String = ""

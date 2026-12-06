@@ -17,6 +17,14 @@ private struct TaskDetailFact: Identifiable {
 private enum TaskDetailSheet: Identifiable {
     case editor(table: String, row: [String: Any]?, parentTaskId: Int?, closeDetailOnDone: Bool)
     case detail(table: String, row: [String: Any])
+    case chapter([String: Any])
+    case subject([String: Any])
+    case learnMaterial(chapter: [String: Any], key: String)
+    case spaced(chapter: [String: Any])
+    case flashcards(chapter: [String: Any])
+    case testSetup(chapter: [String: Any])
+    case synthesis(subjectId: Int)
+    case chapterTool(chapter: [String: Any], tool: String)
 
     var id: String {
         switch self {
@@ -24,6 +32,14 @@ private enum TaskDetailSheet: Identifiable {
             return "editor-\(table)-\(J.int(row ?? [:], "task_id"))-\(parentTaskId ?? 0)"
         case .detail(let table, let row):
             return "detail-\(table)-\(J.int(row, "task_id"))"
+        case .chapter(let c): return "chapter-\(J.int(c, "lesson_id"))"
+        case .subject(let s): return "subject-\(J.int(s, "subject_id"))"
+        case .learnMaterial(let c, let k): return "learnmat-\(J.int(c, "lesson_id"))-\(k)"
+        case .spaced(let c): return "spaced-\(J.int(c, "lesson_id"))"
+        case .flashcards(let c): return "flash-\(J.int(c, "lesson_id"))"
+        case .testSetup(let c): return "test-\(J.int(c, "lesson_id"))"
+        case .synthesis(let sid): return "synthesis-\(sid)"
+        case .chapterTool(let c, let t): return "tool-\(J.int(c, "lesson_id"))-\(t)"
         }
     }
 }
@@ -36,6 +52,11 @@ struct TaskDetailView: View {
     @State private var activeSheet: TaskDetailSheet?
     @State private var confirmPurge = false
     @State private var trashBusy = false
+    @State private var runnerSession: [String: Any]? = nil
+    @State private var pendingSession: [String: Any]? = nil
+    @State private var pendingLaunch: (chapter: [String: Any], key: String)? = nil
+    @State private var showResumeChoice = false
+    @State private var launchError: String? = nil
 
     private var currentRow: [String: Any] {
         store.taskEntry(taskId: J.int(row, "task_id"))?.row ?? row
@@ -133,6 +154,10 @@ struct TaskDetailView: View {
         let action = J.str(currentRow, "linked_action")
         if !action.isEmpty {
             facts.append(TaskDetailFact(label: "Action", value: actionLabel(action)))
+        }
+        let learnKey = J.str(currentRow, "learn_method")
+        if !learnKey.isEmpty, let m = ReviewCatalog.method(learnKey) {
+            facts.append(TaskDetailFact(label: "Méthode d’apprentissage", value: m.label))
         }
         let path = J.str(currentRow, "path")
         if !path.isEmpty && path != "/" {
@@ -255,6 +280,7 @@ struct TaskDetailView: View {
                     if !organizationFacts.isEmpty {
                         factCard("Organisation", facts: organizationFacts)
                     }
+                    if !table.hasPrefix("trash") { learningLinkCard }
                     let details = J.str(currentRow, "text_body").trimmingCharacters(in: .whitespacesAndNewlines)
                     if !details.isEmpty {
                         textCard("Détails", text: details)
@@ -430,7 +456,83 @@ struct TaskDetailView: View {
                     TaskDetailView(store: store, table: detailTable, row: detailRow) {
                         activeSheet = nil
                     }
+                case .chapter(let ch):
+                    ChapterDetailView(store: store, chapter: ch) { activeSheet = nil }
+                case .subject(let subj):
+                    SubjectDetailView(store: store, subject: subj, onPickChapter: { picked in
+                        if let picked { activeSheet = .chapter(picked) }
+                    })
+                case .learnMaterial(let ch, let key):
+                    LearnMaterialView(store: store, chapter: ch, methodKey: key)
+                case .spaced(let ch):
+                    SpacedReviewSheet(store: store, chapter: ch)
+                case .flashcards(let ch):
+                    FlashcardReviewSheet(store: store, chapter: ch)
+                case .testSetup(let ch):
+                    TestSetupSheet(quizCount: Self.quizCount(of: ch)) { notation, maxMinutes in
+                        activeSheet = nil
+                        // Launch the mock-exam session directly.
+                        Task {
+                            do {
+                                var payload: [String: Any] = [
+                                    "lesson_id": J.int(ch, "lesson_id"),
+                                    "activity_type": "test",
+                                    "method": "mock_exam",
+                                    "notation": notation,
+                                    "task_id": J.int(currentRow, "task_id"),
+                                ]
+                                if let maxMinutes { payload["max_minutes"] = maxMinutes }
+                                let result = try await store.api.learning("session-start", payload)
+                                if let session = J.dict(result["session"]) {
+                                    runnerSession = session
+                                }
+                            } catch { launchError = error.localizedDescription }
+                        }
+                    }
+                case .synthesis(let sid):
+                    GlobalSynthesisView(store: store, subjectId: sid)
+                case .chapterTool(let ch, _):
+                    ChapterDetailView(store: store, chapter: ch) { activeSheet = nil }
                 }
+            }
+            .sheet(isPresented: Binding(
+                get: { runnerSession != nil },
+                set: { if !$0 { runnerSession = nil } }
+            )) {
+                if let s = runnerSession {
+                    LearningSessionRunnerView(store: store, session: s) {
+                        Task { await store.loadAll() }
+                    }
+                }
+            }
+            .confirmationDialog(
+                "Une séance existe déjà",
+                isPresented: $showResumeChoice,
+                titleVisibility: .visible
+            ) {
+                Button("Reprendre") {
+                    if let s = pendingSession { runnerSession = s }
+                }
+                Button("Supprimer et recommencer", role: .destructive) {
+                    if let s = pendingSession, let launch = pendingLaunch {
+                        let key = launch.key
+                        Task {
+                            _ = try? await store.api.learning("session-discard", ["session_id": J.str(s, "id")])
+                            startGuided(chapter: launch.chapter, key: key, taskId: J.int(currentRow, "task_id"))
+                        }
+                    }
+                }
+                Button("Annuler", role: .cancel) {}
+            } message: {
+                Text("Reprenez la progression sauvegardée ou supprimez-la pour recommencer.")
+            }
+            .alert("Lancement impossible", isPresented: Binding(
+                get: { launchError != nil },
+                set: { if !$0 { launchError = nil } }
+            )) {
+                Button("OK") { launchError = nil }
+            } message: {
+                Text(launchError ?? "")
             }
             .confirmationDialog(
                 "Supprimer définitivement ?",
@@ -482,6 +584,134 @@ struct TaskDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .themeCard()
+    }
+
+    // MARK: - Learning link (subject / chapter / method → guide or launch)
+
+    private var linkedChapter: [String: Any]? {
+        let cid = J.int(currentRow, "chapter_id")
+        guard cid > 0 else { return nil }
+        return store.chapters.first { J.int($0, "lesson_id") == cid }
+    }
+
+    private var linkedSubject: [String: Any]? {
+        let sid = J.int(currentRow, "subject_id")
+        guard sid > 0 else { return nil }
+        return store.subjects.first { J.int($0, "subject_id") == sid }
+    }
+
+    private var learnMethodKey: String { J.str(currentRow, "learn_method") }
+
+    private var learningLinkCard: some View {
+        let ch = linkedChapter
+        let subj = linkedSubject
+        let lm = ReviewCatalog.method(learnMethodKey)
+        let act = J.str(currentRow, "linked_action")
+        let hasLink = ch != nil || subj != nil || lm != nil || !act.isEmpty
+        return Group {
+            if hasLink {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Lien d’apprentissage").font(.headline)
+                    if let ch, let lm {
+                        Button { launchLearning(chapter: ch, key: lm.key) } label: {
+                            Label("Lancer — \(lm.label)", systemImage: "play.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(AppTheme.uiAccent)
+                    }
+                    if let ch {
+                        Button { activeSheet = .chapter(ch) } label: {
+                            Label("Ouvrir le chapitre — \(J.str(ch, "lesson_name"))", systemImage: "book")
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.bordered)
+                    } else if let subj {
+                        Button { activeSheet = .subject(subj) } label: {
+                            Label("Ouvrir la matière — \(J.str(subj, "subject_name"))", systemImage: "books.vertical")
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    if !act.isEmpty, let ch {
+                        Button { activeSheet = .chapterTool(chapter: ch, tool: act) } label: {
+                            Label("\(actionLabel(act)) — \(J.str(ch, "lesson_name"))", systemImage: "bolt")
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Text(ch != nil && lm != nil
+                         ? "La séance lancée coche cette tâche automatiquement à l'enregistrement."
+                         : ch != nil ? "Ouvre le chapitre lié pour choisir une méthode ou un outil."
+                         : subj != nil ? "Ouvre la matière liée pour choisir un chapitre."
+                         : "Choisis une méthode ou un chapitre pour rendre cette tâche lançable.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .themeCard()
+            }
+        }
+    }
+
+    /// Route a learn-method key exactly like ChapterDetailView.pickMethod.
+    private func launchLearning(chapter ch: [String: Any], key: String) {
+        guard let m = ReviewCatalog.method(key) else { return }
+        let taskId = J.int(currentRow, "task_id")
+        switch m.key {
+        case "flashcards":
+            activeSheet = .flashcards(chapter: ch)
+        case "activities":
+            activeSheet = .testSetup(chapter: ch)
+        case "spaced":
+            activeSheet = .spaced(chapter: ch)
+        case "global_synthesis":
+            activeSheet = .synthesis(subjectId: J.int(ch, "subject_id"))
+        default:
+            if m.gen {
+                activeSheet = .learnMaterial(chapter: ch, key: m.key)
+            } else {
+                startGuided(chapter: ch, key: m.key, taskId: taskId)
+            }
+        }
+    }
+
+    /// session-start guided + task link; mirrors ChapterDetailView.startSession.
+    private func startGuided(chapter ch: [String: Any], key: String, taskId: Int) {
+        launchError = nil
+        Task {
+            do {
+                var payload: [String: Any] = [
+                    "lesson_id": J.int(ch, "lesson_id"),
+                    "activity_type": "guided",
+                    "method": key,
+                ]
+                if taskId > 0 { payload["task_id"] = taskId }
+                let result = try await store.api.learning("session-start", payload)
+                if J.bool(result, "requires_choice"), let session = J.dict(result["session"]) {
+                    pendingSession = session
+                    pendingLaunch = (ch, key)
+                    showResumeChoice = true
+                } else if let session = J.dict(result["session"]) {
+                    runnerSession = session
+                } else {
+                    throw APIClient.APIError.badResponse
+                }
+            } catch {
+                launchError = error.localizedDescription
+            }
+        }
+    }
+
+    private static func quizCount(of chapter: [String: Any]) -> Int {
+        let raw = J.str(chapter, "tests")
+        guard !raw.isEmpty, let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let acts = obj["activities"] as? [Any] else { return 0 }
+        return acts.count
     }
 
     private func subtaskIsDone(_ entry: RelatedTask) -> Bool {
@@ -543,6 +773,7 @@ struct TaskEditorView: View {
     @State private var labelId = 0
     @State private var path = "/"
     @State private var linkedAction = ""
+    @State private var learnMethod = ""
     @State private var frequency = ""
     @State private var homeworksId = ""
     @State private var urlsText = ""
@@ -736,6 +967,14 @@ struct TaskEditorView: View {
                         Picker("Action liée", selection: $linkedAction) {
                             ForEach(actions, id: \.0) { Text($1).tag($0) }
                         }
+                        Picker("Méthode d’apprentissage", selection: $learnMethod) {
+                            Text("—").tag("")
+                            ForEach(ReviewCatalog.categories) { cat in
+                                Section(cat.title) {
+                                    ForEach(cat.methods) { m in Text(m.label).tag(m.key) }
+                                }
+                            }
+                        }
                     }
                     if isSchoolTask {
                         Picker("Méthode", selection: $methodId) {
@@ -881,6 +1120,7 @@ struct TaskEditorView: View {
         flagId = J.int(row, "flags_id")
         labelId = J.int(row, "labels_id")
         linkedAction = J.str(row, "linked_action")
+        learnMethod = J.str(row, "learn_method")
         frequency = J.str(row, "frequency")
         homeworksId = J.str(row, "homeworks_id")
         path = J.str(row, "path").isEmpty ? "/" : J.str(row, "path")
@@ -924,6 +1164,7 @@ struct TaskEditorView: View {
         attentionId = i("attention_level_id"); flagId = i("flags_id")
         labelId = i("labels_id")
         if !s("linked_action").isEmpty { linkedAction = s("linked_action") }
+        if !s("learn_method").isEmpty { learnMethod = s("learn_method") }
         if !s("frequency").isEmpty { frequency = s("frequency") }
         if !s("scope").isEmpty { scope = s("scope") }
         if !s("path").isEmpty { path = s("path") }
@@ -1074,6 +1315,7 @@ struct TaskEditorView: View {
             "labels_id": labelId,
             "path": path.isEmpty ? "/" : path,
             "linked_action": linkedAction,
+            "learn_method": learnMethod,
             "frequency": isRepeat ? frequency : "",
             "duration": durHours * 60 + durMinutes,
             "steps": stepsJSON(),

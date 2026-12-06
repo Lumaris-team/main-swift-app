@@ -100,15 +100,48 @@ enum WidgetSync {
     // MARK: - ÉcoleDirecte: snapshot fields + JSON payloads
 
     private static func refreshED(store: WorkspaceStore, snap: inout WidgetSnapshot) async {
-        async let gradesResp = try? store.api.ed("grades", headers: ["filter": "true"])
-        async let averagesResp = try? store.api.ed("averages")
-        async let hwResp = try? store.api.ed("homeworks", headers: ["filter": "true"])
-        async let ttResp = try? store.api.ed("timetable", headers: ["filter": "true"])
-        let (grades, averages, homeworks, timetable) = await (gradesResp, averagesResp, hwResp, ttResp)
+        async let gradesReq = try? store.api.ed("grades", headers: ["filter": "true"])
+        async let averagesReq = try? store.api.ed("averages")
+        async let hwReq = try? store.api.ed("homeworks", headers: ["filter": "true"])
+        async let ttReq = try? store.api.ed("timetable", headers: ["filter": "true"])
+        let (gradesResp, averagesResp, hwResp, ttResp) = await (gradesReq, averagesReq, hwReq, ttReq)
+
+        // Cold ED session: responses carry {ed_session_cold, cached} — the
+        // cached D1 snapshot feeds the widgets instead of wiping them.
+        func isCold(_ r: [String: Any]?) -> Bool { J.bool(r ?? [:], "ed_session_cold") }
+        let cached = [gradesResp, averagesResp, hwResp, ttResp].compactMap { r -> [String: Any]? in
+            guard let r else { return nil }
+            return J.dict(r["cached"])
+        }.first
+        let coldTT = isCold(ttResp) ? TimetableView.cachedTimetable(cached)?.0 : nil
 
         // ----- Grades -----
         var gradeItems: [[String: Any]] = []
-        if let g = grades, !J.bool(g, "qcm_required") {
+        // ed_marks rows (source='ed') → the {term:{subject:[notes]}} shape
+        // flattenGrades expects.
+        var gradeSource = gradesResp
+        if isCold(gradesResp) {
+            gradeSource = nil
+            let marks = J.array(cached?["marks"])
+            if !marks.isEmpty {
+                var tree: [String: Any] = [:]
+                for m in marks {
+                    let p = J.str(m, "periode").isEmpty ? "annee" : J.str(m, "periode")
+                    let mat = J.str(m, "matiere").isEmpty ? "Sans matière" : J.str(m, "matiere")
+                    var subjects = J.dict(tree[p]) ?? [:]
+                    var notes = subjects[mat] as? [[String: Any]] ?? []
+                    notes.append([
+                        "titre": J.str(m, "titre"), "note": J.str(m, "note"),
+                        "noteSur": J.str(m, "note_sur"), "coefficient": J.str(m, "coefficient"),
+                        "date": J.str(m, "date"), "commentaire": J.str(m, "commentaire"),
+                    ])
+                    subjects[mat] = notes
+                    tree[p] = subjects
+                }
+                gradeSource = tree
+            }
+        }
+        if let g = gradeSource, !J.bool(g, "qcm_required") {
             gradeItems = flattenGrades(g)
             // Latest grade → widget
             if let latest = gradeItems.first {
@@ -130,11 +163,13 @@ enum WidgetSync {
             }
             ShortcutJSONStore.saveSeenGradeKeys(keys)
         }
-        saveJSON("allGrades", ["count": gradeItems.count, "grades": gradeItems])
+        if !(isCold(gradesResp) && gradeItems.isEmpty) {
+            saveJSON("allGrades", ["count": gradeItems.count, "grades": gradeItems])
+        }
 
         // ----- Averages -----
         var avgPayload: [String: Any] = [:]
-        if let a = averages, !J.bool(a, "qcm_required") {
+        if let a = averagesResp, !J.bool(a, "qcm_required"), !isCold(averagesResp) {
             for (key, term) in a {
                 guard let t = J.dict(term), let avg = t["moyenne_generale"] as? Double, avg > 0 else { continue }
                 avgPayload[key] = (avg * 100).rounded() / 100
@@ -148,11 +183,38 @@ enum WidgetSync {
                 snap.averageLabel = "Moyenne"
             }
         }
-        saveJSON("averages", avgPayload)
+        if !(isCold(averagesResp) && avgPayload.isEmpty) {
+            saveJSON("averages", avgPayload)
+        }
 
         // ----- Homeworks -----
         var hwItems: [[String: Any]] = []
-        if let h = homeworks, !J.bool(h, "qcm_required"), let byDate = J.dict(h["data"]) {
+        let coldHomeworks = J.array(cached?["homeworks"]).filter { !J.bool($0, "deleted") }
+        if isCold(hwResp), !coldHomeworks.isEmpty {
+            // school_data.homeworks mirror — `raw` holds the original devoir.
+            for r in coldHomeworks {
+                var devoir: [String: Any] = [:]
+                if let rawStr = J.optStr(r, "raw"), let d = rawStr.data(using: .utf8),
+                   let parsed = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { devoir = parsed }
+                if devoir.isEmpty {
+                    devoir = ["titre": J.str(r, "title"), "fait": J.bool(r, "done") ? 1 : 0]
+                }
+                hwItems.append([
+                    "date": String(J.str(r, "date").prefix(10)),
+                    "title": hwTitle(devoir),
+                    "subject": hwSubject(devoir),
+                    "done": J.bool(r, "done") == true || J.bool(devoir, "fait") || J.bool(devoir, "effectue")
+                        || J.bool(J.dict(devoir["aFaire"]) ?? [:], "fait"),
+                ])
+            }
+            hwItems.sort { J.str($0, "date") < J.str($1, "date") }
+            let openHw = hwItems.filter { !J.bool($0, "done") }
+            snap.homeworkOpen = openHw.count
+            snap.homeworkItems = openHw.prefix(3).map {
+                WidgetSnapshot.Item(title: J.str($0, "title"),
+                                    sub: "\(J.str($0, "subject").isEmpty ? "" : "\(J.str($0, "subject")) · ")\(J.str($0, "date"))")
+            }
+        } else if let h = hwResp, !J.bool(h, "qcm_required"), let byDate = J.dict(h["data"]) {
             for (date, listAny) in byDate {
                 for d in J.array(listAny) {
                     let done = J.bool(d, "fait") || J.bool(d, "effectue")
@@ -173,13 +235,18 @@ enum WidgetSync {
                                     sub: "\(J.str($0, "subject").isEmpty ? "" : "\(J.str($0, "subject")) · ")\(J.str($0, "date"))")
             }
         }
-        saveJSON("homeworksOpen", [
-            "count": hwItems.filter { !J.bool($0, "done") }.count,
-            "items": hwItems.filter { !J.bool($0, "done") },
-        ])
+        // Ne pas écraser les widgets avec du vide quand la session est froide
+        // et que le snapshot D1 est lui aussi vide.
+        if !(isCold(hwResp) && hwItems.isEmpty) {
+            saveJSON("homeworksOpen", [
+                "count": hwItems.filter { !J.bool($0, "done") }.count,
+                "items": hwItems.filter { !J.bool($0, "done") },
+            ])
+        }
 
         // ----- Timetable: cancelled courses + today -----
-        if let t = timetable, !J.bool(t, "qcm_required") {
+        let ttSource = isCold(ttResp) ? coldTT : ttResp
+        if let t = ttSource, !J.bool(t, "qcm_required") {
             var cancelled: [[String: Any]] = []
             for (weekKey, weekLabel) in [("semaineA", "A"), ("semaineB", "B")] {
                 guard let week = J.dict(t[weekKey]) else { continue }

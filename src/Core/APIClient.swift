@@ -62,6 +62,12 @@ final class APIClient {
             throw APIError.http(http.statusCode, J.str(json ?? [:], "error"))
         }
         if let resp = json?["resp"] {
+            // ED cold-session responses carry ed_session_cold + a D1 `cached`
+            // snapshot — they must reach the caller untouched (error field is
+            // informational, not fatal).
+            if (resp as? [String: Any])?["ed_session_cold"] as? Bool == true {
+                return resp
+            }
             if let err = (resp as? [String: Any]).flatMap({ $0["error"] as? String }), !err.isEmpty {
                 throw APIError.workerError(err)
             }
@@ -103,6 +109,20 @@ final class APIClient {
 
     func edPost(_ subpath: String, _ payload: [String: Any]) async throws -> [String: Any] {
         J.dict(try await call("api/ed/\(subpath)", body: payload)) ?? [:]
+    }
+
+    /// POST /api/ed/session/gtk — hand the worker a GTK cookie so it can run
+    /// the full ED login itself (level-2 recovery).
+    @discardableResult
+    func edSessionGTK(_ gtk: String) async throws -> [String: Any] {
+        J.dict(try await call("api/ed/session/gtk", body: ["gtk": gtk])) ?? [:]
+    }
+
+    /// POST /api/ed/session/full — the native rescue flow ran the whole ED
+    /// login + fetches on the device (level-3) and posts session + payloads.
+    @discardableResult
+    func edSessionFull(_ payload: [String: Any]) async throws -> [String: Any] {
+        J.dict(try await call("api/ed/session/full", body: payload)) ?? [:]
     }
 
     /// POST /api/learning/<action> — chapters, flashcards, learn sessions.

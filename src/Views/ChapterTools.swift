@@ -433,6 +433,15 @@ struct CourseReaderView: View {
     let chapter: [String: Any]
     @Environment(\.dismiss) private var dismiss
     @State private var showSources = false
+    @State private var visualsTab: Int? = nil
+
+    private func visualSpec(_ key: String) -> [String: Any]? {
+        let raw = J.str(chapter, key)
+        guard !raw.isEmpty, let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+    private var diagramSpec: [String: Any]? { visualSpec("diagram") }
+    private var hasMindMap: Bool { visualSpec("mind_card") != nil }
 
     private var entries: [(day: String, content: String)] {
         WorkspaceStore.courseDays(of: chapter)
@@ -469,6 +478,37 @@ struct CourseReaderView: View {
                         }
                     }
 
+                    if let spec = diagramSpec {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("SCHÉMA").eyebrowStyle
+                            Text("Visualisation animée").font(.headline)
+                            ChapterDiagramView(spec: spec)
+                                .frame(maxHeight: 380)
+                                .padding(12)
+                                .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 14))
+                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppTheme.uiLine, lineWidth: 1))
+                        }
+                    }
+
+                    if diagramSpec != nil || hasMindMap {
+                        HStack(spacing: 10) {
+                            if hasMindMap {
+                                Button { visualsTab = 0 } label: {
+                                    Label("Carte mentale", systemImage: "circle.hexagongrid")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                            if diagramSpec != nil {
+                                Button { visualsTab = 1 } label: {
+                                    Label("Schéma", systemImage: "rectangle.on.rectangle.slash")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+
                     if !sources.isEmpty {
                         Button { withAnimation { showSources.toggle() } } label: {
                             Label("Notes sources importées — ce ne sont pas le cours",
@@ -494,6 +534,12 @@ struct CourseReaderView: View {
             .navigationTitle(J.str(chapter, "lesson_name"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
+            .sheet(isPresented: Binding(
+                get: { visualsTab != nil },
+                set: { if !$0 { visualsTab = nil } }
+            )) {
+                ChapterVisualsSheet(chapter: chapter, initialTab: visualsTab ?? 0)
+            }
         }
     }
 }
