@@ -6,64 +6,90 @@ struct SubjectsView: View {
     @State private var selectedSubject: [String: Any]?
     @State private var selectedChapter: [String: Any]?
     @State private var newSubject = false
+    @State private var newSubjectTemplate: [String: Any]?
     @State private var showGlobalSynthesis = false
+
+    /// template.payload may come back as dict or JSON string.
+    private func templatePayloadDict(_ t: [String: Any]) -> [String: Any] {
+        if let d = J.dict(t["payload"]) { return d }
+        if let s = t["payload"] as? String, !s.isEmpty,
+           let data = s.data(using: .utf8),
+           let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return d
+        }
+        return [:]
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("Révision") {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     Button { showGlobalSynthesis = true } label: {
-                        Label {
+                        HStack(spacing: 12) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.title3).foregroundStyle(AppTheme.uiAccent)
+                                .frame(width: 30, height: 30)
+                                .background(AppTheme.uiAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("Synthèse · Révision globale").font(.body.weight(.semibold))
+                                Text("Synthèse · Révision globale")
+                                    .font(.subheadline.weight(.semibold))
                                 Text("Cours récents · exercices rapides ou flashcards")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
-                        } icon: {
-                            Image(systemName: "arrow.clockwise")
-                                .foregroundStyle(store.theme.accent)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                         }
-                    }.listRowBackground(Color.clear)
-                }
+                        .padding(14)
+                        .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
 
-                Section("Matières") {
                     if store.subjects.isEmpty && !store.isLoading {
                         ContentUnavailableView("Aucune matière", systemImage: "book.closed",
                                                description: Text("Créez votre première matière avec +."))
-                            .listRowBackground(Color.clear)
-                    }
-                    ForEach(store.subjects, id: \.self.subjectRowId) { s in
-                        Button {
-                            selectedSubject = s
-                        } label: {
-                            HStack(spacing: 12) {
-                                Text(String(J.str(s, "subject_name").prefix(1)).uppercased())
-                                    .font(.title3.weight(.bold))
-                                    .frame(width: 44, height: 44)
-                                    .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(J.str(s, "subject_name")).font(.body.weight(.medium))
-                                    let chs = store.chaptersOf(J.int(s, "subject_id"))
-                                    Text("\(chs.count) chapitre\(chs.count > 1 ? "s" : "")")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
+                            .padding(.top, 60)
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 12)], spacing: 12) {
+                            ForEach(store.subjects, id: \.self.subjectRowId) { subj in
+                                subjectCard(subj)
                             }
-                            .themeCard()
                         }
-                        .buttonStyle(.plain)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                     }
                 }
+                .padding(16)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .background { store.theme.backgroundView() }
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .background(store.theme.backgroundView())
+            .navigationTitle("Matières")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { newSubject = true } label: { Image(systemName: "plus") }
+                    let tpls = store.templatesOfKind("subject")
+                    if tpls.isEmpty {
+                        Button { newSubjectTemplate = nil; newSubject = true } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("Ajouter une matière")
+                    } else {
+                        Menu {
+                            Button { newSubjectTemplate = nil; newSubject = true } label: {
+                                Label("Nouvelle matière", systemImage: "plus")
+                            }
+                            Divider()
+                            ForEach(tpls, id: \.self.templateRowId) { t in
+                                Button(J.str(t, "name")) {
+                                    newSubjectTemplate = templatePayloadDict(t)
+                                    newSubject = true
+                                }
+                            }
+                            Divider()
+                            ForEach(tpls, id: \.self.templateRowId) { t in
+                                Button(J.str(t, "name"), role: .destructive) {
+                                    Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
+                                }
+                            }
+                        } label: { Image(systemName: "plus") }
+                    }
                 }
             }
             .refreshable { await store.loadAll() }
@@ -83,12 +109,58 @@ struct SubjectsView: View {
                 ChapterDetailView(store: store, chapter: item.row) { selectedChapter = nil }
             }
             .sheet(isPresented: $newSubject) {
-                SubjectEditorView(store: store) { newSubject = false }
+                SubjectEditorView(store: store, prefill: newSubjectTemplate) {
+                    newSubject = false
+                    newSubjectTemplate = nil
+                }
             }
             .sheet(isPresented: $showGlobalSynthesis) {
                 GlobalSynthesisView(store: store)
             }
         }
+    }
+
+    private func subjectCard(_ s: [String: Any]) -> some View {
+        let sid = J.int(s, "subject_id")
+        let chs = store.chaptersOf(sid)
+        let masteryVals = chs.compactMap { c -> Double? in
+            var raw: Any? = c["mastery"]
+            if let str = raw as? String, let d = str.data(using: .utf8),
+               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { raw = j }
+            guard let m = raw as? [String: Any] else { return nil }
+            return (m["avg"] as? Double) ?? (m["avg"] as? Int).map { Double($0) } ?? (m["avg"] as? NSNumber)?.doubleValue
+        }
+        let avgMastery = masteryVals.isEmpty ? nil : Int((masteryVals.reduce(0, +) / Double(masteryVals.count)).rounded())
+        return Button { selectedSubject = s } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Text(String(J.str(s, "subject_name").prefix(1)).uppercased())
+                        .font(.title3.weight(.bold))
+                        .frame(width: 38, height: 38)
+                        .background(AppTheme.uiAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
+                        .foregroundStyle(AppTheme.uiAccent)
+                    Text(J.str(s, "subject_name")).font(.headline).lineLimit(1)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                }
+                HStack(spacing: 6) {
+                    Text("\(chs.count) chapitre\(chs.count > 1 ? "s" : "")")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let avg = avgMastery {
+                        Text("\(avg) %")
+                            .font(.system(size: 10, weight: .bold))
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background((avg < 40 ? AppTheme.uiDanger : avg < 65 ? Color.orange : AppTheme.uiAccent).opacity(0.15), in: Capsule())
+                            .foregroundStyle(avg < 40 ? AppTheme.uiDanger : avg < 65 ? Color.orange : AppTheme.uiAccent)
+                    }
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -97,6 +169,8 @@ private struct IdentifiedChapter: Identifiable { let id: String; let row: [Strin
 
 private extension Dictionary where Key == String, Value == Any {
     var subjectRowId: Int { J.int(self, "subject_id") }
+    var lessonRowId: Int { J.int(self, "lesson_id") }
+    var templateRowId: Int { J.int(self, "template_id") }
 }
 
 // MARK: - Subject detail
@@ -107,6 +181,7 @@ struct SubjectDetailView: View {
     let onPickChapter: ([String: Any]?) -> Void
     @State private var editing = false
     @State private var newChapter = false
+    @State private var newChapterTemplate: [String: Any]? = nil
     @State private var confirmDelete = false
     @State private var showSynthesis = false
 
@@ -114,59 +189,131 @@ struct SubjectDetailView: View {
         store.chaptersOf(J.int(subject, "subject_id"))
     }
 
+    private func templatePayload(_ t: [String: Any]) -> [String: Any] {
+        if let d = J.dict(t["payload"]) { return d }
+        if let s = t["payload"] as? String, !s.isEmpty,
+           let data = s.data(using: .utf8),
+           let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return d
+        }
+        return [:]
+    }
+
+    private func masteryOf(_ c: [String: Any]) -> Int? {
+        var raw: Any? = c["mastery"]
+        if let str = raw as? String, let d = str.data(using: .utf8),
+           let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { raw = j }
+        guard let m = raw as? [String: Any] else { return nil }
+        let avg = (m["avg"] as? Double) ?? (m["avg"] as? Int).map { Double($0) } ?? (m["avg"] as? NSNumber)?.doubleValue
+        return avg.map { Int(min(100, max(0, $0.rounded()))) }
+    }
+
+    private func dueCards(_ c: [String: Any]) -> Int {
+        let raw = J.str(c, "flashcards")
+        guard !raw.isEmpty, raw != "[]", let data = raw.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) else { return 0 }
+        var cards: [[String: Any]] = []
+        if let dict = json as? [String: Any], let arr = dict["cards"] as? [[String: Any]] { cards = arr }
+        else if let arr = json as? [[String: Any]] { cards = arr }
+        let today = J.todayKey()
+        let iso = try? NSRegularExpression(pattern: #"^\d{4}-\d{2}-\d{2}$"#)
+        return cards.filter { card in
+            let d = J.str(card, "due")
+            guard !d.isEmpty, iso?.firstMatch(in: d, range: NSRange(d.startIndex..., in: d)) != nil else { return true }
+            return d <= today
+        }.count
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                Section("Révision globale") {
-                    Button { showSynthesis = true } label: {
-                        Label("Synthèse de \(J.str(subject, "subject_name"))", systemImage: "sparkles")
-                    }
-                }
-                Section {
-                    LabeledContent("Nom", value: J.str(subject, "subject_name"))
-                    if !J.str(subject, "ed_subject_code").isEmpty {
-                        LabeledContent("Code ED", value: J.str(subject, "ed_subject_code"))
-                    }
-                }
-
-                Section {
-                    ForEach(chapters, id: \.self.lessonRowId) { c in
-                        Button {
-                            onPickChapter(c)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(J.str(c, "lesson_name")).foregroundStyle(.primary)
-                                    HStack(spacing: 8) {
-                                        if J.bool(c, "awaiting_evaluation") {
-                                            Text("En attente d'évaluation")
-                                                .font(.caption2).foregroundStyle(.orange)
-                                        }
-                                        let fcCount = ChapterDetailView.flashcards(of: c).count
-                                        if fcCount > 0 {
-                                            Label("\(fcCount)", systemImage: "rectangle.on.rectangle")
-                                                .font(.caption2).foregroundStyle(store.theme.accent)
-                                        }
-                                    }
-                                }
-                                Spacer()
-                                if let d = J.date(c, "tests_date") {
-                                    Text("Test : \(J.fmtDate(d))")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Image(systemName: "chevron.right")
-                                    .font(.caption).foregroundStyle(.tertiary)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    // En-tête matière
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("MATIÈRE / ESPACE DE TRAVAIL")
+                            .font(.system(size: 10, weight: .heavy)).tracking(1.2)
+                            .foregroundStyle(AppTheme.uiAccent)
+                        Text(J.str(subject, "subject_name")).font(.title2.weight(.bold))
+                        HStack(spacing: 6) {
+                            Text("\(chapters.count) chapitre\(chapters.count > 1 ? "s" : "")")
+                                .font(.caption).foregroundStyle(.secondary)
+                            if !J.str(subject, "ed_subject_code").isEmpty {
+                                Text(J.str(subject, "ed_subject_code"))
+                                    .font(.system(size: 10, weight: .bold))
+                                    .padding(.horizontal, 7).padding(.vertical, 3)
+                                    .background(AppTheme.uiAccent.opacity(0.12), in: Capsule())
+                                    .foregroundStyle(AppTheme.uiAccent)
                             }
                         }
                     }
-                    Button { newChapter = true } label: {
-                        Label("Ajouter un chapitre", systemImage: "plus")
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+
+                    // Synthèse de la matière
+                    Button { showSynthesis = true } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "sparkles")
+                                .font(.title3).foregroundStyle(AppTheme.uiAccent)
+                                .frame(width: 30, height: 30)
+                                .background(AppTheme.uiAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Synthèse de la matière").font(.subheadline.weight(.semibold))
+                                Text("Résumé, exercices ou flashcards sur toute la matière")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }
+                        .padding(14)
+                        .background(AppTheme.uiAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.uiAccent.opacity(0.35), lineWidth: 1))
                     }
-                } header: {
-                    Text("Chapitres (\(chapters.count))")
+                    .buttonStyle(.plain)
+
+                    // Chapitres
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("CHAPITRES").eyebrowStyle
+                            Spacer()
+                            let tpls = store.templatesOfKind("chapter")
+                            Menu {
+                                Button { newChapterTemplate = nil; newChapter = true } label: {
+                                    Label("Nouveau chapitre", systemImage: "plus")
+                                }
+                                if !tpls.isEmpty {
+                                    Divider()
+                                    ForEach(tpls, id: \.self.templateRowId) { t in
+                                        Button(J.str(t, "name")) {
+                                            newChapterTemplate = templatePayload(t)
+                                            newChapter = true
+                                        }
+                                    }
+                                    Divider()
+                                    ForEach(tpls, id: \.self.templateRowId) { t in
+                                        Button(J.str(t, "name"), role: .destructive) {
+                                            Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "plus.circle.fill").foregroundStyle(AppTheme.uiAccent)
+                            }
+                        }
+                        if chapters.isEmpty {
+                            Text("Aucun chapitre — ajoute le premier avec +.")
+                                .font(.callout).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity).padding(.vertical, 20)
+                        }
+                        ForEach(chapters, id: \.self.lessonRowId) { c in
+                            chapterRow(c)
+                        }
+                    }
                 }
+                .padding(16)
             }
-            .frostedScrollSurface()
+            .background(store.theme.backgroundView())
             .navigationTitle(J.str(subject, "subject_name"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -175,12 +322,12 @@ struct SubjectDetailView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button("Modifier") { editing = true }
-                        Button("Supprimer", role: .destructive) { confirmDelete = true }
+                        Button("Modifier la matière") { editing = true }
+                        Button("Supprimer la matière", role: .destructive) { confirmDelete = true }
                     } label: { Image(systemName: "ellipsis.circle") }
                 }
             }
-            .confirmationDialog("Supprimer la matière et ses chapitres ?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            .alert("Supprimer la matière", isPresented: $confirmDelete) {
                 Button("Supprimer", role: .destructive) {
                     Task {
                         await store.deleteSubject(subjectId: J.int(subject, "subject_id"))
@@ -188,12 +335,17 @@ struct SubjectDetailView: View {
                     }
                 }
                 Button("Annuler", role: .cancel) {}
+            } message: {
+                Text("Tous les chapitres de « \(J.str(subject, "subject_name")) » seront aussi supprimés.")
             }
             .sheet(isPresented: $editing) {
                 SubjectEditorView(store: store, subject: subject) { editing = false }
             }
             .sheet(isPresented: $newChapter) {
-                ChapterEditorView(store: store, chapter: nil, subjectId: J.int(subject, "subject_id")) { newChapter = false }
+                ChapterEditorView(store: store, chapter: nil, prefill: newChapterTemplate) {
+                    newChapter = false
+                    newChapterTemplate = nil
+                }
             }
             .sheet(isPresented: $showSynthesis) {
                 GlobalSynthesisView(store: store, subjectId: J.int(subject, "subject_id"),
@@ -201,6 +353,55 @@ struct SubjectDetailView: View {
             }
         }
         .frostedSheet()
+    }
+
+    private func chapterRow(_ c: [String: Any]) -> some View {
+        let mastery = masteryOf(c)
+        let due = dueCards(c)
+        let hasCourse = !WorkspaceStore.courseDays(of: c).isEmpty
+        return Button { onPickChapter(c) } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(J.str(c, "lesson_name")).font(.subheadline.weight(.semibold))
+                    Spacer()
+                    if J.bool(c, "awaiting_evaluation") {
+                        Text("Éval").font(.system(size: 9, weight: .bold))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.orange.opacity(0.15), in: Capsule())
+                            .foregroundStyle(.orange)
+                    }
+                    if J.bool(c, "is_method") {
+                        Text("Méthode").font(.system(size: 9, weight: .bold))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.white.opacity(0.1), in: Capsule())
+                            .foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                }
+                HStack(spacing: 6) {
+                    if let m = mastery {
+                        chip("\(m) %", color: m < 40 ? AppTheme.uiDanger : m < 65 ? Color.orange : AppTheme.uiAccent)
+                    }
+                    if hasCourse { chip("cours ✓", color: AppTheme.uiAccent) }
+                    if due > 0 { chip("\(due) carte\(due > 1 ? "s" : "") due\(due > 1 ? "s" : "")", color: Color.orange) }
+                    if let d = J.date(c, "tests_date") {
+                        chip("test \(J.fmtDate(d))", color: .secondary)
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func chip(_ text: String, color: Color) -> some View {
+        Text(text).font(.system(size: 10, weight: .semibold))
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(color.opacity(0.15), in: Capsule())
+            .foregroundStyle(color)
     }
 }
 
@@ -212,7 +413,134 @@ struct ChapterDetailView: View {
     let onClose: () -> Void
     @State private var editing = false
     @State private var confirmDelete = false
+    @State private var deleteName = ""
     @State private var revealed: Set<Int> = []
+    @State private var reviewOpen = false
+    @State private var askOpen = false
+    @State private var askQuestion = ""
+    @State private var askAnswer = ""
+    @State private var aiBusy: String? = nil
+    @State private var aiStatus = ""
+    @State private var aiError: String? = nil
+    @State private var showRunner = false
+    @State private var runnerSession: [String: Any]? = nil
+    @State private var pendingSession: [String: Any]? = nil
+    @State private var pendingActivity = "exercise"
+    @State private var showResumeChoice = false
+    @State private var showExerciseSetup = false
+    @State private var showTestSetup = false
+    @State private var courseReader = false
+    @State private var importLesson = false
+    @State private var methodLibrary = false
+    @State private var learnMaterialKey: String? = nil
+    @State private var spacedReview = false
+    @State private var examPlan = false
+    @State private var editCourse = false
+    @State private var globalSynthesis = false
+    @State private var sessionCount = 0
+    @State private var pointsTotal = 0
+
+    private var courseDaysEmpty: Bool {
+        WorkspaceStore.courseDays(of: chapter).isEmpty
+    }
+
+    /// Due-first SM-2 stats for the review button label.
+    private var flashcardStats: (total: Int, due: Int) {
+        let today = J.todayKey()
+        let iso = try? NSRegularExpression(pattern: #"^\d{4}-\d{2}-\d{2}$"#)
+        let cards = Self.flashcards(of: chapter).filter { !J.str($0, "front").isEmpty }
+        let due = cards.filter { card in
+            let d = J.str(card, "due")
+            guard !d.isEmpty, iso?.firstMatch(in: d, range: NSRange(d.startIndex..., in: d)) != nil else { return true }
+            return d <= today
+        }.count
+        return (cards.count, due)
+    }
+
+    // MARK: - AI actions (learning worker)
+
+    private func chapterId() -> Int { J.int(chapter, "lesson_id") }
+
+    /// course-plan → course-section × N (sequential, resumable via job_id).
+    private func generateCourse() async {
+        aiBusy = "course"; aiStatus = "Planification…"; aiError = nil
+        defer { aiBusy = nil }
+        do {
+            let plan = try await store.api.learning("course-plan", ["lesson_id": chapterId()])
+            let jobId = J.int(plan, "job_id")
+            let outline = J.array(plan["outline"])
+            guard jobId > 0, !outline.isEmpty else { throw NSError(domain: "ai", code: 1, userInfo: [NSLocalizedDescriptionKey: "Plan invalide retourné par l'IA"]) }
+            for i in 0..<outline.count {
+                aiStatus = "Section \(i + 1)/\(outline.count)…"
+                _ = try await store.api.learning("course-section", ["job_id": jobId, "index": i])
+            }
+            aiStatus = ""
+            await store.loadAll()
+        } catch {
+            aiError = error.localizedDescription
+            aiStatus = ""
+        }
+    }
+
+    private func generateFlashcards() async {
+        aiBusy = "flashcards"; aiStatus = "Génération des flashcards…"; aiError = nil
+        defer { aiBusy = nil }
+        do {
+            _ = try await store.api.learning("flashcards", ["lesson_id": chapterId()])
+            aiStatus = ""
+            await store.loadAll()
+        } catch {
+            aiError = error.localizedDescription
+            aiStatus = ""
+        }
+    }
+
+    private func generateActivities() async {
+        aiBusy = "activities"; aiStatus = "Génération des activités…"; aiError = nil
+        defer { aiBusy = nil }
+        do {
+            _ = try await store.api.learning("activities", ["lesson_id": chapterId(), "count": 8])
+            aiStatus = ""
+            await store.loadAll()
+        } catch {
+            aiError = error.localizedDescription
+            aiStatus = ""
+        }
+    }
+
+    private func askAI() async {
+        let q = askQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        aiBusy = "ask"; aiError = nil
+        defer { aiBusy = nil }
+        do {
+            let res = try await store.api.learning("ask", ["lesson_id": chapterId(), "question": q])
+            askAnswer = J.str(res, "answer")
+        } catch {
+            aiError = error.localizedDescription
+        }
+    }
+
+    private func methodIdSet(_ v: Any?) -> Set<Int> {
+        guard let s = v as? String, !s.isEmpty,
+              let data = s.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return [] }
+        return Set(arr.compactMap { ($0 as? NSNumber)?.intValue })
+    }
+
+    private func csvIdSet(_ s: String) -> Set<Int> {
+        Set(s.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) })
+    }
+
+    /// lines-type JSON columns → array of strings.
+    private func linkLines(_ raw: String) -> [String] {
+        guard !raw.isEmpty else { return [] }
+        if let data = raw.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [String] {
+            return arr.filter { !$0.isEmpty }
+        }
+        return raw.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
 
     /// Parse the `flashcards` JSON column → [{front, back, ...}].
     static func flashcards(of chapter: [String: Any]) -> [[String: Any]] {
@@ -225,72 +553,155 @@ struct ChapterDetailView: View {
         return []
     }
 
+    // MARK: - Dashboard data (mirrors chapterDashboardHTML)
+
+    private var masteryValue: Int? {
+        var raw: Any? = chapter["mastery"]
+        if let s = raw as? String, let d = s.data(using: .utf8),
+           let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { raw = j }
+        guard let m = raw as? [String: Any] else { return nil }
+        let avg = (m["avg"] as? Double) ?? (m["avg"] as? Int).map { Double($0) } ?? (m["avg"] as? NSNumber)?.doubleValue
+        guard let avg else { return nil }
+        return Int(min(100, max(0, avg.rounded())))
+    }
+
+    private var quizCount: Int {
+        let raw = J.str(chapter, "tests")
+        guard !raw.isEmpty, let data = raw.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let acts = json["activities"] as? [Any] else { return 0 }
+        return acts.count
+    }
+
+    private var hasSources: Bool {
+        !J.str(chapter, "raw_lessons").isEmpty
+            || !J.str(chapter, "raw_recorded_lessons").isEmpty
+            || !J.str(chapter, "body").isEmpty
+    }
+
+    private var coursePreview: String {
+        guard let latest = WorkspaceStore.courseDays(of: chapter).first else { return "" }
+        let c = latest.content
+        return c.count > 700 ? String(c.prefix(700)) + "…" : c
+    }
+
+    // MARK: - Sessions (same flow as ChapterLearningSection)
+
+    private func startSession(_ activity: String, options: [String: Any] = [:], method: String? = nil) {
+        aiBusy = activity; aiError = nil
+        Task {
+            defer { aiBusy = nil }
+            do {
+                var payload: [String: Any] = [
+                    "lesson_id": chapterId(),
+                    "activity_type": activity,
+                ]
+                for (key, value) in options { payload[key] = value }
+                if let method { payload["method"] = method }
+                let result = try await store.api.learning("session-start", payload)
+                if J.bool(result, "requires_choice"), let session = J.dict(result["session"]) {
+                    pendingSession = session
+                    pendingActivity = activity
+                    showResumeChoice = true
+                } else if let session = J.dict(result["session"]) {
+                    runnerSession = session
+                    showRunner = true
+                } else {
+                    throw APIClient.APIError.badResponse
+                }
+            } catch {
+                aiError = error.localizedDescription
+            }
+        }
+    }
+
+    private func resumePending() {
+        guard let pendingSession else { return }
+        runnerSession = pendingSession
+        showRunner = true
+    }
+
+    private func discardPendingAndRestart() {
+        guard let pendingSession else { return }
+        let activity = pendingActivity
+        let method = J.str(pendingSession, "method")
+        Task {
+            do {
+                _ = try await store.api.learning("session-discard", ["session_id": J.str(pendingSession, "id")])
+                startSession(activity, method: method.isEmpty ? nil : method)
+            } catch {
+                aiError = error.localizedDescription
+            }
+        }
+    }
+
+    private func refreshStats() async {
+        do {
+            let result = try await store.api.learning("sessions", ["lesson_id": chapterId()])
+            sessionCount = J.int(result, "session_count")
+            pointsTotal = J.int(result, "points_total")
+        } catch {}
+    }
+
+    /// Route a picked review method (mirrors openReviewMenu + openLearnSession).
+    private func pickMethod(_ m: ReviewMethod) {
+        switch m.key {
+        case "flashcards":
+            if Self.flashcards(of: chapter).isEmpty { aiError = "Aucune flashcard — génère-les d'abord."; return }
+            reviewOpen = true
+        case "activities":
+            if quizCount == 0 { aiError = "Aucune activité — génère-les d'abord."; return }
+            showTestSetup = true
+        case "spaced":
+            spacedReview = true
+        case "global_synthesis":
+            globalSynthesis = true
+        default:
+            if m.gen {
+                learnMaterialKey = m.key
+            } else {
+                startSession("guided", method: m.key)
+            }
+        }
+    }
+
+
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    HStack {
-                        Text(J.str(chapter, "lesson_name")).font(.title3.weight(.semibold))
-                        Spacer()
-                        if J.bool(chapter, "awaiting_evaluation") {
-                            Text("Évaluation attendue").font(.caption2).foregroundStyle(.orange)
-                        }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    overviewPanel
+                    metricsGrid
+                    coursePanel
+                    pathPanel
+                    ChapterSessionsPanel(store: store, chapter: chapter)
+                    evaluationPanel
+                    methodPanel
+                    helpPanel
+                    infoPanel
+                    ForEach(Array(chapterLinks.enumerated()), id: \.offset) { _, link in
+                        linksPanel(link.0, link.1)
+                    }
+                    if !J.str(chapter, "teacher_notes").isEmpty {
+                        notesPanel("Notes de la prof", J.str(chapter, "teacher_notes"))
+                    }
+                    if !J.str(chapter, "comments").isEmpty {
+                        notesPanel("Commentaires", J.str(chapter, "comments"))
+                    }
+                    if !J.str(chapter, "ai_comments").isEmpty {
+                        notesPanel("Commentaire IA", J.str(chapter, "ai_comments"), markdown: true)
+                    }
+                    flashcardsPanel
+                    if let aiError {
+                        Text(aiError).font(.caption).foregroundStyle(AppTheme.uiDanger)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(AppTheme.uiDanger.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
-
-                ChapterLearningSection(store: store, chapter: chapter)
-
-                Section("Infos") {
-                    LabeledContent("Matière", value: store.subjectName(J.int(chapter, "subject_id")))
-                    if let d = J.date(chapter, "session_date") {
-                        LabeledContent("Séance", value: J.fmtDate(d))
-                    }
-                    if let d = J.date(chapter, "tests_date") {
-                        LabeledContent("Prochain test", value: J.fmtDate(d))
-                    }
-                }
-
-                if !J.str(chapter, "teacher_notes").isEmpty {
-                    Section("Notes de la prof") {
-                        Text(J.str(chapter, "teacher_notes")).font(.callout)
-                    }
-                }
-
-                let courseDays = WorkspaceStore.courseDays(of: chapter)
-                if !courseDays.isEmpty {
-                    Section("Cours") {
-                        ForEach(Array(courseDays.enumerated()), id: \.offset) { _, entry in
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(entry.day == "legacy" ? "Date inconnue" : entry.day)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(store.theme.accent)
-                                Text(entry.content).font(.callout).textSelection(.enabled)
-                            }
-                        }
-                    }
-                }
-
-                if !J.str(chapter, "raw_lessons").isEmpty {
-                    Section("Support de cours") {
-                        Text(J.str(chapter, "raw_lessons"))
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                }
-
-                let fcCards = Self.flashcards(of: chapter)
-                if !fcCards.isEmpty {
-                    Section("Flashcards (\(fcCards.count)) — touchez pour retourner") {
-                        ForEach(fcCards.indices, id: \.self) { i in
-                            FlashcardRow(card: fcCards[i], index: i, accent: store.theme.accent, revealed: revealed.contains(i)) {
-                                if revealed.contains(i) { revealed.remove(i) } else { revealed.insert(i) }
-                            }
-                        }
-                    }
-                }
+                .padding(16)
             }
-            .frostedScrollSurface()
+            .background(store.theme.backgroundView())
             .navigationTitle("Chapitre")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -302,25 +713,607 @@ struct ChapterDetailView: View {
                     } label: { Image(systemName: "ellipsis.circle") }
                 }
             }
-            .confirmationDialog("Supprimer ce chapitre ?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            .alert("Confirmation de suppression", isPresented: $confirmDelete) {
+                TextField("Nom du chapitre", text: $deleteName)
                 Button("Supprimer", role: .destructive) {
+                    guard deleteName == J.str(chapter, "lesson_name") else { return }
                     Task {
                         await store.deleteChapter(lessonId: J.int(chapter, "lesson_id"))
                         onClose()
                     }
                 }
+                Button("Annuler", role: .cancel) { deleteName = "" }
+            } message: {
+                Text("Tape le nom exact du chapitre pour confirmer : « \(J.str(chapter, "lesson_name")) »")
+            }
+            .task { await refreshStats() }
+            .confirmationDialog(
+                "Une séance existe déjà",
+                isPresented: $showResumeChoice,
+                titleVisibility: .visible
+            ) {
+                Button("Reprendre") { resumePending() }
+                Button("Supprimer et recommencer", role: .destructive) { discardPendingAndRestart() }
                 Button("Annuler", role: .cancel) {}
+            } message: {
+                Text("Reprenez la progression sauvegardée ou supprimez-la pour recommencer.")
             }
             .sheet(isPresented: $editing) {
                 ChapterEditorView(store: store, chapter: chapter) { editing = false }
             }
+            .sheet(isPresented: $reviewOpen) {
+                FlashcardReviewSheet(store: store, chapter: chapter)
+            }
+            .sheet(isPresented: $showRunner) {
+                if let runnerSession {
+                    LearningSessionRunnerView(store: store, session: runnerSession) {
+                        Task {
+                            await store.loadAll()
+                            await refreshStats()
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showExerciseSetup) {
+                ExerciseSetupSheet { count, maxMinutes, difficulty in
+                    var options: [String: Any] = ["count": count, "difficulty": difficulty]
+                    if let maxMinutes { options["max_minutes"] = maxMinutes }
+                    startSession("exercise", options: options)
+                }
+            }
+            .sheet(isPresented: $showTestSetup) {
+                TestSetupSheet(quizCount: quizCount) { notation, maxMinutes in
+                    var options: [String: Any] = ["notation": notation]
+                    if let maxMinutes { options["max_minutes"] = maxMinutes }
+                    startSession("test", options: options, method: "mock_exam")
+                }
+            }
+            .sheet(isPresented: $courseReader) {
+                CourseReaderView(store: store, chapter: chapter)
+            }
+            .sheet(isPresented: $importLesson) {
+                ImportLessonSheet(store: store, chapter: chapter) {
+                    Task { await store.loadAll(); await refreshStats() }
+                }
+            }
+            .sheet(isPresented: $methodLibrary) {
+                MethodLibrarySheet(store: store, chapter: chapter, onPick: pickMethod)
+            }
+            .sheet(isPresented: Binding(
+                get: { learnMaterialKey != nil },
+                set: { if !$0 { learnMaterialKey = nil } }
+            )) {
+                if let key = learnMaterialKey {
+                    LearnMaterialView(store: store, chapter: chapter, methodKey: key)
+                }
+            }
+            .sheet(isPresented: $spacedReview) {
+                SpacedReviewSheet(store: store, chapter: chapter)
+            }
+            .sheet(isPresented: $examPlan) {
+                ExamPlanSheet(store: store, chapter: chapter)
+            }
+            .sheet(isPresented: $editCourse) {
+                EditCourseSheet(store: store, chapter: chapter)
+            }
+            .sheet(isPresented: $globalSynthesis) {
+                GlobalSynthesisView(store: store, subjectId: J.int(chapter, "subject_id"))
+            }
         }
         .frostedSheet()
     }
+
+    // MARK: - Dashboard panels (mirrors chapterDashboardHTML)
+
+    private var overviewPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(store.subjectName(J.int(chapter, "subject_id")).uppercased()) / ESPACE DE TRAVAIL")
+                .font(.system(size: 10, weight: .heavy)).tracking(1.2)
+                .foregroundStyle(AppTheme.uiAccent)
+            HStack(alignment: .top) {
+                Text(J.str(chapter, "lesson_name")).font(.title2.weight(.bold))
+                Spacer()
+                if J.bool(chapter, "awaiting_evaluation") {
+                    Text("Évaluation attendue").font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Color.orange.opacity(0.15), in: Capsule())
+                        .foregroundStyle(.orange)
+                }
+            }
+            let desc = J.str(chapter, "lesson_description")
+            if !desc.isEmpty {
+                Text(desc).font(.callout).foregroundStyle(.secondary)
+            }
+            Button { courseReader = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: courseDaysEmpty ? "book" : "book.fill")
+                        .font(.title3).foregroundStyle(AppTheme.uiAccent)
+                        .frame(width: 30, height: 30)
+                        .background(AppTheme.uiAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(courseDaysEmpty ? "Lire les notes ou générer le cours" : "Ouvrir le cours")
+                            .font(.subheadline.weight(.semibold))
+                        Text(courseDaysEmpty
+                             ? "Pas encore de cours généré"
+                             : "\(WorkspaceStore.courseDays(of: chapter).count) contenu(s) · lecture plein écran")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "arrow.up.right").foregroundStyle(AppTheme.uiAccent)
+                }
+                .padding(14)
+                .background(AppTheme.uiAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(AppTheme.uiAccent.opacity(0.35), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+    }
+
+    private var metricsGrid: some View {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+            ChapterMetricTile(
+                title: "Maîtrise",
+                value: masteryValue.map { "\($0) %" } ?? "—",
+                detail: masteryValue == nil ? "Aucune notion évaluée" : "Moyenne des notions",
+                progress: masteryValue.map { Double($0) / 100 }
+            )
+            ChapterMetricTile(
+                title: "Séances",
+                value: sessionCount > 0 ? "\(sessionCount)" : "—",
+                detail: "\(pointsTotal) points cumulés"
+            )
+            ChapterMetricTile(
+                title: "Flashcards dues",
+                value: "\(flashcardStats.due)",
+                detail: flashcardStats.total > 0
+                    ? "\(flashcardStats.total) cartes · ouvrir la révision"
+                    : "Aucune carte — à générer",
+                action: { reviewOpen = true }
+            )
+            ChapterMetricTile(
+                title: "Quiz disponibles",
+                value: "\(quizCount)",
+                detail: quizCount > 0 ? "Activités prêtes à lancer" : "Activités à générer"
+            )
+        }
+    }
+
+    private var coursePanel: some View {
+        ChapterPanel(eyebrow: "CONTENU", title: "Cours récent") {
+            let days = WorkspaceStore.courseDays(of: chapter)
+            if let latest = days.first {
+                Text(latest.day == "legacy" ? "Date inconnue" : latest.day)
+                    .font(.caption.weight(.semibold)).foregroundStyle(AppTheme.uiAccent)
+                MarkdownText(text: coursePreview, accent: AppTheme.uiAccent, font: .callout)
+            } else {
+                Text("Aucun cours généré pour ce chapitre.\(hasSources ? " Tes notes importées sont conservées — elles restent accessibles dans le lecteur de cours." : "")")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("CONTENU & SUPPORTS").eyebrowStyle
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    ChapterActionButton(icon: "square.and.arrow.up", title: "Importer le cours",
+                                        desc: "PDF, photos, vocal ou texte") { importLesson = true }
+                    ChapterActionButton(icon: "sparkles", title: courseDaysEmpty ? "Construire le cours" : "Reconstruire le cours",
+                                        desc: "Organiser et compléter le contenu") { Task { await generateCourse() } }
+                    ChapterActionButton(icon: "rectangle.on.rectangle",
+                                        title: Self.flashcards(of: chapter).isEmpty ? "Générer des flashcards" : "Régénérer les flashcards",
+                                        desc: "Créer les cartes à partir du cours") { Task { await generateFlashcards() } }
+                    ChapterActionButton(icon: "checklist", title: "Générer des exercices",
+                                        desc: "Créer quiz et activités") { Task { await generateActivities() } }
+                }
+                if !hasSources {
+                    Text("Importe d'abord une leçon (Modifier → Texte de la leçon) pour générer.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if aiBusy != nil {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text(aiStatus.isEmpty ? "Génération en cours…" : aiStatus)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var pathPanel: some View {
+        ChapterPanel(eyebrow: "PARCOURS", title: "Travailler ce chapitre") {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                ChapterActionButton(icon: "graduationcap", title: "Apprendre",
+                                    desc: "Tutorat guidé, notion par notion", prominent: true) { methodLibrary = true }
+                ChapterActionButton(icon: "pencil.and.list.clipboard", title: "S'entraîner",
+                                    desc: "Exercices avec corrections") { showExerciseSetup = true }
+                ChapterActionButton(icon: "rectangle.stack", title: "Mémoriser",
+                                    desc: "Flashcards à réviser") {
+                    if Self.flashcards(of: chapter).isEmpty { methodLibrary = true } else { reviewOpen = true }
+                }
+                ChapterActionButton(icon: "checkmark.seal", title: "Se tester",
+                                    desc: "Quiz et évaluation du cours") {
+                if quizCount == 0 { aiError = "Aucune activité — génère-les d'abord." } else { showTestSetup = true }
+            }
+            }
+        }
+    }
+
+    private var evaluationPanel: some View {
+        ChapterPanel(eyebrow: "OBJECTIF", title: "Évaluation") {
+            if let d = J.date(chapter, "tests_date") {
+                Text("Prochain contrôle : \(J.fmtDate(d))")
+                    .font(.subheadline)
+            } else {
+                Text("Aucun contrôle n'est planifié.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 10) {
+                Button { examPlan = true } label: {
+                    Label("Planifier", systemImage: "calendar")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                Button {
+                    Task {
+                        try? await store.updateChapter(lessonId: chapterId(),
+                            fields: ["awaiting_evaluation": !J.bool(chapter, "awaiting_evaluation")])
+                        await store.loadAll()
+                    }
+                } label: {
+                    Text(J.bool(chapter, "awaiting_evaluation") ? "En attente" : "À évaluer")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(J.bool(chapter, "awaiting_evaluation") ? .orange : AppTheme.uiAccent)
+            }
+        }
+    }
+
+    private var methodPanel: some View {
+        Button { methodLibrary = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "books.vertical")
+                    .font(.title3).foregroundStyle(AppTheme.uiAccent)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Toutes les méthodes de travail")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Apprendre, réviser, tester, structurer — \(ReviewCatalog.categories.reduce(0) { $0 + $1.methods.count }) méthodes guidées par l'IA")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+            .padding(16)
+            .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var helpPanel: some View {
+        ChapterPanel(eyebrow: "ASSISTANCE", title: "Aide & gestion") {
+            VStack(spacing: 8) {
+                ChapterActionButton(icon: "message", title: "Questionner l'IA",
+                                    desc: "À propos du cours") { askOpen.toggle(); if !askOpen { askAnswer = "" } }
+                ChapterActionButton(icon: "sparkles", title: "Améliorer le cours",
+                                    desc: "Réécriture assistée par l'IA") { editCourse = true }
+                ChapterActionButton(icon: "square.and.pencil", title: "Modifier les données",
+                                    desc: "Matière et paramètres") { editing = true }
+                ChapterActionButton(icon: "calendar.badge.clock", title: "Révision espacée",
+                                    desc: "Plan J0 → J+N par intervalles") { spacedReview = true }
+            }
+            if askOpen {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Ta question…", text: $askQuestion, axis: .vertical)
+                        .lineLimit(2...4)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Envoyer") { Task { await askAI() } }
+                        .disabled(aiBusy != nil || askQuestion.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if !askAnswer.isEmpty {
+                        MarkdownText(text: askAnswer, accent: AppTheme.uiAccent, font: .callout)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+            }
+        }
+    }
+
+    private var infoPanel: some View {
+        ChapterPanel(eyebrow: "INFOS", title: "Détails du chapitre") {
+            VStack(alignment: .leading, spacing: 8) {
+                infoRow("Matière", store.subjectName(J.int(chapter, "subject_id")))
+                if J.bool(chapter, "is_method") { infoRow("Type", "Méthode / ressource") }
+                if J.bool(chapter, "is_yearly") { infoRow("Révision", "Annuel") }
+                let methodIds = methodIdSet(chapter["methods"])
+                if !methodIds.isEmpty {
+                    infoRow("Méthodes", methodIds.sorted()
+                        .compactMap { id in store.methodOptions().first { $0.id == id }?.name }
+                        .filter { !$0.isEmpty }.joined(separator: ", "))
+                }
+                let parents = csvIdSet(J.str(chapter, "parents_lessons_id"))
+                if !parents.isEmpty {
+                    infoRow("Parents", parents.sorted()
+                        .compactMap { id in store.chapters.first { J.int($0, "lesson_id") == id }.map { J.str($0, "lesson_name") } }
+                        .filter { !$0.isEmpty }.joined(separator: ", "))
+                }
+                let childs = csvIdSet(J.str(chapter, "childs_lessons_id"))
+                if !childs.isEmpty {
+                    infoRow("Enfants", childs.sorted()
+                        .compactMap { id in store.chapters.first { J.int($0, "lesson_id") == id }.map { J.str($0, "lesson_name") } }
+                        .filter { !$0.isEmpty }.joined(separator: ", "))
+                }
+                if let d = J.date(chapter, "session_date") { infoRow("Séance", J.fmtDate(d)) }
+                if let d = J.date(chapter, "tests_date") { infoRow("Prochain test", J.fmtDate(d)) }
+            }
+        }
+    }
+
+    private func infoRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(label).font(.subheadline).foregroundStyle(.secondary).frame(width: 110, alignment: .leading)
+            Text(value).font(.subheadline)
+            Spacer()
+        }
+    }
+
+    private var chapterLinks: [(String, String)] {
+        [
+            ("Quizlets", J.str(chapter, "linked_quizlets")),
+            ("Sites liés", J.str(chapter, "linked_websites")),
+        ].filter { !$0.1.isEmpty }
+    }
+
+    private func linksPanel(_ title: String, _ raw: String) -> some View {
+        ChapterPanel(eyebrow: "LIENS", title: title) {
+            ForEach(linkLines(raw), id: \.self) { url in
+                if let u = URL(string: url), u.scheme != nil {
+                    Link(destination: u) {
+                        Label(url, systemImage: "link").font(.subheadline).lineLimit(1)
+                    }
+                } else {
+                    Text(url).font(.subheadline)
+                }
+            }
+        }
+    }
+
+    private func notesPanel(_ title: String, _ text: String, markdown: Bool = false) -> some View {
+        ChapterPanel(eyebrow: "NOTES", title: title) {
+            if markdown {
+                MarkdownText(text: text, accent: AppTheme.uiAccent, font: .callout)
+            } else {
+                Text(text).font(.callout).textSelection(.enabled)
+            }
+        }
+    }
+
+    private var flashcardsPanel: some View {
+        let cards = Self.flashcards(of: chapter)
+        return Group {
+            if !cards.isEmpty {
+                ChapterPanel(eyebrow: "FLASHCARDS", title: "\(cards.count) carte\(cards.count > 1 ? "s" : "")") {
+                    Button { reviewOpen = true } label: {
+                        Label {
+                            let st = flashcardStats
+                            Text(st.due < st.total
+                                 ? "Réviser — \(st.due) à réviser sur \(st.total)"
+                                 : "Réviser les \(st.total) cartes")
+                        } icon: {
+                            Image(systemName: "play.rectangle").foregroundStyle(AppTheme.uiAccent)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(AppTheme.uiAccent)
+                    ForEach(cards.prefix(3).indices, id: \.self) { i in
+                        let card = cards[i]
+                        Button {
+                            if revealed.contains(i) { revealed.remove(i) } else { revealed.insert(i) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(J.str(card, "front")).font(.subheadline.weight(.medium)).lineLimit(2)
+                                if revealed.contains(i) {
+                                    Text(J.str(card, "back")).font(.caption).foregroundStyle(.secondary).lineLimit(4)
+                                } else {
+                                    Text("Retourner pour voir la réponse").font(.caption2).foregroundStyle(.tertiary)
+                                }
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
 }
 
-private extension Dictionary where Key == String, Value == Any {
-    var lessonRowId: Int { J.int(self, "lesson_id") }
+// MARK: - Flashcard SM-2 review (mirrors openFlashcardReview)
+
+/// Due-first review: flip → grade Encore(g-hard q=2)/Compris(q=4)/Parfait(q=5)
+/// → POST review-log → backend reschedules each card (ease/interval/due…).
+private struct FlashcardReviewSheet: View {
+    @ObservedObject var store: WorkspaceStore
+    let chapter: [String: Any]
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var queue: [[String: Any]] = []
+    @State private var index = 0
+    @State private var flipped = false
+    @State private var gradedCount = 0
+    @State private var failed: [[String: Any]] = []
+    @State private var saving = false
+    @State private var done = false
+    @State private var error: String?
+
+    private var lessonId: Int { J.int(chapter, "lesson_id") }
+    private var today: String { J.todayKey() }
+
+    private var current: [String: Any]? {
+        index < queue.count ? queue[index] : nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                if done {
+                    ContentUnavailableView {
+                        Label("Révision terminée", systemImage: "checkmark.circle")
+                    } description: {
+                        Text("\(gradedCount) carte(s) notée(s)\(failed.isEmpty ? "" : " — \(failed.count) à revoir")")
+                    }
+                    if !failed.isEmpty {
+                        Button("Revoir les ratées (\(failed.count))") {
+                            queue = failed
+                            failed = []
+                            index = 0
+                            flipped = false
+                            done = false
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Button("Fermer") {
+                        Task { await store.loadAll() }
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                } else if let card = current {
+                    // Progress
+                    HStack {
+                        Text("Carte \(index + 1)/\(queue.count)")
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        Text("\(gradedCount) notée(s)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal)
+
+                    // Card
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            if !J.str(card, "learn").isEmpty {
+                                Text(J.str(card, "learn"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(store.theme.accent)
+                            }
+                            Spacer()
+                            if !flipped {
+                                Text("À réviser")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(J.str(card, "front"))
+                            .font(.title3.weight(.medium))
+                            .textSelection(.enabled)
+                        if flipped {
+                            Divider()
+                            Text(J.str(card, "back"))
+                                .font(.body)
+                                .textSelection(.enabled)
+                            if !J.str(card, "hint").isEmpty {
+                                Text("Indice : \(J.str(card, "hint"))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            if !J.str(card, "ai_commentary").isEmpty {
+                                Text(J.str(card, "ai_commentary"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            // SM-2 grades — same mapping as the web reviewer
+                            HStack(spacing: 10) {
+                                gradeButton("Peu compris", q: 2, hint: "rév. demain", color: .orange)
+                                gradeButton("Compris", q: 4, hint: "intervalle normal", color: .blue)
+                                gradeButton("Parfait", q: 5, hint: "intervalle prolongé", color: .green)
+                            }
+                            .disabled(saving)
+                        }
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(store.theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                    .padding(.horizontal)
+
+                    if !flipped {
+                        Button("Afficher la réponse") { flipped = true }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    if let error {
+                        Text(error).font(.caption).foregroundStyle(.red)
+                    }
+                    Spacer()
+                }
+            }
+            .padding(.vertical)
+            .background { store.theme.backgroundView() }
+            .navigationTitle("Flashcards — SM-2")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Fermer") {
+                        Task { await store.loadAll() }
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                let cards = ChapterDetailView.flashcards(of: chapter)
+                    .filter { !J.str($0, "front").isEmpty }
+                let today = self.today
+                let due = cards.filter { card -> Bool in
+                    let d = J.str(card, "due")
+                    return d.isEmpty || d <= today
+                }.shuffled()
+                let future = cards.filter { card -> Bool in
+                    let d = J.str(card, "due")
+                    return !d.isEmpty && d > today
+                }.shuffled()
+                queue = due + future
+            }
+        }
+        .frostedSheet()
+    }
+
+    private func gradeButton(_ label: String, q: Int, hint: String, color: Color) -> some View {
+        Button {
+            Task { await grade(q) }
+        } label: {
+            VStack(spacing: 2) {
+                Text(label).font(.subheadline.weight(.semibold))
+                Text(hint).font(.caption2)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+            .foregroundStyle(color)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func grade(_ q: Int) async {
+        guard let card = current else { return }
+        saving = true
+        error = nil
+        defer { saving = false }
+        let front = J.str(card, "front")
+        do {
+            try await store.gradeFlashcard(lessonId: lessonId,
+                                           cardId: J.str(card, "card_id"),
+                                           front: front, quality: q)
+            gradedCount += 1
+            if q < 3 { failed.append(card) }
+            index += 1
+            flipped = false
+            if index >= queue.count { done = true }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
 }
 
 // MARK: - Flashcard row (tap to flip)
@@ -378,18 +1371,29 @@ private struct FlashcardRow: View {
 
 // MARK: - Subject editor
 
+/// Mirrors SUBJECT_SECTIONS: identité + codes ED + méthodes, notes,
+/// commentaires tests, notes de la prof, commentaire IA.
+/// (`attachements_id` files stay managed on the web — no picker here.)
 struct SubjectEditorView: View {
     @ObservedObject var store: WorkspaceStore
     var subject: [String: Any]? = nil
+    var prefill: [String: Any]? = nil
     let onDone: () -> Void
 
     @State private var name = ""
+    @State private var edId = ""
     @State private var edCode = ""
     @State private var edName = ""
+    @State private var methods: Set<Int> = []
     @State private var comments = ""
+    @State private var testsComments = ""
     @State private var teacherNotes = ""
+    @State private var aiComments = ""
+    @State private var aiBusy = false
     @State private var busy = false
     @State private var error: String?
+    @State private var showSaveTemplate = false
+    @State private var templateName = ""
 
     private var isNew: Bool { subject == nil }
 
@@ -398,12 +1402,44 @@ struct SubjectEditorView: View {
             Form {
                 Section("Matière") {
                     TextField("Nom", text: $name)
+                    TextField("ID matière ED", text: $edId)
+                        .keyboardType(.numberPad)
                     TextField("Code ED", text: $edCode)
+                        .autocorrectionDisabled().textInputAutocapitalization(.characters)
                     TextField("Nom ED", text: $edName)
+                    if !store.methodOptions().isEmpty {
+                        Text("Méthodes").font(.caption).foregroundStyle(.secondary)
+                        ForEach(store.methodOptions(), id: \.id) { m in
+                            Toggle(m.name.isEmpty ? "Méthode \(m.id)" : m.name,
+                                   isOn: Binding(
+                                    get: { methods.contains(m.id) },
+                                    set: { on in if on { methods.insert(m.id) } else { methods.remove(m.id) } }))
+                        }
+                    }
                 }
                 Section("Notes") {
                     TextField("Commentaires", text: $comments, axis: .vertical).lineLimit(2...4)
-                    TextField("Notes de la prof — attentes & style de test", text: $teacherNotes, axis: .vertical).lineLimit(3...6)
+                    TextField("Commentaires tests", text: $testsComments, axis: .vertical).lineLimit(2...4)
+                    TextField("Notes de la prof — comment elle teste & attentes", text: $teacherNotes, axis: .vertical).lineLimit(3...6)
+                }
+                Section("Commentaire IA") {
+                    HStack {
+                        Text("Généré à partir de la matière et de ses chapitres — modifiable.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(aiBusy ? "…" : (aiComments.isEmpty ? "Générer" : "Régénérer")) {
+                            Task { await generateAiComment() }
+                        }
+                        .disabled(aiBusy || (isNew && name.trimmingCharacters(in: .whitespaces).isEmpty))
+                    }
+                    if !aiComments.isEmpty {
+                        TextField("Commentaire IA", text: $aiComments, axis: .vertical).lineLimit(3...8)
+                    }
+                }
+                if isNew {
+                    Section("Modèles") {
+                        Button("Enregistrer comme modèle…") { showSaveTemplate = true }
+                    }
                 }
                 if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
             }
@@ -418,15 +1454,95 @@ struct SubjectEditorView: View {
                 }
             }
             .onAppear {
+                if let p = prefill { applyPrefill(p) }
                 guard let s = subject else { return }
                 name = J.str(s, "subject_name")
+                edId = J.str(s, "ed_subject_id")
                 edCode = J.str(s, "ed_subject_code")
                 edName = J.str(s, "ed_subject_name")
                 comments = J.str(s, "comments")
+                testsComments = J.str(s, "tests_comments")
                 teacherNotes = J.str(s, "teacher_notes")
+                aiComments = J.str(s, "ai_comments")
+                methods = methodIdSet(s["methods"])
+            }
+            .alert("Nom du modèle", isPresented: $showSaveTemplate) {
+                TextField("ex. Matière type", text: $templateName)
+                Button("Enregistrer") { Task { await saveTemplate() } }
+                Button("Annuler", role: .cancel) {}
             }
         }
         .frostedSheet()
+    }
+
+    /// Template payload → same field mapping as load().
+    private func applyPrefill(_ p: [String: Any]) {
+        func s(_ k: String) -> String { J.str(p, k) }
+        if !s("subject_name").isEmpty { name = s("subject_name") }
+        if !s("ed_subject_id").isEmpty { edId = s("ed_subject_id") }
+        if !s("ed_subject_code").isEmpty { edCode = s("ed_subject_code") }
+        if !s("ed_subject_name").isEmpty { edName = s("ed_subject_name") }
+        if !s("comments").isEmpty { comments = s("comments") }
+        if !s("tests_comments").isEmpty { testsComments = s("tests_comments") }
+        if !s("teacher_notes").isEmpty { teacherNotes = s("teacher_notes") }
+        if !s("ai_comments").isEmpty { aiComments = s("ai_comments") }
+        methods = methodIdSet(p["methods"])
+    }
+
+    private func saveTemplate() async {
+        let n = templateName.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty else { return }
+        var payload: [String: Any] = [
+            "subject_name": name.trimmingCharacters(in: .whitespaces),
+            "ed_subject_id": Int(edId) ?? 0,
+            "ed_subject_code": edCode,
+            "ed_subject_name": edName,
+            "methods": methodsJSON(),
+            "comments": comments,
+            "tests_comments": testsComments,
+            "teacher_notes": teacherNotes,
+        ]
+        payload["ai_comments"] = aiComments
+        do {
+            try await store.templateSave(kind: "subject", name: n, payload: payload)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// `methods` column = JSON array of method ids.
+    private func methodIdSet(_ v: Any?) -> Set<Int> {
+        guard let s = v as? String, !s.isEmpty,
+              let data = s.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return [] }
+        return Set(arr.compactMap { ($0 as? NSNumber)?.intValue })
+    }
+
+    private func methodsJSON() -> String {
+        let ids = methods.sorted()
+        guard !ids.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: ids),
+              let s = String(data: data, encoding: .utf8) else { return "[]" }
+        return s
+    }
+
+    private func generateAiComment() async {
+        aiBusy = true
+        defer { aiBusy = false }
+        do {
+            var payload: [String: Any] = [:]
+            if let s = subject {
+                payload["subject_id"] = J.int(s, "subject_id")
+            } else {
+                var context = "subject_name: \(name)"
+                if !teacherNotes.isEmpty { context += "\nsubject_teacher_notes: \(teacherNotes)" }
+                payload["context"] = context
+            }
+            let res = try await store.api.learning("ai-comment", payload)
+            aiComments = J.str(res, "comment")
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func save() async {
@@ -434,10 +1550,14 @@ struct SubjectEditorView: View {
         defer { busy = false }
         let fields: [String: Any] = [
             "subject_name": name.trimmingCharacters(in: .whitespaces),
+            "ed_subject_id": Int(edId) ?? 0,
             "ed_subject_code": edCode,
             "ed_subject_name": edName,
+            "methods": methodsJSON(),
             "comments": comments,
+            "tests_comments": testsComments,
             "teacher_notes": teacherNotes,
+            "ai_comments": aiComments,
         ]
         do {
             if isNew { try await store.createSubject(fields: fields) }
@@ -449,16 +1569,27 @@ struct SubjectEditorView: View {
 
 // MARK: - Chapter editor
 
+/// Mirrors CHAPTER_SECTIONS: identité + matière + dates + hiérarchie
+/// parents/enfants + méthodes, contenu (body par jour, raw_lessons,
+/// raw_recorded_lessons), liens, notes et commentaire IA.
+/// `review_plan`/`gaps`/`flashcards`/`tests`/`tests_results`/`linked_files`
+/// sont gérés par l'IA ou le web — jamais réécrits ici.
 struct ChapterEditorView: View {
     @ObservedObject var store: WorkspaceStore
     var chapter: [String: Any]? = nil
     var subjectId: Int = 0
+    var prefill: [String: Any]? = nil
     let onDone: () -> Void
 
     @State private var name = ""
     @State private var subject = 0
     @State private var desc = ""
+    @State private var rawLessons = ""
+    @State private var rawRecorded = ""
     @State private var teacherNotes = ""
+    @State private var comments = ""
+    @State private var aiComments = ""
+    @State private var aiBusy = false
     @State private var bodyText = ""
     @State private var courseDays: [String: String] = [:]
     @State private var selectedCourseDay = "legacy"
@@ -468,10 +1599,32 @@ struct ChapterEditorView: View {
     @State private var sessionDate = Date()
     @State private var awaitingEval = false
     @State private var isYearly = false
+    @State private var isMethod = false
+    @State private var parents: Set<Int> = []
+    @State private var childs: Set<Int> = []
+    @State private var methods: Set<Int> = []
+    @State private var quizletsText = ""
+    @State private var websitesText = ""
+    @State private var picking: ChapterPick?
     @State private var busy = false
     @State private var error: String?
+    @State private var showSaveTemplate = false
+    @State private var templateName = ""
+
+    private enum ChapterPick: String, Identifiable {
+        case parents, childs
+        var id: String { rawValue }
+        var title: String { self == .parents ? "Chapitres parents" : "Chapitres enfants" }
+    }
 
     private var isNew: Bool { chapter == nil }
+    private var selfLessonId: Int { J.int(chapter ?? [:], "lesson_id") }
+
+    /// Chapters selectable as parent/child — same subject preferred,
+    /// but the web allows any chapter; exclude self only.
+    private var pickableChapters: [[String: Any]] {
+        store.chapters.filter { J.int($0, "lesson_id") != selfLessonId }
+    }
 
     var body: some View {
         NavigationStack {
@@ -484,26 +1637,71 @@ struct ChapterEditorView: View {
                             Text(J.str(s, "subject_name")).tag(J.int(s, "subject_id"))
                         }
                     }
-
-TextField("Description", text: $desc, axis: .vertical).lineLimit(2...4)
+                    TextField("Description", text: $desc, axis: .vertical).lineLimit(2...4)
+                    TextField("Notes de la prof — comment elle teste & attentes", text: $teacherNotes, axis: .vertical).lineLimit(3...6)
                 }
-                Section("Dates") {
+                Section("Contenu") {
+                    TextField("Texte de la leçon — collez ou tapez le contenu", text: $rawLessons, axis: .vertical).lineLimit(4...10)
+                    TextField("Leçons enregistrées brutes", text: $rawRecorded, axis: .vertical).lineLimit(3...8)
+                    Button("Charger ou ajouter la séance choisie") {
+                        selectCourseDay(for: sessionDate)
+                    }
+                    .font(.caption)
+                    TextField("Corps du cours", text: $bodyText, axis: .vertical).lineLimit(5...12)
+                }
+                Section("Dates & statut") {
                     Toggle("Date de séance", isOn: $hasSession)
                     if hasSession { DatePicker("Séance", selection: $sessionDate, displayedComponents: .date) }
                     Toggle("Prochain test", isOn: $hasTest)
                     if hasTest { DatePicker("Test", selection: $testDate, displayedComponents: .date) }
                     Toggle("En attente d'évaluation", isOn: $awaitingEval)
                     Toggle("Annuel", isOn: $isYearly)
+                    Toggle("Est une méthode/ressource", isOn: $isMethod)
+                }
+                Section("Hiérarchie") {
+                    Button {
+                        picking = .parents
+                    } label: {
+                        LabeledContent("Chapitres parents", value: parents.isEmpty ? "Aucun" : "\(parents.count) sélectionné(s)")
+                    }
+                    Button {
+                        picking = .childs
+                    } label: {
+                        LabeledContent("Chapitres enfants", value: childs.isEmpty ? "Aucun" : "\(childs.count) sélectionné(s)")
+                    }
+                }
+                if !store.methodOptions().isEmpty {
+                    Section("Méthodes") {
+                        ForEach(store.methodOptions(), id: \.id) { m in
+                            Toggle(m.name.isEmpty ? "Méthode \(m.id)" : m.name,
+                                   isOn: Binding(
+                                    get: { methods.contains(m.id) },
+                                    set: { on in if on { methods.insert(m.id) } else { methods.remove(m.id) } }))
+                        }
+                    }
+                }
+                Section("Liens") {
+                    TextField("Quizlets liés (une URL par ligne)", text: $quizletsText, axis: .vertical).lineLimit(2...5)
+                    TextField("Sites liés (une URL par ligne)", text: $websitesText, axis: .vertical).lineLimit(2...5)
                 }
                 Section("Notes") {
-                    TextField("Notes de la prof — attentes & style de test", text: $teacherNotes, axis: .vertical).lineLimit(3...6)
-                }
-                Section("Cours") {
-                    Button("Charger ou ajouter la séance choisie") {
-                        selectCourseDay(for: sessionDate)
+                    TextField("Commentaires", text: $comments, axis: .vertical).lineLimit(2...4)
+                    HStack {
+                        Text("Commentaire IA").foregroundStyle(.secondary)
+                        Spacer()
+                        Button(aiBusy ? "…" : (aiComments.isEmpty ? "Générer" : "Régénérer")) {
+                            Task { await generateAiComment() }
+                        }
+                        .disabled(aiBusy)
                     }
-                    .font(.caption)
-                    TextField("Corps du cours", text: $bodyText, axis: .vertical).lineLimit(5...12)
+                    if !aiComments.isEmpty {
+                        TextField("Commentaire IA", text: $aiComments, axis: .vertical).lineLimit(3...8)
+                    }
+                }
+                if isNew {
+                    Section("Modèles") {
+                        Button("Enregistrer comme modèle…") { showSaveTemplate = true }
+                    }
                 }
                 if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
             }
@@ -518,11 +1716,22 @@ TextField("Description", text: $desc, axis: .vertical).lineLimit(2...4)
                 }
             }
             .onAppear {
+                if let p = prefill { applyPrefill(p) }
                 if let c = chapter {
                     name = J.str(c, "lesson_name")
                     subject = J.int(c, "subject_id")
                     desc = J.str(c, "lesson_description")
                     teacherNotes = J.str(c, "teacher_notes")
+                    comments = J.str(c, "comments")
+                    aiComments = J.str(c, "ai_comments")
+                    rawLessons = J.str(c, "raw_lessons")
+                    rawRecorded = J.str(c, "raw_recorded_lessons")
+                    quizletsText = linesText(c["linked_quizlets"])
+                    websitesText = linesText(c["linked_websites"])
+                    parents = csvIdSet(J.str(c, "parents_lessons_id"))
+                    childs = csvIdSet(J.str(c, "childs_lessons_id"))
+                    methods = methodIdSet(c["methods"])
+                    isMethod = J.bool(c, "is_method")
                     let entries = WorkspaceStore.courseDays(of: c)
                     courseDays = Dictionary(entries.map { ($0.day, $0.content) }, uniquingKeysWith: { first, _ in first })
                     let sessionDay = String(J.str(c, "session_date").prefix(10))
@@ -546,8 +1755,76 @@ TextField("Description", text: $desc, axis: .vertical).lineLimit(2...4)
             .onChange(of: sessionDate) { _, newDate in
                 if hasSession { selectCourseDay(for: newDate) }
             }
+            .sheet(item: $picking) { pick in
+                ChapterPickSheet(store: store, title: pick.title,
+                                 chapters: pickableChapters,
+                                 selection: pick == .parents ? $parents : $childs)
+            }
+            .alert("Nom du modèle", isPresented: $showSaveTemplate) {
+                TextField("ex. Chapitre type", text: $templateName)
+                Button("Enregistrer") { Task { await saveTemplate() } }
+                Button("Annuler", role: .cancel) {}
+            }
         }
         .frostedSheet()
+    }
+
+    /// Template payload → same field mapping as the editor's load().
+    private func applyPrefill(_ p: [String: Any]) {
+        func s(_ k: String) -> String { J.str(p, k) }
+        func i(_ k: String) -> Int { J.int(p, k) }
+        if !s("lesson_name").isEmpty { name = s("lesson_name") }
+        if i("subject_id") > 0 { subject = i("subject_id") }
+        if !s("lesson_description").isEmpty { desc = s("lesson_description") }
+        if !s("teacher_notes").isEmpty { teacherNotes = s("teacher_notes") }
+        if !s("comments").isEmpty { comments = s("comments") }
+        if !s("raw_lessons").isEmpty { rawLessons = s("raw_lessons") }
+        if !s("raw_recorded_lessons").isEmpty { rawRecorded = s("raw_recorded_lessons") }
+        if !s("linked_quizlets").isEmpty { quizletsText = linesText(p["linked_quizlets"]) }
+        if !s("linked_websites").isEmpty { websitesText = linesText(p["linked_websites"]) }
+        parents = csvIdSet(s("parents_lessons_id"))
+        childs = csvIdSet(s("childs_lessons_id"))
+        methods = methodIdSet(p["methods"])
+        isMethod = J.bool(p, "is_method")
+        isYearly = J.bool(p, "is_yearly")
+        awaitingEval = J.bool(p, "awaiting_evaluation")
+        if i("tests_date") > 0 || !s("tests_date").isEmpty {
+            if let d = J.date(["tests_date": s("tests_date")], "tests_date") { hasTest = true; testDate = d }
+        }
+        if !s("session_date").isEmpty {
+            if let d = J.date(["session_date": s("session_date")], "session_date") { hasSession = true; sessionDate = d }
+        }
+    }
+
+    private func saveTemplate() async {
+        let n = templateName.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty else { return }
+        let day = DateFormatter()
+        day.dateFormat = "yyyy-MM-dd"
+        let payload: [String: Any] = [
+            "lesson_name": name.trimmingCharacters(in: .whitespaces),
+            "subject_id": subject,
+            "lesson_description": desc,
+            "teacher_notes": teacherNotes,
+            "comments": comments,
+            "raw_lessons": rawLessons,
+            "raw_recorded_lessons": rawRecorded,
+            "methods": methodsJSON(),
+            "is_method": isMethod ? 1 : 0,
+            "is_yearly": isYearly ? 1 : 0,
+            "awaiting_evaluation": awaitingEval ? 1 : 0,
+            "parents_lessons_id": csvString(parents),
+            "childs_lessons_id": csvString(childs),
+            "linked_quizlets": linesJSON(quizletsText),
+            "linked_websites": linesJSON(websitesText),
+            "tests_date": hasTest ? day.string(from: testDate) : "",
+            "session_date": hasSession ? day.string(from: sessionDate) : "",
+        ]
+        do {
+            try await store.templateSave(kind: "chapter", name: n, payload: payload)
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func selectCourseDay(for date: Date) {
@@ -568,6 +1845,77 @@ TextField("Description", text: $desc, axis: .vertical).lineLimit(2...4)
         hasSession = true
     }
 
+    // MARK: - Field codecs
+
+    private func csvIdSet(_ s: String) -> Set<Int> {
+        Set(s.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) })
+    }
+
+    private func csvString(_ set: Set<Int>) -> String {
+        set.sorted().map(String.init).joined(separator: ",")
+    }
+
+    private func methodIdSet(_ v: Any?) -> Set<Int> {
+        guard let s = v as? String, !s.isEmpty,
+              let data = s.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return [] }
+        return Set(arr.compactMap { ($0 as? NSNumber)?.intValue })
+    }
+
+    private func methodsJSON() -> String {
+        let ids = methods.sorted()
+        guard !ids.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: ids),
+              let s = String(data: data, encoding: .utf8) else { return "[]" }
+        return s
+    }
+
+    /// lines-type columns → JSON array of strings (fromLines on web).
+    private func linesText(_ v: Any?) -> String {
+        guard let v, !(v is NSNull) else { return "" }
+        if let s = v as? String {
+            if let data = s.data(using: .utf8),
+               let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+                return arr.compactMap { $0 as? String }.joined(separator: "\n")
+            }
+            return s
+        }
+        if let arr = v as? [Any] { return arr.compactMap { $0 as? String }.joined(separator: "\n") }
+        return ""
+    }
+
+    private func linesJSON(_ text: String) -> String {
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !lines.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: lines),
+              let s = String(data: data, encoding: .utf8) else { return "" }
+        return s
+    }
+
+    private func generateAiComment() async {
+        aiBusy = true
+        defer { aiBusy = false }
+        do {
+            var payload: [String: Any] = [:]
+            if let c = chapter {
+                payload["lesson_id"] = J.int(c, "lesson_id")
+            } else {
+                var context = "lesson_name: \(name)"
+                if subject > 0, let s = store.subjects.first(where: { J.int($0, "subject_id") == subject }) {
+                    context = "subject_name: \(J.str(s, "subject_name"))\n" + context
+                    let tn = J.str(s, "teacher_notes")
+                    if !tn.isEmpty { context = "subject_teacher_notes: \(tn)\n" + context }
+                }
+                if !desc.isEmpty { context += "\nlesson_description: \(desc)" }
+                payload["context"] = context
+            }
+            let res = try await store.api.learning("ai-comment", payload)
+            aiComments = J.str(res, "comment")
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     private func save() async {
         busy = true; error = nil
         defer { busy = false }
@@ -583,9 +1931,19 @@ TextField("Description", text: $desc, axis: .vertical).lineLimit(2...4)
             "subject_id": subject,
             "lesson_description": desc,
             "teacher_notes": teacherNotes,
+            "comments": comments,
+            "ai_comments": aiComments,
+            "raw_lessons": rawLessons,
+            "raw_recorded_lessons": rawRecorded,
             "body": WorkspaceStore.serializeCourseDays(courseDays),
             "awaiting_evaluation": awaitingEval ? 1 : 0,
             "is_yearly": isYearly ? 1 : 0,
+            "is_method": isMethod ? 1 : 0,
+            "methods": methodsJSON(),
+            "parents_lessons_id": csvString(parents),
+            "childs_lessons_id": csvString(childs),
+            "linked_quizlets": linesJSON(quizletsText),
+            "linked_websites": linesJSON(websitesText),
             "tests_date": hasTest ? day.string(from: testDate) : "",
             "session_date": hasSession ? day.string(from: sessionDate) : "",
         ]
@@ -594,6 +1952,50 @@ TextField("Description", text: $desc, axis: .vertical).lineLimit(2...4)
             else if let c = chapter { try await store.updateChapter(lessonId: J.int(c, "lesson_id"), fields: fields) }
             onDone()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Multi-select sheet for parents/childs chapter links (CSV id columns).
+private struct ChapterPickSheet: View {
+    @ObservedObject var store: WorkspaceStore
+    let title: String
+    let chapters: [[String: Any]]
+    @Binding var selection: Set<Int>
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(chapters, id: \.self.lessonRowId) { c in
+                    let id = J.int(c, "lesson_id")
+                    Button {
+                        if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+                    } label: {
+                        HStack {
+                            Image(systemName: selection.contains(id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selection.contains(id) ? store.theme.accent : .secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(J.str(c, "lesson_name")).foregroundStyle(.primary)
+                                let sName = store.subjectName(J.int(c, "subject_id"))
+                                if !sName.isEmpty {
+                                    Text(sName).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("OK") { dismiss() }
+                }
+            }
+        }
+        .frostedSheet()
     }
 }
 
@@ -682,7 +2084,7 @@ private struct GlobalSynthesisView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Synthèse · \(J.str(value, "from")) → \(J.str(value, "through"))")
                         .font(.headline)
-                    Text(J.str(value, "summary"))
+                    MarkdownText(text: J.str(value, "summary"))
                         .font(.callout)
                         .textSelection(.enabled)
                     Text("\(J.array(value["lessons"]).count) séance(s) incluse(s) · Révision globale")
@@ -742,15 +2144,15 @@ private struct GlobalSynthesisView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Text(J.str(card, "learn")).font(.headline).foregroundStyle(store.theme.accent)
-            Text(J.str(card, "front")).font(.title3.weight(.medium)).textSelection(.enabled)
+            MarkdownText(text: J.str(card, "front")).font(.title3.weight(.medium)).textSelection(.enabled)
             if revealed {
                 Divider()
-                Text(J.str(card, "back")).font(.body).textSelection(.enabled)
+                MarkdownText(text: J.str(card, "back")).font(.body).textSelection(.enabled)
                 if !J.str(card, "hint").isEmpty {
                     Text("Indice : \(J.str(card, "hint"))").font(.callout).foregroundStyle(.secondary)
                 }
                 if !J.str(card, "ai_commentary").isEmpty {
-                    Text(J.str(card, "ai_commentary")).font(.callout).foregroundStyle(.secondary)
+                    MarkdownText(text: J.str(card, "ai_commentary")).font(.callout).foregroundStyle(.secondary)
                 }
                 HStack {
                     Button("↓ Peu compris") { gradeCard(2) }.disabled(saving)
@@ -776,12 +2178,42 @@ private struct GlobalSynthesisView: View {
                 Spacer()
                 Text(J.str(exercise, "source_date")).font(.caption).foregroundStyle(.secondary)
             }
-            Text(J.str(exercise, "question")).font(.title3.weight(.medium)).textSelection(.enabled)
+            let qFormat = J.str(exercise, "format")
+            let qDetails = J.dict(exercise["details"]) ?? [:]
+            if qFormat == "Image" {
+                let image = J.str(qDetails, "image")
+                if !image.isEmpty {
+                    if image.hasPrefix("http"), let url = URL(string: image) {
+                        AsyncImage(url: url) { img in img.resizable().scaledToFit() } placeholder: { ProgressView() }
+                            .frame(maxHeight: 260).clipShape(RoundedRectangle(cornerRadius: 12))
+                    } else {
+                        Text(image).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                if !J.str(qDetails, "caption").isEmpty {
+                    Text(J.str(qDetails, "caption")).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if qFormat == "BigText", !J.str(qDetails, "kicker").isEmpty {
+                Text(J.str(qDetails, "kicker")).font(.caption.weight(.bold))
+                    .foregroundStyle(store.theme.accent)
+            }
+            MarkdownText(text: J.str(exercise, "question"))
+                .font(qFormat == "BigText" ? .title.weight(.bold) : .title3.weight(.medium))
+                .textSelection(.enabled)
             if revealed {
                 Divider()
-                Text(J.str(exercise, "answer")).font(.body).textSelection(.enabled)
+                if let raw = exercise["answer"], !(raw is String) {
+                    Text((try? JSONSerialization.data(withJSONObject: raw, options: [.prettyPrinted, .sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "")
+                        .font(.callout.monospaced()).textSelection(.enabled)
+                } else {
+                    MarkdownText(text: J.str(exercise, "answer")).font(.body).textSelection(.enabled)
+                }
                 if !J.str(exercise, "hint").isEmpty {
                     Text("Indice : \(J.str(exercise, "hint"))").font(.callout).foregroundStyle(.secondary)
+                }
+                if !J.str(exercise, "explanation").isEmpty {
+                    MarkdownText(text: J.str(exercise, "explanation")).font(.callout).foregroundStyle(.secondary)
                 }
                 Button(index + 1 == exercises.count ? "Terminer" : "Exercice suivant") {
                     index += 1

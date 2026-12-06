@@ -16,6 +16,7 @@ struct ChapterLearningSection: View {
     @State private var runnerSession: [String: Any]?
     @State private var showResumeChoice = false
     @State private var showRunner = false
+    @State private var showExerciseSetup = false
 
     var body: some View {
         Section("Apprentissage") {
@@ -30,7 +31,7 @@ struct ChapterLearningSection: View {
 
             HStack {
                 Button {
-                    start("exercise")
+                    showExerciseSetup = true
                 } label: {
                     Label("Exercices", systemImage: "pencil.and.list.clipboard")
                 }
@@ -126,6 +127,13 @@ struct ChapterLearningSection: View {
                 }
             }
         }
+        .sheet(isPresented: $showExerciseSetup) {
+            ExerciseSetupSheet { count, maxMinutes, difficulty in
+                var options: [String: Any] = ["count": count, "difficulty": difficulty]
+                if let maxMinutes { options["max_minutes"] = maxMinutes }
+                start("exercise", options: options)
+            }
+        }
     }
 
     private func activityLabel(_ session: [String: Any]) -> String {
@@ -152,16 +160,18 @@ struct ChapterLearningSection: View {
         }
     }
 
-    private func start(_ activity: String) {
+    private func start(_ activity: String, options: [String: Any] = [:]) {
         loading = true
         error = nil
         Task {
             defer { loading = false }
             do {
-                let result = try await store.api.learning("session-start", [
+                var payload: [String: Any] = [
                     "lesson_id": J.int(chapter, "lesson_id"),
                     "activity_type": activity,
-                ])
+                ]
+                for (key, value) in options { payload[key] = value }
+                let result = try await store.api.learning("session-start", payload)
                 if J.bool(result, "requires_choice"), let session = J.dict(result["session"]) {
                     pendingSession = session
                     pendingActivity = activity
@@ -237,6 +247,8 @@ struct LearningSessionRunnerView: View {
     @State private var answeredQuestion: [String: Any]?
     @State private var questionStartedAt = Date()
     @State private var lastCheckpointAt = Date()
+    @State private var secondsLeft: Int?
+    private let sessionTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     let onFinished: () -> Void
 
     init(store: WorkspaceStore, session: [String: Any], onFinished: @escaping () -> Void) {
@@ -249,6 +261,11 @@ struct LearningSessionRunnerView: View {
     private var testActivity: [String: Any] { J.dict(currentQuestion?["activity"]) ?? [:] }
     private var testPayload: [String: Any] { J.dict(testActivity["payload"]) ?? [:] }
     private var testComponent: String { J.str(testActivity, "component") }
+    // Exercise questions may also carry an interactive activity payload
+    // (format chosen by the AI); review/flashcard questions never do.
+    private var usesComponentAnswer: Bool { activityType == "test" || !testComponent.isEmpty }
+    private var questionFormat: String { J.str(displayedQuestion ?? [:], "format") }
+    private var questionDetails: [String: Any] { J.dict(displayedQuestion?["details"]) ?? [:] }
     private var testOptions: [String] { J.array(testPayload["options"]).compactMap { $0 as? String } }
     private var testBlankCount: Int {
         max(1, J.str(testPayload, "text").components(separatedBy: "___").count - 1)
@@ -262,6 +279,13 @@ struct LearningSessionRunnerView: View {
     private var debrief: [String: Any] { J.dict(J.dict(session["metrics"])?["debrief"]) ?? [:] }
     private var guidedHistory: [[String: Any]] { J.array(progress["history"]) }
     private var remainingQuestionIds: [Any] { progress["queue"] as? [Any] ?? [] }
+    private var maxSessionMinutes: Int {
+        let options = J.dict(J.dict(session["content"])?["options"]) ?? [:]
+        return J.int(options, "max_minutes")
+    }
+    private func formatLeft(_ seconds: Int) -> String {
+        String(format: "%d:%02d", max(0, seconds) / 60, max(0, seconds) % 60)
+    }
     private var strengths: [String] { debrief["strengths"] as? [String] ?? [] }
     private var weaknesses: [String] { debrief["weaknesses"] as? [String] ?? [] }
 
@@ -319,14 +343,33 @@ struct LearningSessionRunnerView: View {
             if let question = displayedQuestion {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text("Question \(J.int(progress, "event_index") + 1) · \(J.int(session, "question_count"))")
+                        Text("Question \(J.int(progress, "event_index") + 1) · \(J.int(session, "question_count"))\(secondsLeft.map { " · ⏱ \(formatLeft($0))" } ?? "")")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(store.theme.accent)
                         if !J.str(question, "learn").isEmpty {
                             Text(J.str(question, "learn")).font(.caption).foregroundStyle(.secondary)
                         }
+                        if questionFormat == "Image" {
+                            let image = J.str(questionDetails, "image")
+                            if !image.isEmpty {
+                            if image.hasPrefix("http"), let url = URL(string: image) {
+                                AsyncImage(url: url) { img in
+                                    img.resizable().scaledToFit()
+                                } placeholder: {
+                                    ProgressView()
+                                }
+                                .frame(maxHeight: 260)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                            } else {
+                                Text(image).font(.callout).foregroundStyle(.secondary)
+                            }
+                            if !J.str(questionDetails, "caption").isEmpty {
+                                Text(J.str(questionDetails, "caption")).font(.caption).foregroundStyle(.secondary)
+                            }
+                            }
+                        }
                         Text(J.str(question, "question"))
-                            .font(.title3.weight(.semibold))
+                            .font(questionFormat == "BigText" ? .title.weight(.bold) : .title3.weight(.semibold))
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if activityType == "review" {
                             if revealed {
@@ -341,7 +384,7 @@ struct LearningSessionRunnerView: View {
                                 Button("Afficher la réponse") { revealed = true }
                                     .buttonStyle(.bordered)
                             }
-                        } else if result == nil && activityType == "test" {
+                        } else if result == nil && usesComponentAnswer {
                             testAnswerView
                         } else if result == nil {
                             TextEditor(text: $answer)
@@ -401,6 +444,17 @@ struct LearningSessionRunnerView: View {
         }
         .overlay {
             if isWorking { ProgressView().padding().background(.regularMaterial, in: Capsule()) }
+        }
+        .onAppear {
+            if maxSessionMinutes > 0 && secondsLeft == nil {
+                secondsLeft = maxSessionMinutes * 60
+            }
+        }
+        .onReceive(sessionTimer) { _ in
+            guard var left = secondsLeft, left > 0 else { return }
+            left -= 1
+            secondsLeft = left
+            if left <= 0 { Task { await finish() } }
         }
     }
 
@@ -464,7 +518,7 @@ struct LearningSessionRunnerView: View {
     }
 
     private var canSubmitAnswer: Bool {
-        if activityType != "test" { return !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !usesComponentAnswer { return !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         switch testComponent {
         case "SingleChoice": return selectedChoice != nil
         case "MultipleChoice": return !selectedChoices.isEmpty
@@ -590,7 +644,7 @@ struct LearningSessionRunnerView: View {
         await submit(
             question: question,
             payload: [
-                "answer": activityType == "test" ? testAnswer() : answer,
+                "answer": usesComponentAnswer ? testAnswer() : answer,
                 "response_seconds": Int(Date().timeIntervalSince(questionStartedAt)),
             ]
         )
@@ -707,5 +761,279 @@ struct LearningSessionRunnerView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+// MARK: - Exercise setup (count / duration / difficulty)
+
+struct ExerciseSetupSheet: View {
+    let onStart: (Int, Int?, Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var count = 6
+    @State private var minutesText = ""
+    @State private var difficulty = 3
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Stepper("Nombre de questions : \(count)", value: $count, in: 4...12)
+                    TextField("Durée max (minutes, vide = aucune)", text: $minutesText)
+                        .keyboardType(.numberPad)
+                    Picker("Difficulté (/5)", selection: $difficulty) {
+                        ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                } footer: {
+                    Text("Les exercices sont générés par l'IA à partir du cours du chapitre.")
+                }
+            }
+            .navigationTitle("Exercices")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Générer") {
+                        let mins = Int(minutesText).map { max(1, min(600, $0)) }
+                        onStart(count, mins, difficulty)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+// MARK: - Rich markdown (:::encadrés, pipe tables, inline markdown)
+// Mirrors the web ai-markup.js renderer: :::type boxes with colored titles,
+// pipe tables as real grids, inline **bold**/*italic*/`code` via AttributedString.
+
+struct MarkdownText: View {
+    let text: String
+    var accent: Color = Color(red: 0.55, green: 0.92, blue: 1.0)
+    var font: Font = .callout
+
+    private struct Block: Identifiable {
+        let id = UUID()
+        enum Kind { case markdown(String), box(String, String) }
+        let kind: Kind
+    }
+
+    private static func parse(_ text: String) -> [Block] {
+        var blocks: [Block] = []
+        var lines: [String] = []
+        var boxType: String?
+        var boxLines: [String] = []
+
+        func flushText() {
+            let s = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !s.isEmpty { blocks.append(Block(kind: .markdown(s))) }
+            lines.removeAll()
+        }
+        func flushBox() {
+            let inner = boxLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !inner.isEmpty, let t = boxType { blocks.append(Block(kind: .box(t, inner))) }
+            boxLines.removeAll()
+            boxType = nil
+        }
+
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if boxType != nil {
+                if line.hasPrefix(":::") { flushBox() } else { boxLines.append(raw) }
+                continue
+            }
+            if line.hasPrefix(":::") {
+                flushText()
+                boxType = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                continue
+            }
+            lines.append(raw)
+        }
+        if boxType != nil { flushBox() } else { flushText() }
+        return blocks
+    }
+
+    /// Same normalization as the web boxClass(): lowercase, no accents, letters only.
+    private static func normType(_ t: String) -> String {
+        t.folding(options: .diacriticInsensitive, locale: nil)
+            .lowercased().filter { $0.isLetter }
+    }
+
+    private static func boxInfo(_ type: String) -> (title: String, color: Color, dashed: Bool) {
+        switch normType(type) {
+        case "note", "retenir": return ("À retenir", Color(red: 0.55, green: 0.92, blue: 1.0), false)
+        case "rappel": return ("Rappel", Color(red: 0.55, green: 0.92, blue: 1.0), false)
+        case "important", "warning": return ("Important", Color(red: 0.98, green: 0.75, blue: 0.14), false)
+        case "attention": return ("Attention", Color(red: 0.98, green: 0.75, blue: 0.14), false)
+        case "piege": return ("Piège", Color(red: 0.98, green: 0.44, blue: 0.52), false)
+        case "exemple", "example": return ("Exemple", Color(red: 0.43, green: 0.9, blue: 0.63), false)
+        case "astuce", "tip": return ("Astuce", Color(red: 0.43, green: 0.9, blue: 0.63), false)
+        case "methode", "method": return ("Méthode", Color(red: 0.77, green: 0.71, blue: 0.99), false)
+        case "etapes": return ("Étapes", Color(red: 0.77, green: 0.71, blue: 0.99), false)
+        case "formule", "formula", "calcul": return ("Formule", Color(red: 0.38, green: 0.65, blue: 0.98), false)
+        case "definition": return ("Définition", Color(red: 0.38, green: 0.65, blue: 0.98), false)
+        case "synthetise", "synthese", "resume", "summary": return ("Synthèse", Color(red: 0.96, green: 0.45, blue: 0.71), false)
+        case "core", "idee": return ("Idée clé", Color(red: 0.96, green: 0.45, blue: 0.71), false)
+        case "utile": return ("Utile", Color(red: 0.96, green: 0.45, blue: 0.71), false)
+        case "question": return ("Question", Color.secondary, true)
+        default: return ("Encadré", Color.secondary, false)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Self.parse(text)) { block in
+                switch block.kind {
+                case .markdown(let s): MarkdownChunk(text: s, accent: accent, font: font)
+                case .box(let type, let inner): boxView(type, inner)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func boxView(_ type: String, _ inner: String) -> some View {
+        let info = Self.boxInfo(type)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(info.title)
+                .font(.caption.weight(.heavy))
+                .tracking(1.4)
+                .textCase(.uppercase)
+                .foregroundStyle(info.color)
+            MarkdownText(text: inner, accent: accent, font: font)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 13))
+        .overlay(alignment: .leading) {
+            if info.dashed {
+                RoundedRectangle(cornerRadius: 13)
+                    .stroke(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            } else {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(info.color)
+                    .frame(width: 3)
+                    .padding(.vertical, 5)
+            }
+        }
+    }
+}
+
+/// Renders one markdown segment, splitting out pipe tables into real grids.
+private struct MarkdownChunk: View {
+    let text: String
+    var accent: Color = Color(red: 0.55, green: 0.92, blue: 1.0)
+    var font: Font = .callout
+
+    private enum Element: Identifiable {
+        case text(String)
+        case table([String], [[String]])
+        var id: Int {
+            switch self {
+            case .text(let s): return s.hashValue
+            case .table(let h, _): return h.joined().hashValue
+            }
+        }
+    }
+
+    private static func splitCells(_ line: String) -> [String] {
+        var s = line.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("|") { s.removeFirst() }
+        if s.hasSuffix("|") { s.removeLast() }
+        return s.split(separator: "|", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func isSeparator(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        return t.contains("-") && t.allSatisfy { "|-: ".contains($0) }
+    }
+
+    private var elements: [Element] {
+        let lines = text.components(separatedBy: .newlines)
+        var out: [Element] = []
+        var buf: [String] = []
+        var i = 0
+        func flush() {
+            let s = buf.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !s.isEmpty { out.append(.text(s)) }
+            buf.removeAll()
+        }
+        while i < lines.count {
+            let line = lines[i]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("|"), i + 1 < lines.count,
+               lines[i + 1].trimmingCharacters(in: .whitespaces).hasPrefix("|"),
+               Self.isSeparator(lines[i + 1]) {
+                flush()
+                var rows: [[String]] = []
+                var j = i
+                while j < lines.count,
+                      lines[j].trimmingCharacters(in: .whitespaces).hasPrefix("|") {
+                    let cells = Self.splitCells(lines[j])
+                    if !Self.isSeparator(lines[j]) { rows.append(cells) }
+                    j += 1
+                }
+                if rows.count >= 2 {
+                    out.append(.table(rows[0], Array(rows.dropFirst())))
+                } else if let only = rows.first {
+                    out.append(.text(only.joined(separator: " | ")))
+                }
+                i = j
+                continue
+            }
+            buf.append(line)
+            i += 1
+        }
+        flush()
+        return out
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(elements.enumerated()), id: \.offset) { _, el in
+                switch el {
+                case .text(let s):
+                    if let attr = try? AttributedString(
+                        markdown: s,
+                        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+                    ) {
+                        Text(attr)
+                            .font(font)
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                    } else {
+                        Text(s).font(font).foregroundStyle(.primary).textSelection(.enabled)
+                    }
+                case .table(let header, let rows):
+                    tableView(header, rows)
+                }
+            }
+        }
+    }
+
+    private func tableView(_ header: [String], _ rows: [[String]]) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
+            GridRow {
+                ForEach(Array(header.enumerated()), id: \.offset) { _, h in
+                    Text(h).font(font.weight(.bold)).foregroundStyle(.primary)
+                }
+            }
+            Divider().gridCellUnsizedAxes([.horizontal])
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                GridRow {
+                    ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                        Text(cell).font(font).foregroundStyle(.primary)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
 }

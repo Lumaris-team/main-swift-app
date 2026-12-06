@@ -34,6 +34,8 @@ struct TaskDetailView: View {
     let row: [String: Any]
     let onClose: () -> Void
     @State private var activeSheet: TaskDetailSheet?
+    @State private var confirmPurge = false
+    @State private var trashBusy = false
 
     private var currentRow: [String: Any] {
         store.taskEntry(taskId: J.int(row, "task_id"))?.row ?? row
@@ -58,21 +60,45 @@ struct TaskDetailView: View {
         if !frequency.isEmpty {
             facts.append(TaskDetailFact(label: "Fréquence", value: freqLabel(frequency)))
         }
+        if table.hasPrefix("repeat") {
+            if let next = J.date(currentRow, "next_date") {
+                facts.append(TaskDetailFact(label: "Prochaine occurrence", value: J.fmtDate(next)))
+            }
+            if let rec = recurrenceLabel(currentRow) {
+                facts.append(TaskDetailFact(label: "Récurrence", value: rec))
+            }
+            let excluded = excludedPeriodLines(currentRow)
+            if !excluded.isEmpty {
+                facts.append(TaskDetailFact(label: "Périodes exclues", value: excluded))
+            }
+        }
         let duration = J.fmtDuration(J.int(currentRow, "duration"))
         if !duration.isEmpty {
             facts.append(TaskDetailFact(label: "Durée estimée", value: duration))
         }
-        if J.bool(currentRow, "remind") {
-            facts.append(TaskDetailFact(label: "Rappel", value: "Actif"))
+        let ad = additionalData(currentRow)
+        let mode = J.str(ad, "reminder_mode")
+        let reminderLabel = mode == "day_before" ? "La veille"
+            : mode == "same_day" ? "Le jour même"
+            : mode == "custom" ? "Personnalisé à \(J.str(ad, "reminder_time"))"
+            : J.bool(currentRow, "remind") ? "Actif" : ""
+        if !reminderLabel.isEmpty {
+            facts.append(TaskDetailFact(label: "Rappel", value: reminderLabel))
         }
         if J.bool(currentRow, "push_tasks") {
             facts.append(TaskDetailFact(label: "Notification", value: "Activée"))
+        }
+        if table.hasPrefix("trash") {
+            let deleted = J.date(currentRow, "deleted_at")
+            facts.append(TaskDetailFact(label: "Supprimé le", value: deleted.map { J.fmtDateTime($0) } ?? "—"))
         }
         return facts
     }
 
     private var organizationFacts: [TaskDetailFact] {
         var facts: [TaskDetailFact] = []
+        let scope = J.str(currentRow, "scope").isEmpty ? "school" : J.str(currentRow, "scope")
+        facts.append(TaskDetailFact(label: "Domaine", value: scope == "extra" ? "Extrascolaire" : "Scolaire"))
         let subjectId = J.int(currentRow, "subject_id")
         let subject = store.subjectName(subjectId)
         if subjectId > 0 && !subject.isEmpty {
@@ -81,13 +107,17 @@ struct TaskDetailView: View {
         let chapterId = J.int(currentRow, "chapter_id")
         let chapter = store.chapterName(chapterId)
         if chapterId > 0 && !chapter.isEmpty {
-            facts.append(TaskDetailFact(label: "Chapitre", value: chapter))
+            var value = chapter
+            let part = J.int(currentRow, "chapter_part_id")
+            if part > 0 { value += " · partie \(part)" }
+            facts.append(TaskDetailFact(label: "Chapitre", value: value))
         }
         let methodId = J.int(currentRow, "methods_id")
         if methodId > 0, let method = store.methodOptions().first(where: { $0.id == methodId }) {
             facts.append(TaskDetailFact(label: "Méthode", value: method.name))
         }
         for (label, key, idKey, rowKey) in [
+            ("Type", "types", "type_id", "type_id"),
             ("Priorité", "priorities", "priority_id", "priority_id"),
             ("Attention", "attention", "attention_level_id", "attention_level_id"),
             ("Drapeau", "flags", "flag_id", "flags_id"),
@@ -104,7 +134,95 @@ struct TaskDetailView: View {
         if !action.isEmpty {
             facts.append(TaskDetailFact(label: "Action", value: actionLabel(action)))
         }
+        let path = J.str(currentRow, "path")
+        if !path.isEmpty && path != "/" {
+            facts.append(TaskDetailFact(label: "Dossier", value: folderLabel(path)))
+        }
+        if J.bool(currentRow, "after_class") {
+            facts.append(TaskDetailFact(label: "Après le cours", value: "Oui"))
+        }
+        let hw = J.str(currentRow, "homeworks_id")
+        if !hw.isEmpty {
+            facts.append(TaskDetailFact(label: "Réf. devoir", value: hw))
+        }
         return facts
+    }
+
+    private var urlLinks: [String] {
+        let raw = J.str(currentRow, "urls")
+        guard !raw.isEmpty else { return [] }
+        var links: [String] = []
+        if let data = raw.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [String] {
+            links = arr
+        } else if let arr = currentRow["urls"] as? [Any] {
+            links = arr.compactMap { $0 as? String }
+        }
+        return links.filter { !$0.isEmpty }
+    }
+
+    private var stepItems: [(text: String, minutes: Int)] {
+        let raw = J.str(currentRow, "steps")
+        guard !raw.isEmpty, let data = raw.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return [] }
+        return arr.compactMap { item in
+            if let d = item as? [String: Any] {
+                let t = J.str(d, "t").isEmpty ? J.str(d, "text") : J.str(d, "t")
+                return (t, J.int(d, "m"))
+            }
+            if let s = item as? String { return (s, 0) }
+            return nil
+        }
+    }
+
+    private func additionalData(_ r: [String: Any]) -> [String: Any] {
+        let raw = J.str(r, "additional_data")
+        guard !raw.isEmpty, let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return obj
+    }
+
+    private func recurrenceLabel(_ r: [String: Any]) -> String? {
+        let rec = J.dict(additionalData(r)["recurrence"]) ?? [:]
+        let freq = J.str(rec, "freq")
+        guard !freq.isEmpty else { return nil }
+        let time = J.str(rec, "time")
+        let timeSuffix = time.isEmpty ? "" : " à \(time)"
+        switch freq {
+        case "daily": return "Quotidien" + timeSuffix
+        case "weekly":
+            let names = ["", "Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
+            let days = (rec["days"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
+            let label = days.isEmpty ? "Chaque jour" : days.sorted().map { names[$0] ?? "?" }.joined(separator: ", ")
+            return "Hebdomadaire (\(label))" + timeSuffix
+        case "monthly":
+            let dom = J.int(rec, "dom")
+            let doms = (rec["doms"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
+            let label: String
+            if dom > 0 { label = "jour \(dom)" }
+            else if !doms.isEmpty { label = "jours " + doms.sorted().map(String.init).joined(separator: ", ") }
+            else { label = "chaque mois" }
+            return "Mensuel (\(label))" + timeSuffix
+        case "yearly":
+            return "Annuel (\(J.int(rec, "month"))/\(J.int(rec, "day")))" + timeSuffix
+        default: return nil
+        }
+    }
+
+    private func excludedPeriodLines(_ r: [String: Any]) -> String {
+        let raw = J.str(r, "excludes_periods")
+        guard !raw.isEmpty else { return "" }
+        if let data = raw.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [String] {
+            return arr.joined(separator: " · ")
+        }
+        return raw
+    }
+
+    private func folderLabel(_ p: String) -> String {
+        if p == "/" || p.isEmpty { return "Racine" }
+        return (store.meta["folders"] ?? []).first { J.str($0, "path") == p }
+            .map { J.str($0, "name").isEmpty ? p : J.str($0, "name") } ?? p
     }
 
     var body: some View {
@@ -144,6 +262,49 @@ struct TaskDetailView: View {
                     let comments = J.str(currentRow, "comments").trimmingCharacters(in: .whitespacesAndNewlines)
                     if !comments.isEmpty {
                         textCard("Commentaires", text: comments)
+                    }
+                    let aiComments = J.str(currentRow, "ai_comments").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !aiComments.isEmpty {
+                        textCard("Commentaire IA", text: aiComments)
+                    }
+                    let steps = stepItems
+                    if !steps.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Étapes")
+                                .font(.headline)
+                            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                                HStack(spacing: 8) {
+                                    Text("•").foregroundStyle(.secondary)
+                                    Text(step.text).font(.body)
+                                    if step.minutes > 0 {
+                                        Text("· \(step.minutes) min")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .themeCard()
+                    }
+                    if !urlLinks.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Liens")
+                                .font(.headline)
+                            ForEach(urlLinks, id: \.self) { url in
+                                if let link = URL(string: url), link.scheme != nil {
+                                    Link(destination: link) {
+                                        Label(url, systemImage: "link")
+                                            .font(.subheadline)
+                                            .lineLimit(1)
+                                    }
+                                } else {
+                                    Text(url).font(.subheadline)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .themeCard()
                     }
                     if let parentEntry {
                         Button {
@@ -215,13 +376,31 @@ struct TaskDetailView: View {
                     Button("Fermer") { onClose() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack {
-                        Button {
-                            Task { await store.toggleDone(table: table, taskId: J.int(currentRow, "task_id")) }
-                        } label: {
-                            Image(systemName: J.rowDone(currentRow, table) ? "circle" : "checkmark.circle")
+                    if table.hasPrefix("trash") {
+                        HStack {
+                            Button(trashBusy ? "…" : "Restaurer") {
+                                Task {
+                                    trashBusy = true
+                                    await store.restoreTask(table: table, taskId: J.int(currentRow, "task_id"))
+                                    trashBusy = false
+                                    onClose()
+                                }
+                            }
+                            .disabled(trashBusy)
+                            Button(role: .destructive) {
+                                confirmPurge = true
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .disabled(trashBusy)
                         }
-                        if !table.hasPrefix("trash") {
+                    } else {
+                        HStack {
+                            Button {
+                                Task { await store.toggleDone(table: table, taskId: J.int(currentRow, "task_id")) }
+                            } label: {
+                                Image(systemName: J.rowDone(currentRow, table) ? "circle" : "checkmark.circle")
+                            }
                             Button {
                                 activeSheet = .editor(
                                     table: "tasks",
@@ -233,9 +412,9 @@ struct TaskDetailView: View {
                                 Image(systemName: "plus")
                             }
                             .accessibilityLabel("Ajouter une sous-tâche")
-                        }
-                        Button("Modifier") {
-                            activeSheet = .editor(table: table, row: currentRow, parentTaskId: nil, closeDetailOnDone: true)
+                            Button("Modifier") {
+                                activeSheet = .editor(table: table, row: currentRow, parentTaskId: nil, closeDetailOnDone: true)
+                            }
                         }
                     }
                 }
@@ -252,6 +431,23 @@ struct TaskDetailView: View {
                         activeSheet = nil
                     }
                 }
+            }
+            .confirmationDialog(
+                "Supprimer définitivement ?",
+                isPresented: $confirmPurge,
+                titleVisibility: .visible
+            ) {
+                Button("Supprimer définitivement", role: .destructive) {
+                    Task {
+                        trashBusy = true
+                        await store.purgeTask(table: table, taskId: J.int(currentRow, "task_id"))
+                        trashBusy = false
+                        onClose()
+                    }
+                }
+                Button("Annuler", role: .cancel) {}
+            } message: {
+                Text("Cette action est irréversible.")
             }
             .frostedSheet()
         }
@@ -310,103 +506,248 @@ struct TaskDetailView: View {
 
 // MARK: - Editor (create / edit)
 
-/// Native form covering the main task columns — every field maps to a D1
-/// column; nothing JSON is shown to the user.
+/// Native form covering every task column — mirrors the web field spec
+/// (TASK_SECTIONS): details, planning (échéance + rappel + récurrence),
+/// organisation (matière → dossier), URLs, notes IA et modèles.
 struct TaskEditorView: View {
     @ObservedObject var store: WorkspaceStore
     let table: String
     let row: [String: Any]?
     var parentTaskId: Int? = nil
+    var prefill: [String: Any]? = nil
     let onDone: () -> Void
 
+    @State private var entityTable = "tasks"   // tasks|events|repeat_tasks|repeat_events (new only)
     @State private var title = ""
     @State private var bodyText = ""
     @State private var comments = ""
+    @State private var aiComments = ""
+    @State private var aiBusy = false
     @State private var hasDate = false
     @State private var remindDate = Date()
-    @State private var remind = false
+    @State private var reminderMode = "none"   // none|day_before|same_day|custom
+    @State private var reminderTime = Date()
     @State private var isHomework = false
     @State private var pushTasks = false
+    @State private var afterClass = false
     @State private var isDone = false
+    @State private var scope = "school"        // school|extra
     @State private var subjectId = 0
     @State private var chapterId = 0
+    @State private var chapterPartId = 0
     @State private var methodId = 0
+    @State private var typeId = 0
     @State private var priorityId = 0
     @State private var attentionId = 0
     @State private var flagId = 0
     @State private var labelId = 0
+    @State private var path = "/"
     @State private var linkedAction = ""
     @State private var frequency = ""
+    @State private var homeworksId = ""
+    @State private var urlsText = ""
+    @State private var periodsText = ""
+    @State private var excludesText = ""
+    @State private var steps: [TaskStep] = []
     @State private var durHours = 0
     @State private var durMinutes = 0
+    // Récurrence structurée (additional_data.recurrence)
+    @State private var recTime = Date()
+    @State private var recDays: Set<Int> = []
+    @State private var recDoms: Set<Int> = []
+    @State private var recMonth = 1
+    @State private var recDay = 1
     @State private var busy = false
     @State private var error: String?
+    @State private var showSaveTemplate = false
+    @State private var templateName = ""
+
+    struct TaskStep: Identifiable {
+        let id = UUID()
+        var text = ""
+        var minutes = 0
+    }
 
     private let freqOptions: [(String, String)] = [
         ("", "Aucune"), ("daily", "Quotidien"), ("weekly", "Hebdomadaire"),
         ("monthly", "Mensuel"), ("yearly", "Annuel"), ("custom", "Personnalisé"),
     ]
+    private let reminderOptions: [(String, String)] = [
+        ("none", "Aucun"), ("day_before", "La veille"),
+        ("same_day", "Le jour même"), ("custom", "Personnalisé"),
+    ]
+    private let entityOptions: [(String, String)] = [
+        ("tasks", "Tâche"), ("events", "Événement"),
+        ("repeat_tasks", "Tâche récurrente"), ("repeat_events", "Événement récurrent"),
+    ]
+    private let scopeOptions: [(String, String)] = [("school", "Scolaire"), ("extra", "Extrascolaire")]
     private let actions: [(String, String)] = [
         ("", "—"), ("import", "Importer une leçon"), ("course", "Générer le cours"),
         ("flashcards", "Flashcards"), ("activities", "Activités / tests"),
         ("review", "Révision"), ("examplan", "Planifier le contrôle"),
         ("ask", "Poser une question IA"), ("edit", "Modifier le cours"), ("eval", "Évaluation"),
     ]
+    private let weekdays = [(1, "L"), (2, "M"), (3, "M"), (4, "J"), (5, "V"), (6, "S"), (0, "D")]
+    private let months = ["janvier", "février", "mars", "avril", "mai", "juin",
+                          "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
 
     private var isNew: Bool { row == nil }
+    private var isRepeat: Bool { taskTable.hasPrefix("repeat") }
+    private var isEvent: Bool { taskTable.hasSuffix("events") }
+    private var isSchoolTask: Bool { !isEvent }
     private var taskTable: String {
         if isNew {
-            switch table {
-            case "events", "repeat_events": return table
-            default: return "tasks"
-            }
+            if let parentTaskId { return "tasks" }
+            return entityTable
         }
         return table
+    }
+    /// school-scoped fields hide when the scope is "extra" (web fscope rule)
+    /// and school columns don't exist on event tables anyway.
+    private var showSchoolFields: Bool { isSchoolTask && scope != "extra" }
+
+    private var folderPaths: [String] {
+        var paths = ["/"]
+        for f in store.meta["folders"] ?? [] {
+            let p = J.str(f, "path")
+            if !p.isEmpty && !paths.contains(p) { paths.append(p) }
+        }
+        return paths.sorted()
+    }
+
+    private func folderLabel(_ p: String) -> String {
+        if p == "/" || p.isEmpty { return "Racine" }
+        return (store.meta["folders"] ?? []).first { J.str($0, "path") == p }
+            .map { J.str($0, "name").isEmpty ? p : J.str($0, "name") } ?? p
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                if isNew && parentTaskId == nil {
+                    Section("Nature") {
+                        Picker("Élément", selection: $entityTable) {
+                            ForEach(entityOptions, id: \.0) { Text($1).tag($0) }
+                        }
+                    }
+                }
+
                 Section("Tâche") {
                     TextField("Titre", text: $title)
                     TextField("Détails", text: $bodyText, axis: .vertical)
                         .lineLimit(3...6)
-                    if !table.contains("repeat") {
+                    stepsEditor
+                    if !isRepeat {
                         Toggle("Terminée", isOn: $isDone)
                     }
-                    Toggle("Devoir", isOn: $isHomework)
+                    if isSchoolTask {
+                        Toggle("Devoir", isOn: $isHomework)
+                        Toggle("Après le cours", isOn: $afterClass)
+                    }
                     Toggle("Notifications push", isOn: $pushTasks)
                 }
 
                 Section("Planification") {
                     Toggle("Date d'échéance", isOn: $hasDate)
                     if hasDate {
-                        DatePicker("Échéance", selection: $remindDate)
+                        DatePicker("Échéance", selection: $remindDate, displayedComponents: [.date, .hourAndMinute])
                     }
-                    Toggle("Rappel actif", isOn: $remind)
-                    Picker("Fréquence", selection: $frequency) {
-                        ForEach(freqOptions, id: \.0) { Text($1).tag($0) }
+                    Picker("Rappel", selection: $reminderMode) {
+                        ForEach(reminderOptions, id: \.0) { Text($1).tag($0) }
+                    }
+                    if reminderMode == "custom" {
+                        DatePicker("Heure du rappel", selection: $reminderTime, displayedComponents: .hourAndMinute)
                     }
                     Stepper("Durée : \(durHours) h", value: $durHours, in: 0...99)
                     Stepper("Durée : \(durMinutes) min", value: $durMinutes, in: 0...59)
                 }
 
+                if isRepeat {
+                    Section("Récurrence") {
+                        Picker("Fréquence", selection: $frequency) {
+                            ForEach(freqOptions, id: \.0) { Text($1).tag($0) }
+                        }
+                        if frequency == "daily" || frequency == "weekly" || frequency == "monthly" || frequency == "yearly" {
+                            DatePicker("Heure", selection: $recTime, displayedComponents: .hourAndMinute)
+                        }
+                        if frequency == "weekly" {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 6) {
+                                ForEach(weekdays, id: \.0) { d, l in
+                                    Button {
+                                        if recDays.contains(d) { recDays.remove(d) } else { recDays.insert(d) }
+                                    } label: {
+                                        Text(l).font(.caption.weight(.bold))
+                                            .frame(maxWidth: .infinity).padding(.vertical, 6)
+                                            .background(recDays.contains(d) ? store.theme.accent.opacity(0.3) : Color(.secondarySystemBackground))
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                            Text("Un ou plusieurs jours — tous cochés = chaque jour.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        if frequency == "monthly" {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 6) {
+                                ForEach(1...31, id: \.self) { n in
+                                    Button {
+                                        if recDoms.contains(n) { recDoms.remove(n) } else { recDoms.insert(n) }
+                                    } label: {
+                                        Text("\(n)").font(.caption.weight(.semibold))
+                                            .frame(maxWidth: .infinity).padding(.vertical, 6)
+                                            .background(recDoms.contains(n) ? store.theme.accent.opacity(0.3) : Color(.secondarySystemBackground))
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                            Text("Jours du mois — plusieurs sélectionnables.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        if frequency == "yearly" {
+                            Picker("Mois", selection: $recMonth) {
+                                ForEach(1...12, id: \.self) { Text(months[$0 - 1]).tag($0) }
+                            }
+                            Stepper("Jour : \(recDay)", value: $recDay, in: 1...31)
+                        }
+                        TextField("Périodes (une par ligne — ex. 2026-01-05 → 2026-01-16)", text: $periodsText, axis: .vertical)
+                            .lineLimit(2...5)
+                        TextField("Périodes exclues (vacances…)", text: $excludesText, axis: .vertical)
+                            .lineLimit(2...5)
+                    }
+                }
+
                 Section("Organisation") {
-                    Picker("Matière", selection: $subjectId) {
-                        Text("—").tag(0)
-                        ForEach(store.subjects, id: \.self.subjectId) { s in
-                            Text(J.str(s, "subject_name")).tag(J.int(s, "subject_id"))
+                    Picker("Domaine", selection: $scope) {
+                        ForEach(scopeOptions, id: \.0) { Text($1).tag($0) }
+                    }
+                    if showSchoolFields {
+                        Picker("Matière", selection: $subjectId) {
+                            Text("—").tag(0)
+                            ForEach(store.subjects, id: \.self.subjectId) { s in
+                                Text(J.str(s, "subject_name")).tag(J.int(s, "subject_id"))
+                            }
+                        }
+                        Picker("Chapitre", selection: $chapterId) {
+                            Text("—").tag(0)
+                            ForEach(store.chapters.filter { subjectId == 0 || J.int($0, "subject_id") == subjectId }, id: \.self.lessonId) { c in
+                                Text(J.str(c, "lesson_name")).tag(J.int(c, "lesson_id"))
+                            }
+                        }
+                        if chapterId > 0 {
+                            Stepper("Partie du chapitre : \(chapterPartId)", value: $chapterPartId, in: 0...50)
+                        }
+                        Picker("Action liée", selection: $linkedAction) {
+                            ForEach(actions, id: \.0) { Text($1).tag($0) }
                         }
                     }
-                    Picker("Chapitre", selection: $chapterId) {
-                        Text("—").tag(0)
-                        ForEach(store.chapters.filter { subjectId == 0 || J.int($0, "subject_id") == subjectId }, id: \.self.lessonId) { c in
-                            Text(J.str(c, "lesson_name")).tag(J.int(c, "lesson_id"))
+                    if isSchoolTask {
+                        Picker("Méthode", selection: $methodId) {
+                            Text("—").tag(0)
+                            ForEach(store.methodOptions(), id: \.id) { Text($0.name).tag($0.id) }
                         }
-                    }
-                    Picker("Méthode", selection: $methodId) {
-                        Text("—").tag(0)
-                        ForEach(store.methodOptions(), id: \.id) { Text($0.name).tag($0.id) }
+                        Picker("Type", selection: $typeId) {
+                            Text("—").tag(0)
+                            ForEach(store.lookupOptions("types", idKey: "type_id"), id: \.id) { o in
+                                Text(o.name.isEmpty ? "Type \(o.id)" : o.name).tag(o.id)
+                            }
+                        }
                     }
                     Picker("Priorité", selection: $priorityId) {
                         Text("—").tag(0)
@@ -414,10 +755,12 @@ struct TaskEditorView: View {
                             Text(o.name.isEmpty ? "Priorité \(o.id)" : o.name).tag(o.id)
                         }
                     }
-                    Picker("Attention", selection: $attentionId) {
-                        Text("—").tag(0)
-                        ForEach(store.lookupOptions("attention", idKey: "attention_level_id"), id: \.id) { o in
-                            Text(o.name.isEmpty ? "Attention \(o.id)" : o.name).tag(o.id)
+                    if isSchoolTask {
+                        Picker("Attention", selection: $attentionId) {
+                            Text("—").tag(0)
+                            ForEach(store.lookupOptions("attention", idKey: "attention_level_id"), id: \.id) { o in
+                                Text(o.name.isEmpty ? "Attention \(o.id)" : o.name).tag(o.id)
+                            }
                         }
                     }
                     Picker("Drapeau", selection: $flagId) {
@@ -432,14 +775,43 @@ struct TaskEditorView: View {
                             Text(o.name.isEmpty ? "Étiquette \(o.id)" : o.name).tag(o.id)
                         }
                     }
-                    Picker("Action liée", selection: $linkedAction) {
-                        ForEach(actions, id: \.0) { Text($1).tag($0) }
+                    Picker("Dossier", selection: $path) {
+                        ForEach(folderPaths, id: \.self) { p in
+                            Text(folderLabel(p)).tag(p)
+                        }
+                    }
+                }
+
+                Section("Liens & références") {
+                    TextField("URLs (une par ligne)", text: $urlsText, axis: .vertical)
+                        .lineLimit(2...6)
+                    if isSchoolTask {
+                        TextField("Réf. devoir ÉcoleDirecte", text: $homeworksId)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
                     }
                 }
 
                 Section("Notes") {
                     TextField("Commentaires", text: $comments, axis: .vertical)
                         .lineLimit(2...5)
+                    HStack {
+                        Text("Commentaire IA").foregroundStyle(.secondary)
+                        Spacer()
+                        Button(aiBusy ? "…" : (aiComments.isEmpty ? "Générer" : "Régénérer")) {
+                            Task { await generateAiComment() }
+                        }
+                        .disabled(aiBusy)
+                    }
+                    if !aiComments.isEmpty {
+                        Text(aiComments).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+
+                if isNew {
+                    Section("Modèles") {
+                        Button("Enregistrer comme modèle…") { showSaveTemplate = true }
+                    }
                 }
 
                 if let error {
@@ -447,7 +819,7 @@ struct TaskEditorView: View {
                 }
             }
             .frostedScrollSurface()
-            .navigationTitle(isNew ? "Nouvelle tâche" : "Modifier")
+            .navigationTitle(isNew ? "Nouvel élément" : "Modifier")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -459,35 +831,224 @@ struct TaskEditorView: View {
                 }
             }
             .onAppear(perform: load)
+            .alert("Nom du modèle", isPresented: $showSaveTemplate) {
+                TextField("ex. Devoir type", text: $templateName)
+                Button("Enregistrer") { Task { await saveTemplate() } }
+                Button("Annuler", role: .cancel) {}
+            }
         }
         .frostedSheet()
     }
 
+    @ViewBuilder
+    private var stepsEditor: some View {
+        ForEach($steps) { $step in
+            HStack(spacing: 8) {
+                TextField("Étape…", text: $step.text)
+                TextField("min", value: $step.minutes, format: .number)
+                    .keyboardType(.numberPad)
+                    .frame(width: 52)
+                Button(role: .destructive) {
+                    steps.removeAll { $0.id == step.id }
+                } label: {
+                    Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        Button("+ Ajouter une étape") { steps.append(TaskStep()) }
+    }
+
     private func load() {
+        if let p = prefill { applyPrefill(p) }
         guard let row else { return }
         title = J.str(row, "title")
         bodyText = J.str(row, "text_body")
         comments = J.str(row, "comments")
+        aiComments = J.str(row, "ai_comments")
         isDone = J.rowDone(row, table)
         isHomework = J.bool(row, "is_homework")
         pushTasks = J.bool(row, "push_tasks")
-        remind = J.bool(row, "remind")
+        afterClass = J.int(row, "after_class") == 1
+        scope = J.str(row, "scope").isEmpty ? "school" : J.str(row, "scope")
         subjectId = J.int(row, "subject_id")
         chapterId = J.int(row, "chapter_id")
+        chapterPartId = J.int(row, "chapter_part_id")
         methodId = J.int(row, "methods_id")
+        typeId = J.int(row, "type_id")
         priorityId = J.int(row, "priority_id")
         attentionId = J.int(row, "attention_level_id")
         flagId = J.int(row, "flags_id")
         labelId = J.int(row, "labels_id")
         linkedAction = J.str(row, "linked_action")
         frequency = J.str(row, "frequency")
+        homeworksId = J.str(row, "homeworks_id")
+        path = J.str(row, "path").isEmpty ? "/" : J.str(row, "path")
+        urlsText = linesText(row["urls"])
+        periodsText = linesText(row["periods"])
+        excludesText = linesText(row["excludes_periods"])
+        steps = parseSteps(row["steps"])
         if let d = J.date(row, "remind_date") {
             hasDate = true
             remindDate = d
         }
+        let ad = additionalDataDict(row)
+        reminderMode = J.str(ad, "reminder_mode").isEmpty
+            ? (J.bool(row, "remind") ? "same_day" : "none")
+            : J.str(ad, "reminder_mode")
+        if reminderMode == "custom", let t = parseHM(J.str(ad, "reminder_time")) {
+            reminderTime = t
+        }
+        let rec = J.dict(ad["recurrence"]) ?? [:]
+        recDays = Set((rec["days"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue })
+        let doms = (rec["doms"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
+        recDoms = Set(doms + [J.int(rec, "dom")].filter { $0 > 0 })
+        recMonth = J.int(rec, "month") > 0 ? J.int(rec, "month") : 1
+        recDay = J.int(rec, "day") > 0 ? J.int(rec, "day") : 1
+        if let t = parseHM(J.str(rec, "time")) { recTime = t }
         let total = J.int(row, "duration")
         durHours = total / 60
         durMinutes = total % 60
+    }
+
+    /// Template payload → same field mapping as load().
+    private func applyPrefill(_ p: [String: Any]) {
+        func s(_ k: String) -> String { J.str(p, k) }
+        func i(_ k: String) -> Int { J.int(p, k) }
+        if !s("title").isEmpty { title = s("title") }
+        if !s("text_body").isEmpty { bodyText = s("text_body") }
+        if !s("comments").isEmpty { comments = s("comments") }
+        subjectId = i("subject_id"); chapterId = i("chapter_id")
+        chapterPartId = i("chapter_part_id"); methodId = i("methods_id")
+        typeId = i("type_id"); priorityId = i("priority_id")
+        attentionId = i("attention_level_id"); flagId = i("flags_id")
+        labelId = i("labels_id")
+        if !s("linked_action").isEmpty { linkedAction = s("linked_action") }
+        if !s("frequency").isEmpty { frequency = s("frequency") }
+        if !s("scope").isEmpty { scope = s("scope") }
+        if !s("path").isEmpty { path = s("path") }
+        if J.bool(p, "is_homework") { isHomework = true }
+        if J.bool(p, "after_class") { afterClass = true }
+        if J.bool(p, "push_tasks") { pushTasks = true }
+        if J.int(p, "duration") > 0 { durHours = J.int(p, "duration") / 60; durMinutes = J.int(p, "duration") % 60 }
+        urlsText = linesText(p["urls"]); periodsText = linesText(p["periods"]); excludesText = linesText(p["excludes_periods"])
+        steps = parseSteps(p["steps"])
+    }
+
+    // MARK: - Field codecs (mirror the web collectFields formats)
+
+    private func additionalDataDict(_ r: [String: Any]) -> [String: Any] {
+        let raw = J.str(r, "additional_data")
+        guard !raw.isEmpty, let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return obj
+    }
+
+    private func linesText(_ v: Any?) -> String {
+        guard let v, !(v is NSNull) else { return "" }
+        if let s = v as? String {
+            if let data = s.data(using: .utf8),
+               let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+                return arr.compactMap { $0 as? String }.joined(separator: "\n")
+            }
+            return s
+        }
+        if let arr = v as? [Any] { return arr.compactMap { $0 as? String }.joined(separator: "\n") }
+        return ""
+    }
+
+    private func linesJSON(_ text: String) -> String {
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !lines.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: lines),
+              let s = String(data: data, encoding: .utf8) else { return "" }
+        return s
+    }
+
+    private func parseSteps(_ v: Any?) -> [TaskStep] {
+        guard let v, !(v is NSNull) else { return [] }
+        var items: [Any] = []
+        if let s = v as? String, let data = s.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+            items = arr
+        } else if let arr = v as? [Any] { items = arr }
+        return items.compactMap { item in
+            if let d = item as? [String: Any] {
+                var st = TaskStep()
+                st.text = J.str(d, "t").isEmpty ? J.str(d, "text") : J.str(d, "t")
+                st.minutes = J.int(d, "m")
+                return st.text.isEmpty && st.minutes == 0 ? nil : st
+            }
+            if let s = item as? String, !s.isEmpty {
+                var st = TaskStep(); st.text = s; return st
+            }
+            return nil
+        }
+    }
+
+    private func stepsJSON() -> String {
+        let items: [[String: Any]] = steps.compactMap { st in
+            let t = st.text.trimmingCharacters(in: .whitespaces)
+            guard !t.isEmpty || st.minutes > 0 else { return nil }
+            return st.minutes > 0 ? ["t": t, "m": st.minutes] : ["t": t]
+        }
+        guard !items.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: items),
+              let s = String(data: data, encoding: .utf8) else { return "" }
+        return s
+    }
+
+    private func parseHM(_ s: String) -> Date? {
+        let parts = s.split(separator: ":")
+        guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]) else { return nil }
+        return Calendar.current.date(bySettingHour: h, minute: m, second: 0, of: Date())
+    }
+
+    private func hmString(_ d: Date) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: d)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+
+    private func recurrenceObject() -> [String: Any]? {
+        guard isRepeat, !frequency.isEmpty, frequency != "custom" else { return nil }
+        var rec: [String: Any] = ["freq": frequency]
+        let hm = hmString(recTime)
+        if frequency != "custom" { rec["time"] = hm }
+        switch frequency {
+        case "weekly":
+            let days = recDays.sorted()
+            if !days.isEmpty { rec["days"] = days }
+        case "monthly":
+            let doms = recDoms.sorted()
+            if doms.count == 1 { rec["dom"] = doms[0] }
+            else if !doms.isEmpty { rec["doms"] = doms }
+        case "yearly":
+            rec["month"] = recMonth
+            rec["day"] = recDay
+        default: break
+        }
+        return rec
+    }
+
+    private func mergedAdditionalData() -> String {
+        var ad = row.map { additionalDataDict($0) } ?? [:]
+        // reminder
+        if reminderMode == "none" {
+            ad.removeValue(forKey: "reminder_mode"); ad.removeValue(forKey: "reminder_time")
+        } else {
+            ad["reminder_mode"] = reminderMode
+            if reminderMode == "custom" { ad["reminder_time"] = hmString(reminderTime) }
+            else { ad.removeValue(forKey: "reminder_time") }
+        }
+        // recurrence (repeat tables only)
+        if isRepeat {
+            if let rec = recurrenceObject() { ad["recurrence"] = rec }
+            else { ad.removeValue(forKey: "recurrence") }
+        }
+        guard !ad.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: ad),
+              let s = String(data: data, encoding: .utf8) else { return "" }
+        return s
     }
 
     private func fields() -> [String: Any] {
@@ -495,21 +1056,37 @@ struct TaskEditorView: View {
             "title": title.trimmingCharacters(in: .whitespaces),
             "text_body": bodyText,
             "comments": comments,
+            "ai_comments": aiComments,
             "is_done": isDone ? 1 : 0,
             "is_homework": isHomework ? 1 : 0,
             "push_tasks": pushTasks ? 1 : 0,
-            "remind": remind ? 1 : 0,
+            "after_class": afterClass ? 1 : 0,
+            "remind": reminderMode == "none" ? 0 : 1,
+            "scope": scope,
             "subject_id": subjectId,
             "chapter_id": chapterId,
+            "chapter_part_id": chapterPartId,
             "methods_id": methodId,
+            "type_id": typeId,
             "priority_id": priorityId,
             "attention_level_id": attentionId,
             "flags_id": flagId,
             "labels_id": labelId,
+            "path": path.isEmpty ? "/" : path,
             "linked_action": linkedAction,
-            "frequency": frequency,
+            "frequency": isRepeat ? frequency : "",
             "duration": durHours * 60 + durMinutes,
+            "steps": stepsJSON(),
+            "urls": linesJSON(urlsText),
+            "additional_data": mergedAdditionalData(),
         ]
+        if isRepeat {
+            f["periods"] = linesJSON(periodsText)
+            f["excludes_periods"] = linesJSON(excludesText)
+        }
+        if isSchoolTask {
+            f["homeworks_id"] = homeworksId
+        }
         if hasDate {
             let iso = ISO8601DateFormatter()
             iso.formatOptions = [.withInternetDateTime]
@@ -521,6 +1098,28 @@ struct TaskEditorView: View {
             f["parenttasks_id"] = parentTaskId
         }
         return f
+    }
+
+    private func generateAiComment() async {
+        aiBusy = true
+        defer { aiBusy = false }
+        do {
+            let context = [title, bodyText].filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.joined(separator: "\n")
+            let res = try await store.api.learning("ai-comment", ["context": context])
+            aiComments = J.str(res, "comment")
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func saveTemplate() async {
+        let name = templateName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        do {
+            try await store.templateSave(kind: "task", name: name, payload: fields())
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func save() async {

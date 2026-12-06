@@ -8,6 +8,7 @@ final class WorkspaceStore: ObservableObject {
     @Published var subjects: [[String: Any]] = []
     @Published var chapters: [[String: Any]] = []
     @Published var meta: [String: [[String: Any]]] = [:]
+    @Published var templates: [[String: Any]] = []
     @Published var isLoading = false
     @Published var lastError: String?
     @Published var taskLoadError: String?
@@ -69,6 +70,7 @@ final class WorkspaceStore: ObservableObject {
 
         async let subjectsResp = api.subjects("list", ["all_chapters": true])
         async let metaResp = api.tasks("meta")
+        async let templatesResp = api.tasks("templates")
         async let settingsResp = api.call("api/settings/customization", method: "GET")
 
         do {
@@ -91,10 +93,11 @@ final class WorkspaceStore: ObservableObject {
         }
 
         do {
-            let (s, m) = try await (subjectsResp, metaResp)
+            let (s, m, tpl) = try await (subjectsResp, metaResp, templatesResp)
             subjects = J.array(s["subjects"])
             chapters = J.array(s["chapters"])
             meta = J.dict(m["meta"])?.mapValues { J.array($0) } ?? [:]
+            templates = J.array(tpl["templates"])
         } catch {
             lastError = error.localizedDescription
         }
@@ -228,6 +231,40 @@ final class WorkspaceStore: ObservableObject {
     func deleteTask(table: String, taskId: Int) async {
         _ = try? await api.tasks("delete", ["table": table, "task_id": taskId])
         await loadAll()
+    }
+
+    func restoreTask(table: String, taskId: Int) async {
+        _ = try? await api.tasks("restore", ["table": table, "task_id": taskId])
+        await loadAll()
+    }
+
+    func purgeTask(table: String, taskId: Int) async {
+        _ = try? await api.tasks("purge", ["table": table, "task_id": taskId])
+        await loadAll()
+    }
+
+    // MARK: - Lookup tables admin (settings → workspace)
+
+    func lookupEntity(_ entity: String, op: String, id: Int? = nil, fields: [String: Any] = [:]) async throws {
+        var payload: [String: Any] = ["entity": entity, "op": op]
+        if let id { payload["id"] = id }
+        payload["fields"] = fields
+        _ = try await api.tasks("lookup", payload)
+        await loadAll()
+    }
+
+    func templateSave(kind: String, name: String, payload: [String: Any]) async throws {
+        _ = try await api.tasks("template-save", ["kind": kind, "name": name, "payload": payload])
+        await loadAll()
+    }
+
+    func templateDelete(templateId: Int) async {
+        _ = try? await api.tasks("template-delete", ["template_id": templateId])
+        await loadAll()
+    }
+
+    func templatesOfKind(_ kind: String) -> [[String: Any]] {
+        templates.filter { J.str($0, "kind") == kind }
     }
 
     func createTask(table: String, fields: [String: Any]) async throws {

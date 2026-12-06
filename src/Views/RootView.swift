@@ -11,6 +11,9 @@ struct RootView: View {
                 LoginView()
             }
         }
+        // Le site est toujours color-scheme: dark — textes clairs garantis
+        // sur le dégradé, quel que soit le mode du téléphone.
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -57,6 +60,10 @@ struct WorkspaceTabs: View {
         // (documentElement). Sur TabView, iOS 26 repeint un fond opaque
         // par-dessus → tout noir. Ici il couvre toute la fenêtre.
         .background { (store?.theme ?? AppTheme.fallback).backgroundView() }
+        // Le site est toujours color-scheme: dark — .primary/.secondary
+        // restent donc des textes clairs lisibles sur le dégradé, quelle
+        // que soit le mode clair/sombre du téléphone.
+        .environment(\.colorScheme, .dark)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

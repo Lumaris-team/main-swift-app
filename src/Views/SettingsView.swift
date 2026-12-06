@@ -5,6 +5,7 @@ import UIKit
 
 struct SettingsView: View {
     @ObservedObject var store: WorkspaceStore
+    @EnvironmentObject var auth: AuthManager
 
     @State private var backgroundType = "gradient"
     @State private var gradientStyle = "linear"
@@ -15,6 +16,11 @@ struct SettingsView: View {
     @State private var solidColor = Color(red: 0.031, green: 0.063, blue: 0.059)
     @State private var fontWeight = "500"
     @State private var fontSize: Double = 16
+
+    @State private var stats: [String: Any]?
+    @State private var statsLoading = false
+    @State private var showWorkspaceAdmin = false
+    @State private var sessionBusy = false
 
     @State private var saving = false
     @State private var savedFlash = false
@@ -27,7 +33,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Arrière-plan") {
+                Section("Personnalisation") {
                     Picker("Type", selection: $backgroundType) {
                         Text("Dégradé").tag("gradient")
                         Text("Uni").tag("solid")
@@ -68,18 +74,14 @@ struct SettingsView: View {
                     } else {
                         colorRow("Couleur unie", $solidColor)
                     }
-                }
 
-                Section("Typographie") {
                     Picker("Gras", selection: $fontWeight) {
                         ForEach(weights, id: \.0) { w in Text(w.1).tag(w.0) }
                     }
                     Picker("Taille", selection: $fontSize) {
                         ForEach(fontSizes, id: \.self) { s in Text("\(Int(s)) pt").tag(s) }
                     }
-                }
 
-                Section {
                     Button {
                         Task { await save() }
                     } label: {
@@ -91,17 +93,58 @@ struct SettingsView: View {
                     }
                     .disabled(saving)
                     .foregroundStyle(store.theme.accent)
+
+                    if let error {
+                        Text(error).foregroundStyle(AppTheme.uiDanger).font(.footnote)
+                    }
                 }
 
-                if let error {
-                    Section { Text(error).foregroundStyle(.red).font(.footnote) }
+                storageSection
+                aiSection
+                databaseSection
+
+                Section("Workspace") {
+                    Button { showWorkspaceAdmin = true } label: {
+                        Label("Tasks & lookups", systemImage: "square.grid.2x2")
+                    }
+                }
+
+                Section("Sécurité") {
+                    LabeledContent("Compte", value: auth.username ?? "inconnu")
+                    LabeledContent("Expiration JWT", value: auth.jwtExp > .distantPast
+                        ? J.fmtDateTime(auth.jwtExp) : "—")
+                    HStack(spacing: 16) {
+                        Button {
+                            Task {
+                                sessionBusy = true
+                                _ = await auth.exchange()
+                                sessionBusy = false
+                            }
+                        } label: {
+                            Label(sessionBusy ? "Actualisation…" : "Actualiser la session",
+                                  systemImage: "arrow.clockwise")
+                        }
+                        .disabled(sessionBusy)
+                        Button(role: .destructive) {
+                            auth.signOut()
+                        } label: {
+                            Label("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                    }
                 }
             }
             .scrollContentBackground(.hidden)
                         .background { store.theme.backgroundView() }
             .navigationTitle("Réglages")
             .toolbarBackground(.hidden, for: .navigationBar)
-            .task { await load() }
+            .task {
+                await load()
+                await loadStats()
+            }
+            .refreshable { await loadStats() }
+            .sheet(isPresented: $showWorkspaceAdmin) {
+                WorkspaceAdminView(store: store)
+            }
             .onChange(of: backgroundType) { _, _ in refreshTheme() }
             .onChange(of: gradientStyle) { _, _ in refreshTheme() }
             .onChange(of: gradientOrientation) { _, _ in refreshTheme() }
@@ -112,6 +155,178 @@ struct SettingsView: View {
             .onChange(of: fontWeight) { _, _ in refreshTheme() }
             .onChange(of: fontSize) { _, _ in refreshTheme() }
         }
+    }
+
+    // MARK: - Stockage
+
+    @ViewBuilder
+    private var storageSection: some View {
+        Section("Stockage") {
+            if statsLoading && stats == nil {
+                HStack { ProgressView(); Text("Chargement…").foregroundStyle(.secondary) }
+            } else if let stats {
+                let storage = J.dict(stats["storage"]) ?? [:]
+                let capGB = J.int(storage, "capacityGB") > 0 ? J.int(storage, "capacityGB") : 20
+                let total = doubleValue(storage["totalBytes"])
+                let items = J.array(storage["items"])
+                let filesBytes = (items.first { J.str($0, "key") == "files/" })
+                    .map { doubleValue($0["bytes"]) } ?? 0
+                statRing(
+                    fraction: total > 0 ? filesBytes / total : 0,
+                    pct: total > 0 ? (total / Double(capGB) / 1024 / 1024 / 1024) * 100 : 0,
+                    center: total > 0 ? "sur \(capGB) Go" : "vide",
+                    title: "Fichiers",
+                    legend: "\(formatGB(filesBytes)) Go utilisés",
+                    color: AppTheme.uiAccentStrong
+                )
+                // Détail par préfixe R2 — miroir du breakdown web
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    let bytes = doubleValue(item["bytes"])
+                    if bytes > 0 {
+                        LabeledContent(J.str(item, "label").isEmpty ? J.str(item, "key") : J.str(item, "label"),
+                                       value: formatBytes(bytes))
+                            .font(.footnote)
+                    }
+                }
+            } else {
+                Text("Statistiques indisponibles.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: - Intelligence artificielle
+
+    @ViewBuilder
+    private var aiSection: some View {
+        Section("Intelligence artificielle") {
+            if statsLoading && stats == nil {
+                HStack { ProgressView(); Text("Chargement…").foregroundStyle(.secondary) }
+            } else if let stats {
+                let ai = J.dict(stats["ai"]) ?? [:]
+                let daily = J.dict(ai["daily"]) ?? [:]
+                let providers = J.dict(ai["providers"]) ?? [:]
+                let aiUsed = J.int(daily, "used")
+                let aiLimit = J.int(daily, "limit") > 0 ? J.int(daily, "limit") : 10000
+
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    statRing(
+                        fraction: Double(aiUsed) / Double(aiLimit),
+                        pct: Double(aiUsed) / Double(aiLimit) * 100,
+                        center: "sur \(aiLimit)",
+                        title: "Requêtes IA",
+                        legend: "\(aiUsed) / \(aiLimit) neurones",
+                        color: AppTheme.uiAccent
+                    )
+                    // Gemini & Groq — part des tokens IA du jour (pas de quota)
+                    let provTotal = ["workers_ai", "gemini", "groq"].reduce(0.0) { $0 + providerUsed(providers, $1) }
+                    providerRing(providers: providers, key: "gemini", total: provTotal,
+                                 title: "Gemini", color: Color(red: 0.655, green: 0.545, blue: 0.98))
+                    providerRing(providers: providers, key: "groq", total: provTotal,
+                                 title: "Groq", color: Color(red: 0.984, green: 0.573, blue: 0.235))
+                }
+            } else {
+                Text("Statistiques indisponibles.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: - Base de données
+
+    @ViewBuilder
+    private var databaseSection: some View {
+        Section("Base de données") {
+            if statsLoading && stats == nil {
+                HStack { ProgressView(); Text("Chargement…").foregroundStyle(.secondary) }
+            } else if let stats {
+                let d1 = J.dict(stats["d1"]) ?? [:]
+                let d1Bytes = doubleValue(d1["totalBytes"])
+                let d1CapGB = J.int(d1, "capacityGB") > 0 ? J.int(d1, "capacityGB") : 10
+                let d1CapBytes = Double(d1CapGB) * 1024 * 1024 * 1024
+                let topTable = (J.array(d1["tables"]).first).map { J.str($0, "label") } ?? "Données"
+                statRing(
+                    fraction: d1CapBytes > 0 ? d1Bytes / d1CapBytes : 0,
+                    pct: d1CapBytes > 0 ? d1Bytes / d1CapBytes * 100 : 0,
+                    center: "sur \(d1CapGB) Go",
+                    title: "D1",
+                    legend: "\(topTable) — \(formatBytes(d1Bytes))",
+                    color: AppTheme.uiAccent
+                )
+            } else {
+                Text("Statistiques indisponibles.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func doubleValue(_ v: Any?) -> Double {
+        (v as? Double) ?? (v as? Int).map(Double.init) ?? (v as? String).flatMap(Double.init) ?? 0
+    }
+
+    private func providerUsed(_ providers: [String: Any], _ key: String) -> Double {
+        doubleValue(J.dict(providers[key])?["used"])
+    }
+
+    private func formatGB(_ bytes: Double) -> String {
+        String(format: "%.1f", bytes / 1024 / 1024 / 1024)
+    }
+
+    private func formatBytes(_ bytes: Double) -> String {
+        if bytes <= 0 { return "0 Ko" }
+        if bytes < 1024 * 1024 { return "\(Int(bytes / 1024)) Ko" }
+        if bytes < 1024 * 1024 * 1024 { return String(format: "%.1f Mo", bytes / 1024 / 1024) }
+        return String(format: "%.2f Go", bytes / 1024 / 1024 / 1024)
+    }
+
+    private func statRing(fraction: Double, pct: Double, center: String,
+                          title: String, legend: String, color: Color) -> some View {
+        VStack(spacing: 6) {
+            ZStack {
+                Circle().stroke(Color.secondary.opacity(0.15), lineWidth: 9)
+                Circle()
+                    .trim(from: 0, to: min(max(fraction, 0), 1))
+                    .stroke(color, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                VStack(spacing: 1) {
+                    Text(pct > 0 && pct < 1 ? String(format: "%.1f%%", pct)
+                         : "\(Int(pct.rounded()))%")
+                        .font(.subheadline.weight(.bold))
+                    Text(center).font(.system(size: 8)).foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 76, height: 76)
+            Text(title).font(.caption.weight(.semibold))
+            Text(legend).font(.system(size: 9)).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Provider ring — share of today's total AI tokens (no daily quota).
+    private func providerRing(providers: [String: Any], key: String, total: Double,
+                              title: String, color: Color) -> some View {
+        let used = providerUsed(providers, key)
+        let share = total > 0 ? used / total : 0
+        return statRing(
+            fraction: share,
+            pct: share * 100,
+            center: "\(Int(used)) tok",
+            title: title,
+            legend: "\(formatCount(used)) tokens aujourd'hui",
+            color: color
+        )
+    }
+
+    private func formatCount(_ n: Double) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.locale = Locale(identifier: "fr_FR")
+        return f.string(from: NSNumber(value: n)) ?? "\(Int(n))"
+    }
+
+    private func loadStats() async {
+        statsLoading = true
+        defer { statsLoading = false }
+        stats = try? await store.api.stats()
     }
 
     private func colorRow(_ label: String, _ binding: Binding<Color>) -> some View {
@@ -175,5 +390,275 @@ struct SettingsView: View {
             self.error = error.localizedDescription
         }
         saving = false
+    }
+}
+
+// MARK: - Workspace lookups admin (miroir de settings/workspace-admin.js)
+
+/// CRUD for the timetable lookup tables: labels, flags, types, methods,
+/// priorities, attention levels, folders — via POST /api/tasks/lookup.
+struct WorkspaceAdminView: View {
+    @ObservedObject var store: WorkspaceStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var entityKey = "labels"
+    @State private var editing: LookupDraft?
+    @State private var error: String?
+
+    struct LookupField {
+        let key: String
+        let label: String
+        let kind: Kind
+        var required = false
+        var placeholder = ""
+        enum Kind { case text, number, color }
+    }
+
+    struct LookupEntity {
+        let key: String
+        let label: String
+        let idKey: String
+        let fields: [LookupField]
+    }
+
+    private static let entities: [LookupEntity] = [
+        LookupEntity(key: "labels", label: "Étiquettes", idKey: "label_id", fields: [
+            LookupField(key: "name", label: "Nom", kind: .text, required: true),
+            LookupField(key: "color", label: "Couleur", kind: .color),
+            LookupField(key: "description", label: "Description", kind: .text),
+        ]),
+        LookupEntity(key: "flags", label: "Drapeaux", idKey: "flag_id", fields: [
+            LookupField(key: "name", label: "Nom", kind: .text, required: true),
+            LookupField(key: "color", label: "Couleur", kind: .color),
+            LookupField(key: "icon", label: "Icône", kind: .text, placeholder: "emoji ou nom"),
+            LookupField(key: "description", label: "Description", kind: .text),
+        ]),
+        LookupEntity(key: "types", label: "Types", idKey: "type_id", fields: [
+            LookupField(key: "name", label: "Nom", kind: .text, required: true),
+            LookupField(key: "color", label: "Couleur", kind: .color),
+            LookupField(key: "description", label: "Description", kind: .text),
+        ]),
+        LookupEntity(key: "methods", label: "Méthodes", idKey: "method_id", fields: [
+            LookupField(key: "name", label: "Nom", kind: .text, required: true),
+            LookupField(key: "description", label: "Description", kind: .text),
+        ]),
+        LookupEntity(key: "priorities", label: "Priorités", idKey: "priority_id", fields: [
+            LookupField(key: "name", label: "Nom", kind: .text, required: true),
+            LookupField(key: "color", label: "Couleur", kind: .color),
+            LookupField(key: "level", label: "Niveau", kind: .number),
+        ]),
+        LookupEntity(key: "attention", label: "Attention", idKey: "attention_level_id", fields: [
+            LookupField(key: "name", label: "Nom", kind: .text, required: true),
+            LookupField(key: "color", label: "Couleur", kind: .color),
+            LookupField(key: "level", label: "Niveau", kind: .number),
+        ]),
+        LookupEntity(key: "folders", label: "Dossiers", idKey: "folder_id", fields: [
+            LookupField(key: "name", label: "Nom", kind: .text, required: true),
+            LookupField(key: "path", label: "Chemin", kind: .text, required: true, placeholder: "/"),
+            LookupField(key: "color", label: "Couleur", kind: .color),
+            LookupField(key: "icon", label: "Icône", kind: .text, placeholder: "emoji ou nom"),
+            LookupField(key: "parent_id", label: "ID parent", kind: .number),
+        ]),
+    ]
+
+    private var entity: LookupEntity { Self.entities.first { $0.key == entityKey } ?? Self.entities[0] }
+    private var rows: [[String: Any]] { store.meta[entityKey] ?? [] }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("Entité", selection: $entityKey) {
+                    ForEach(Self.entities, id: \.key) { Text($0.label).tag($0.key) }
+                }
+                .pickerStyle(.segmented)
+                .padding()
+
+                List {
+                    Section {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                            let id = J.int(row, entity.idKey)
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(J.str(row, "name").isEmpty ? "#\(id)" : J.str(row, "name"))
+                                        .font(.body.weight(.medium))
+                                    let chips = entity.fields
+                                        .filter { $0.key != "name" }
+                                        .compactMap { f -> String? in
+                                            let v = J.str(row, f.key)
+                                            return v.isEmpty ? nil : "\(f.label) : \(v)"
+                                        }
+                                    if !chips.isEmpty {
+                                        Text(chips.joined(separator: " · "))
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                Button { editing = LookupDraft(entity: entity, row: row) } label: {
+                                    Image(systemName: "pencil")
+                                }
+                                Button(role: .destructive) {
+                                    Task { await delete(id) }
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                            }
+                        }
+                        if rows.isEmpty {
+                            Text("Aucun élément — ajoutez-en un ci-dessous.")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Section {
+                        Button {
+                            editing = LookupDraft(entity: entity, row: nil)
+                        } label: {
+                            Label("Ajouter un élément", systemImage: "plus")
+                        }
+                    }
+                    if let error {
+                        Section { Text(error).foregroundStyle(.red).font(.footnote) }
+                    }
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .background { store.theme.backgroundView() }
+            .navigationTitle("Lookups — \(entity.label)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Fermer") { dismiss() }
+                }
+            }
+            .sheet(item: $editing) { draft in
+                LookupEditorView(store: store, draft: draft) { editing = nil }
+            }
+        }
+        .frostedSheet()
+    }
+
+    private func delete(_ id: Int) async {
+        error = nil
+        do {
+            try await store.lookupEntity(entityKey, op: "delete", id: id)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct LookupDraft: Identifiable {
+    let entity: WorkspaceAdminView.LookupEntity
+    let row: [String: Any]?
+    var id: String { "\(entity.key)-\(J.int(row ?? [:], entity.idKey))" }
+    var isNew: Bool { row == nil }
+}
+
+private struct LookupEditorView: View {
+    @ObservedObject var store: WorkspaceStore
+    let draft: LookupDraft
+    let onDone: () -> Void
+
+    @State private var values: [String: String] = [:]
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                ForEach(draft.entity.fields, id: \.key) { f in
+                    Section(f.label + (f.required ? " *" : "")) {
+                        switch f.kind {
+                        case .color:
+                            HStack {
+                                Text(values[f.key] ?? "#000000")
+                                    .font(.caption.monospaced())
+                                Spacer()
+                                ColorPicker("", selection: Binding(
+                                    get: { AppTheme.hex(values[f.key] ?? "") ?? .clear },
+                                    set: { values[f.key] = hexColor($0) }
+                                ), supportsOpacity: false)
+                                .labelsHidden()
+                            }
+                        case .number:
+                            TextField(f.placeholder.isEmpty ? "0" : f.placeholder,
+                                      text: Binding(
+                                        get: { values[f.key] ?? "" },
+                                        set: { values[f.key] = $0 }
+                                      ))
+                                .keyboardType(.numbersAndPunctuation)
+                        case .text:
+                            TextField(f.placeholder, text: Binding(
+                                get: { values[f.key] ?? "" },
+                                set: { values[f.key] = $0 }
+                            ))
+                        }
+                    }
+                }
+                if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
+            }
+            .frostedScrollSurface()
+            .navigationTitle(draft.isNew ? "Ajouter — \(draft.entity.label)" : "Modifier")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { onDone() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(busy ? "…" : "Enregistrer") { Task { await save() } }
+                        .disabled(busy)
+                }
+            }
+            .onAppear {
+                guard let row = draft.row else { return }
+                for f in draft.entity.fields {
+                    let v = row[f.key]
+                    if let n = v as? NSNumber { values[f.key] = "\(n)" }
+                    else if let s = v as? String { values[f.key] = s }
+                    else if v != nil { values[f.key] = "\(v!)" }
+                }
+            }
+        }
+        .frostedSheet()
+    }
+
+    private func hexColor(_ c: Color) -> String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(c).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02x%02x%02x", Int(r * 255), Int(g * 255), Int(b * 255))
+    }
+
+    private func save() async {
+        // Required-field check (name / path)
+        for f in draft.entity.fields where f.required {
+            if (values[f.key] ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+                error = "\(f.label) est requis"
+                return
+            }
+        }
+        var fields: [String: Any] = [:]
+        for f in draft.entity.fields {
+            let raw = (values[f.key] ?? "").trimmingCharacters(in: .whitespaces)
+            switch f.kind {
+            case .number:
+                fields[f.key] = raw.isEmpty ? NSNull() : (Double(raw) ?? Int(raw) ?? 0)
+            case .color:
+                fields[f.key] = raw.isEmpty ? NSNull() : raw
+            case .text:
+                fields[f.key] = raw.isEmpty ? NSNull() : raw
+            }
+        }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            let id = J.int(draft.row ?? [:], draft.entity.idKey)
+            if draft.isNew {
+                try await store.lookupEntity(draft.entity.key, op: "create", fields: fields)
+            } else {
+                try await store.lookupEntity(draft.entity.key, op: "update", id: id, fields: fields)
+            }
+            onDone()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }
