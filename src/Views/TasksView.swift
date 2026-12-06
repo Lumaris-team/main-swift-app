@@ -9,15 +9,17 @@ struct TasksView: View {
     /// « afterclass » est la vue par défaut, comme le workspace web.
     @State private var filterKey = "afterclass"
     @State private var query = ""
+    @State private var durFilter = ""
     @State private var selected: (table: String, row: [String: Any])?
     @State private var editingNew = false
+    @State private var newTemplatePayload: [String: Any]?
     @AppStorage("taskGroupBy") private var groupBy = "due"
     @AppStorage("taskSortBy") private var sortBy = "date"
     @AppStorage("taskSortDir") private var sortDir = 1 // 1 asc, -1 desc
     /// Posé par TimetableView : les cours adjacents ont disparu à
     /// l'actualisation → le premier filtre fond de « Aujourd'hui » vers
     /// « Après-cours » et désigne l'affichage après-cours.
-    @AppStorage("edAfterClassMorph") private var afterClassMorph = false
+    // « edAfterClassMorph » n'est plus lu ici (barre de filtres fixe).
 
     private typealias Entry = (table: String, row: [String: Any])
 
@@ -41,9 +43,31 @@ struct TasksView: View {
     private func matches(_ e: Entry) -> Bool {
         guard !query.isEmpty else { return true }
         let q = query.lowercased()
-        return J.str(e.row, "title").lowercased().contains(q)
-            || J.str(e.row, "text_body").lowercased().contains(q)
+        let row = e.row
+        return J.str(row, "title").lowercased().contains(q)
+            || J.str(row, "text_body").lowercased().contains(q)
+            || J.str(row, "comments").lowercased().contains(q)
+            || store.subjectName(J.int(row, "subject_id")).lowercased().contains(q)
+            || J.str(row, "path").lowercased().contains(q)
     }
+
+    /// Duration quick-filter buckets (minutes) — same as the web DUR_FILTERS.
+    private func durMatch(_ e: Entry) -> Bool {
+        let m = J.int(e.row, "duration")
+        switch durFilter {
+        case "has": return m > 0
+        case "none": return m <= 0
+        case "le30": return m > 0 && m <= 30
+        case "m30_90": return m > 30 && m <= 90
+        case "gt90": return m > 90
+        default: return true
+        }
+    }
+
+    private let durOptions: [(String, String)] = [
+        ("", "Toutes durées"), ("has", "Avec durée"), ("none", "Sans durée"),
+        ("le30", "≤ 30 min"), ("m30_90", "30–90 min"), ("gt90", "> 90 min"),
+    ]
 
     private func isToday(_ e: Entry) -> Bool {
         guard let d = J.rowDate(e.row, e.table) else { return false }
@@ -58,25 +82,13 @@ struct TasksView: View {
         var rows: [Entry]
     }
 
-    private var firstFilterIcon: String { afterClassMorph ? "moon.stars" : "sun.max" }
-    private var firstFilterTitle: String { afterClassMorph ? "Après-cours" : "Aujourd'hui" }
-
-    /// Entrées du sélecteur : (key, icon, title). Quand le morph est actif,
-    /// le premier item EST « Après-cours » — l'entrée dédiée est omise pour
-    /// éviter le doublon.
+    /// Filtre fixes : Après-cours · Toutes · Corbeille.
     private var pickerEntries: [(key: String, icon: String, title: String)] {
-        var list: [(key: String, icon: String, title: String)] = []
-        if afterClassMorph {
-            list.append(("afterclass", firstFilterIcon, firstFilterTitle))
-        } else {
-            list.append(("today", "sun.max", "Aujourd'hui"))
-        }
-        list.append(("all", "square.grid.2x2", "Toutes"))
-        if !afterClassMorph {
-            list.append(("afterclass", "moon.stars", "Après-cours"))
-        }
-        list.append(("trash", "trash", "Corbeille"))
-        return list
+        [
+            ("afterclass", "moon.stars", "Après-cours"),
+            ("all", "square.grid.2x2", "Toutes"),
+            ("trash", "trash", "Corbeille"),
+        ]
     }
 
     /// La clé demandée si elle existe dans le sélecteur courant, sinon la
@@ -94,13 +106,19 @@ struct TasksView: View {
     }
 
     private var visibleEntries: [Entry] {
+        let base: [Entry]
         switch effectiveFilterKey {
         case "afterclass":
-            return allEntries.filter { J.int($0.row, "after_class") == 1 && matches($0) }
-        case "trash": return trashEntries.filter(matches)
-        case "today": return allEntries.filter { isToday($0) && matches($0) }
-        default: return allEntries.filter(matches)
+            // Après-cours = tâches marquées « après le cours » (la semaine)
+            // + toutes les tâches prévues aujourd'hui.
+            base = allEntries.filter { (J.int($0.row, "after_class") == 1 || isToday($0)) && matches($0) }
+        case "trash": base = trashEntries.filter(matches)
+        case "today": base = allEntries.filter { isToday($0) && matches($0) }
+        case "recurring": base = allEntries.filter { $0.table.hasPrefix("repeat") && matches($0) }
+        case "events": base = allEntries.filter { $0.table.hasSuffix("events") && matches($0) }
+        default: base = allEntries.filter(matches)
         }
+        return base.filter(durMatch)
     }
 
     private func lookup(_ key: String, idKey: String, id: Int, fallback: String) -> (name: String, color: String) {
@@ -295,16 +313,9 @@ struct TasksView: View {
                     .padding(.vertical, 8)
                     .padding(4)
                     .liquidGlass()
+                    .frame(maxWidth: .infinity, alignment: .trailing)
 
-                    Button { editingNew = true } label: {
-                        Image(systemName: "plus")
-                            .font(.body)
-                            .foregroundStyle(.tint)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Ajouter une tâche")
+                    addTaskButton
                 }
                 .padding(.horizontal)
                 .padding(.top, 4)
@@ -318,12 +329,12 @@ struct TasksView: View {
                 .padding(.horizontal)
                 .padding(.top, 0)
                 .padding(.bottom, 6)
-                .animation(.easeInOut(duration: 0.45), value: firstFilterTitle)
 
-                // Group / sort controls
+                // Group / sort / duration controls
                 HStack(spacing: 8) {
                     groupMenu
                     sortMenu
+                    durMenu
                 }
                 .padding(.horizontal)
                 .padding(.bottom, 8)
@@ -400,9 +411,65 @@ struct TasksView: View {
                 }
             }
             .sheet(isPresented: $editingNew) {
-                TaskEditorView(store: store, table: "tasks", row: nil) { editingNew = false }
+                TaskEditorView(store: store, table: "tasks", row: nil, prefill: newTemplatePayload) {
+                    editingNew = false
+                    newTemplatePayload = nil
+                }
             }
         }
+    }
+
+    /// Glass-circle "+" glyph — identical chrome to the old toolbar button.
+    private var plusGlyph: some View {
+        Image(systemName: "plus")
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.primary)
+            .frame(width: 36, height: 36)
+            .liquidGlass()
+    }
+
+    /// Same control as the old toolbar "+", restyled as a glass circle so it
+    /// sits on the same line as the search field with identical chrome.
+    @ViewBuilder
+    private var addTaskButton: some View {
+        let tpls = store.templatesOfKind("task")
+        if tpls.isEmpty {
+            Button { newTemplatePayload = nil; editingNew = true } label: {
+                plusGlyph
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Ajouter une tâche")
+        } else {
+            Menu {
+                Button { newTemplatePayload = nil; editingNew = true } label: {
+                    Label("Nouvelle tâche", systemImage: "plus")
+                }
+                Divider()
+                ForEach(tpls, id: \.self.templateRowId) { t in
+                    Button(J.str(t, "name")) {
+                        newTemplatePayload = templatePayload(t)
+                        editingNew = true
+                    }
+                }
+                Divider()
+                ForEach(tpls, id: \.self.templateRowId) { t in
+                    Button(J.str(t, "name"), role: .destructive) {
+                        Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
+                    }
+                }
+            } label: { plusGlyph }
+        }
+    }
+
+    /// template.payload may come back as a dict or a JSON string.
+    private func templatePayload(_ t: [String: Any]) -> [String: Any] {
+        if let d = J.dict(t["payload"]) { return d }
+        if let s = t["payload"] as? String, !s.isEmpty,
+           let data = s.data(using: .utf8),
+           let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return d
+        }
+        return [:]
     }
 
     private var groupMenu: some View {
@@ -440,6 +507,21 @@ struct TasksView: View {
         }
         .onChange(of: sortBy) { _, new in
             if let d = sortDefaultDir[new] { sortDir = d }
+        }
+    }
+
+    private var durMenu: some View {
+        Menu {
+            Picker("Durée", selection: $durFilter) {
+                ForEach(durOptions, id: \.0) { Text($1).tag($0) }
+            }
+        } label: {
+            Label(durOptions.first { $0.0 == durFilter }?.1 ?? "Durée",
+                  systemImage: durFilter.isEmpty ? "clock" : "clock.fill")
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .liquidGlass()
         }
     }
 
@@ -487,6 +569,7 @@ private struct IdentifiedRow: Identifiable {
 
 private extension Dictionary where Key == String, Value == Any {
     var taskId: Int { J.int(self, "task_id") }
+    var templateRowId: Int { J.int(self, "template_id") }
 }
 
 // MARK: - Row

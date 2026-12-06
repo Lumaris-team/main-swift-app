@@ -115,6 +115,11 @@ final class APIClient {
         J.dict(try await call("api/dump", method: "GET")) ?? [:]
     }
 
+    /// GET /api/settings/stats → {ai, storage, d1} — settings statistics rings.
+    func stats() async throws -> [String: Any] {
+        J.dict(try await call("api/settings/stats", method: "GET")) ?? [:]
+    }
+
     // MARK: - Sections (hub pages)
 
     /// GET /api/settings/customization → {settings: {background_*, ...}}

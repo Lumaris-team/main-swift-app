@@ -43,8 +43,18 @@
 		BB00000000000000000004 /* watch */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = watch; sourceTree = "<group>"; };
 		BB00000000000000000019 /* watchwidgets */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = watchwidgets; sourceTree = "<group>"; };
 		BB00000000000000000020 /* SharedCore */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = "../SharedCore"; sourceTree = "<group>"; };
-		BB00000000000000000021 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = "../Shared"; sourceTree = "<group>"; };
+		BB00000000000000000021 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (BB00000000000000000032 /* PBXFileSystemSynchronizedBuildFileExceptionSet */,); explicitFileTypes = {}; explicitFolders = (); path = "../Shared"; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		BB00000000000000000032 /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				LearningSessionViews.swift,
+			);
+			target = BB00000000000000000022 /* LumarisWatchWidgets */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		BB00000000000000000005 /* Frameworks */ = {

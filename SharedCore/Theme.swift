@@ -4,8 +4,18 @@ import SwiftUI
 /// (GET /api/settings/customization → background_* fields).
 /// Same gradient stops as the website: c1 0% → c3 50% → c2 100%.
 struct AppTheme {
-    var accent = Color.cyan
-    var accentStrong = Color.blue
+    /// Site UI palette — workspace style.css :root (fixed values, like the web)
+    static let uiAccent = Color(red: 0.549, green: 0.925, blue: 1.0)    // #8cecff
+    static let uiAccentStrong = Color(red: 0.416, green: 0.659, blue: 1.0) // #6aa8ff
+    static let uiText = Color(red: 0.949, green: 0.941, blue: 0.922)    // #f2f0eb
+    static let uiMuted = Color(red: 0.604, green: 0.596, blue: 0.651)   // #9a98a6
+    static let uiDanger = Color(red: 0.984, green: 0.443, blue: 0.522)  // #fb7185
+    static let uiPanel = Color.white.opacity(0.04)
+    static let uiLine = Color.white.opacity(0.09)
+
+    /// Interactive accent — always the site cyan, never the background color1.
+    var accent = AppTheme.uiAccent
+    var accentStrong = AppTheme.uiAccentStrong
     var fontWeightName = "500"
     var fontSize: CGFloat = 16
 
@@ -21,8 +31,8 @@ struct AppTheme {
     init() {}
 
     init(settings: [String: Any]) {
-        if let c = Self.hex(J.str(settings, "background_color_1")) { accent = c; c1 = c }
-        if let c = Self.hex(J.str(settings, "background_color_2")) { accentStrong = c; c2 = c }
+        if let c = Self.hex(J.str(settings, "background_color_1")) { c1 = c }
+        if let c = Self.hex(J.str(settings, "background_color_2")) { c2 = c }
         if let c = Self.hex(J.str(settings, "background_color_3")) { c3 = c }
         if J.str(settings, "background_type") == "solid",
            let c = Self.hex(J.str(settings, "background_solid_color")) {

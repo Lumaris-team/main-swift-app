@@ -4,7 +4,7 @@ import SwiftUI
 struct PillPicker: View {
     let options: [String]
     @Binding var selection: Int
-    var accent: Color = .cyan
+    var accent: Color = AppTheme.uiAccent
 
     var body: some View {
         HStack(spacing: 6) {
@@ -18,8 +18,9 @@ struct PillPicker: View {
                         .minimumScaleFactor(0.7)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(selection == i ? accent : Color.white.opacity(0.14))
-                        .foregroundStyle(selection == i ? Color.white : Color.primary)
+                        // Site .ws-seg: selected = accent-soft bg + accent text
+                        .background(selection == i ? accent.opacity(0.14) : Color.white.opacity(0.14))
+                        .foregroundStyle(selection == i ? accent : AppTheme.uiText)
                         .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -36,7 +37,7 @@ struct PillPicker: View {
 struct GlassPicker: View {
     let items: [(icon: String?, title: String)]
     @Binding var selection: Int
-    var accent: Color = .cyan
+    var accent: Color = AppTheme.uiAccent
 
     var body: some View {
         HStack(spacing: 4) {
