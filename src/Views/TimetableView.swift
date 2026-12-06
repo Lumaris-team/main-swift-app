@@ -12,6 +12,8 @@ struct TimetableView: View {
     @State private var qcm: (question: String, propositions: [String])?
     @State private var week = 0 // 0 = cette semaine, 1 = semaine suivante
     @State private var dayIndex = -1 // -1 = aujourd'hui si possible
+    @State private var reconnect: EDReconnectModel?
+    @State private var staleAt: String?
 
     private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"]
     private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam"]
@@ -66,12 +68,26 @@ struct TimetableView: View {
                 .liquidGlass()
                 .padding(.horizontal).padding(.vertical, 10)
 
+                if let staleAt {
+                    Label("Données ÉcoleDirecte du \(staleAt) — session expirée, reconnecte-toi pour actualiser.",
+                          systemImage: "clock.arrow.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal)
+                        .padding(.top, 6)
+                }
                 if loading {
                     ProgressView("Connexion à ÉcoleDirecte…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let error {
-                    ContentUnavailableView("ÉcoleDirecte indisponible", systemImage: "exclamationmark.triangle",
-                                           description: Text(error))
+                    ContentUnavailableView {
+                        Label("ÉcoleDirecte indisponible", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        Button("Reconnecter ÉcoleDirecte") { openReconnect() }
+                            .buttonStyle(.borderedProminent)
+                    }
                 } else {
                     List(courses, id: \.self.courseId) { c in
                         CourseCard(course: c, accent: store.theme.accent)
@@ -102,6 +118,9 @@ struct TimetableView: View {
                     Task { await answerQCM(choice) }
                 }
             }
+            .sheet(item: $reconnect) { model in
+                EDReconnectSheet(model: model)
+            }
         }
     }
 
@@ -116,14 +135,111 @@ struct TimetableView: View {
                 qcm = (J.str(resp, "question"), props)
                 return
             }
+            if J.bool(resp, "ed_session_cold") {
+                // Session froide : rendre le dernier snapshot D1 au lieu de
+                // bloquer, et proposer la reconnexion.
+                if let cached = Self.cachedTimetable(J.dict(resp["cached"])) {
+                    data = cached.0
+                    staleAt = cached.1
+                } else {
+                    error = "ÉcoleDirecte hors ligne — reconnecte-toi pour voir l'emploi du temps."
+                }
+                openReconnect()
+                return
+            }
             if let tt = J.dict(resp["timetable"]), tt["json"] != nil || tt["ok"] as? Bool == false {
                 throw APIClient.APIError.workerError(J.str(resp, "error"))
             }
             data = resp
+            staleAt = nil
             updateAdjacentState()
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    private func openReconnect() {
+        guard reconnect == nil else { return }
+        let model = EDReconnectModel(api: store.api)
+        model.onDone = {
+            Task { @MainActor in
+                self.reconnect = nil
+                await self.load()
+            }
+        }
+        reconnect = model
+    }
+
+    /// Cold-session fallback — mirrors cachedTimetableWeeks() in the web
+    /// timetable.js: prefer the processed {semaineA, semaineB} grids stored
+    /// by the worker (ed_timetable), else rebuild them from the raw course
+    /// list (ed_imports payload or {raw} snapshot).
+    /// Returns (data, staleDateString).
+    static func cachedTimetable(_ cached: [String: Any]?) -> ([String: Any], String)? {
+        guard let cached else { return nil }
+        let at = (J.optStr(cached, "timetable_at") ?? "").isEmpty
+            ? (J.optStr(cached, "snapshot_at") ?? "")
+            : (J.optStr(cached, "timetable_at") ?? "")
+        let stale = at.isEmpty ? nil : Self.fmtDate(at)
+
+        let direct = J.dict(cached["timetable"]) ?? [:]
+        if direct["semaineA"] != nil, direct["semaineB"] != nil {
+            return (direct, stale ?? "")
+        }
+
+        // Raw course array candidates, in priority order.
+        var courses: [[String: Any]] = []
+        if let raw = direct["raw"] as? [Any], !raw.isEmpty { courses = raw.compactMap { $0 as? [String: Any] } }
+        if courses.isEmpty, let arr = direct["data"] as? [Any], !arr.isEmpty { courses = arr.compactMap { $0 as? [String: Any] } }
+        if courses.isEmpty, let payload = J.dict(J.dict(cached["payloads"]) ?? [:]["timetable"]) {
+            if let arr = payload["data"] as? [Any], !arr.isEmpty { courses = arr.compactMap { $0 as? [String: Any] } }
+            else if let arr = J.dict(payload["json"])?["data"] as? [Any] { courses = arr.compactMap { $0 as? [String: Any] } }
+        }
+        guard !courses.isEmpty else { return nil }
+
+        let dayNames = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"]
+        var weeks: [String: [String: [[String: Any]]]] = ["semaineA": [:], "semaineB": [:]]
+        for w in weeks.keys {
+            for d in dayNames { weeks[w]?[d] = [] }
+        }
+        let cal = Calendar.current
+        let now = Date()
+        let weekday = cal.component(.weekday, from: now) // 1 = dimanche
+        let monday = cal.date(byAdding: .day, value: -(weekday == 1 ? 6 : weekday - 2), to: cal.startOfDay(for: now))!
+        let nextMonday = cal.date(byAdding: .day, value: 7, to: monday)!
+
+        for c in courses {
+            let startStr = J.str(c, "horaireDebut").isEmpty ? J.str(c, "start") : J.str(c, "horaireDebut")
+            guard !startStr.isEmpty else { continue }
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let d = iso.date(from: startStr) ?? ISO8601DateFormatter().date(from: startStr)
+                ?? { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"; return f.date(from: startStr) }()
+            guard let date = d else { continue }
+            // weekday: 1=dimanche…7=samedi → map to day name
+            let wd = cal.component(.weekday, from: date)
+            guard let dayName = [2: "lundi", 3: "mardi", 4: "mercredi", 5: "jeudi", 6: "vendredi", 7: "samedi"][wd] else { continue }
+            let weekKey = date >= nextMonday ? "semaineB" : (date >= monday ? "semaineA" : nil)
+            guard let weekKey else { continue }
+            weeks[weekKey]?[dayName]?.append(c)
+        }
+        let out: [String: Any] = [
+            "semaineA": weeks["semaineA"] ?? [:],
+            "semaineB": weeks["semaineB"] ?? [:],
+        ]
+        return (out, stale ?? "")
+    }
+
+    private static func fmtDate(_ iso: String) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let d = f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
+        guard let date = d else { return iso }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "fr_FR")
+        df.dateStyle = .medium
+        df.timeStyle = .short
+        return df.string(from: date)
     }
 
     /// « Cours adj » = deux cours consécutifs sans trou (fin = début).
