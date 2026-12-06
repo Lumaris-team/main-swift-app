@@ -208,6 +208,60 @@ final class APIClient {
         return url
     }
 
+    /// POST /api/files/upload (multipart/form-data) — MEGA upload.
+    /// Returns the worker payload ({nodeId, name, size, ...}).
+    @discardableResult
+    func fileUpload(data: Data, filename: String, mimeType: String, relativePath: String) async throws -> [String: Any] {
+        guard let base = auth.workerBase else { throw APIError.notAuthenticated }
+        let viaWeb = SessionBridge.shared.webView != nil
+        guard let token = viaWeb
+                ? await SessionBridge.shared.token(workerBase: base)
+                : auth.jwt else {
+            throw APIError.notAuthenticated
+        }
+        let boundary = "LumarisBoundary\(UUID().uuidString)"
+        var body = Data()
+        func field(_ name: String, _ value: String) {
+            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".data(using: .utf8)!)
+        }
+        field("relativePath", relativePath)
+        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
+        body.append(data)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+
+        func makeReq(_ tok: String) -> URLRequest {
+            var req = URLRequest(url: base.appendingPathComponent("api/files/upload"))
+            req.httpMethod = "POST"
+            req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.httpBody = body
+            req.timeoutInterval = 300
+            return req
+        }
+
+        var (respData, response) = try await URLSession.shared.data(for: makeReq(token))
+        if let http = response as? HTTPURLResponse, http.statusCode == 401 {
+            let fresh: String? = viaWeb
+                ? await SessionBridge.shared.forceRenew(workerBase: base)
+                : (await auth.exchange() ? auth.jwt : nil)
+            if let fresh {
+                (respData, response) = try await URLSession.shared.data(for: makeReq(fresh))
+            }
+        }
+        guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
+        let json = (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any]
+        if http.statusCode >= 400 {
+            throw APIError.http(http.statusCode, J.str(json ?? [:], "error"))
+        }
+        return J.dict(json?["resp"]) ?? json ?? [:]
+    }
+
+    /// POST /api/storage/files/lookup {ids} → file metadata rows.
+    func storageFilesLookup(_ ids: [String]) async throws -> [[String: Any]] {
+        J.array(J.dict(try await call("api/storage/files/lookup", body: ["ids": ids]))?["files"])
+    }
+
     func fileDelete(_ path: String) async throws {
         let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
         _ = try await call("api/files/delete/\(encoded)", method: "DELETE")

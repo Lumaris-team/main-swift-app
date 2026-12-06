@@ -1,4 +1,7 @@
 import SwiftUI
+import AVFoundation
+import PhotosUI
+import UniformTypeIdentifiers
 
 // MARK: - Chapter tools — mirror of chapter-tools.js
 // Method library, course reader, lesson import, guided learn sessions,
@@ -546,6 +549,23 @@ struct CourseReaderView: View {
 
 // MARK: - Import lesson (clean-lesson → update-chapter append)
 
+/// Pending attachment picked in the import sheet — either a security-scoped
+/// file URL (Files app / voice memo) or in-memory data (photo library).
+private struct PendingFile: Identifiable {
+    let id = UUID()
+    let name: String
+    let mime: String
+    enum Source { case url(URL), data(Data) }
+    let source: Source
+    var size: Int {
+        switch source {
+        case .data(let d): return d.count
+        case .url(let u):
+            return (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        }
+    }
+}
+
 struct ImportLessonSheet: View {
     @ObservedObject var store: WorkspaceStore
     let chapter: [String: Any]
@@ -558,6 +578,19 @@ struct ImportLessonSheet: View {
     @State private var genFlashcards = false
     @State private var busy = false
     @State private var error: String?
+
+    // Multi-source attachments: files, photos, voice memos — all at once.
+    @State private var pending: [PendingFile] = []
+    @State private var showFilePicker = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var recorder: AVAudioRecorder?
+    @State private var recordingURL: URL?
+    @State private var isRecording = false
+    @State private var recordStarted = Date()
+
+    private var hasContent: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pending.isEmpty
+    }
 
     var body: some View {
         NavigationStack {
@@ -572,51 +605,235 @@ struct ImportLessonSheet: View {
                 Section("Date de séance") {
                     DatePicker("", selection: $sessionDate, displayedComponents: .date)
                 }
-                Section("Contenu importé") {
+                Section("Texte (optionnel si vous joignez des fichiers)") {
                     TextEditor(text: $text)
-                        .frame(minHeight: 160)
+                        .frame(minHeight: 120)
+                }
+                Section {
+                    HStack(spacing: 10) {
+                        Button { showFilePicker = true } label: {
+                            Label("Fichiers", systemImage: "doc.badge.plus")
+                        }
+                        PhotosPicker(selection: $photoItems, maxSelectionCount: 0, matching: .images) {
+                            Label("Photos", systemImage: "photo.badge.plus")
+                        }
+                        Button { toggleRecording() } label: {
+                            Label(isRecording ? "Stop" : "Vocal", systemImage: isRecording ? "stop.circle.fill" : "mic.fill")
+                                .foregroundStyle(isRecording ? .red : .primary)
+                        }
+                    }
+                    .font(.subheadline)
+                    if isRecording {
+                        Label {
+                            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                                Text("Enregistrement… \(Int(ctx.date.timeIntervalSince(recordStarted))) s")
+                                    .font(.caption.monospacedDigit())
+                            }
+                        } icon: {
+                            Image(systemName: "record.circle").foregroundStyle(.red)
+                        }
+                    }
+                    ForEach(pending) { f in
+                        HStack {
+                            Image(systemName: iconFor(f.mime))
+                                .foregroundStyle(AppTheme.uiAccent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(f.name).font(.subheadline).lineLimit(1)
+                                Text(fmtSize(f.size)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                pending.removeAll { $0.id == f.id }
+                            } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        }
+                    }
+                    if !pending.isEmpty {
+                        Text("\(pending.count) pièce(s) jointe(s) — envoyées sur MEGA avec la leçon.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     if let error { Text(error).font(.caption).foregroundStyle(AppTheme.uiDanger) }
+                } header: {
+                    Text("Supports joints")
+                } footer: {
+                    Text("Images, PDF, audio, fichiers… Plusieurs sources en une seule fois. Le texte et les fichiers sont importés ensemble.")
                 }
             }
             .scrollContentBackground(.hidden)
             .background(store.theme.backgroundView())
-            .navigationTitle("Importer une leçon")
+            .navigationTitle("Ajouter du cours")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? "Import…" : "Importer") { Task { await importLesson() } }
-                        .disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(busy || !hasContent)
                 }
             }
+            .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result {
+                    for url in urls {
+                        let scoped = url.startAccessingSecurityScopedResource()
+                        let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                        guard !isDir else { if scoped { url.stopAccessingSecurityScopedResource() }; continue }
+                        let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                        pending.append(PendingFile(name: url.lastPathComponent, mime: mime, source: .url(url)))
+                    }
+                }
+            }
+            .onChange(of: photoItems) { _, items in
+                Task { await loadPhotos(items) }
+            }
+            .onDisappear { stopRecording(save: false) }
         }
         .frostedSheet()
     }
+
+    // MARK: - Pickers
+
+    private func loadPhotos(_ items: [PhotosPickerItem]) async {
+        photoItems = []
+        for item in items {
+            if let data = try? await item.loadTransferable(type: Data.self) {
+                let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
+                let mime = item.supportedContentTypes.first?.preferredMIMEType ?? "image/jpeg"
+                pending.append(PendingFile(name: "Photo \(pending.count + 1).\(ext)", mime: mime, source: .data(data)))
+            }
+        }
+    }
+
+    private func toggleRecording() {
+        if isRecording { stopRecording(save: true) } else { startRecording() }
+    }
+
+    private func startRecording() {
+        Task {
+            let granted: Bool
+            if #available(iOS 17.0, *) {
+                granted = await AVAudioApplication.requestRecordPermission()
+            } else {
+                granted = await withCheckedContinuation { cont in
+                    AVAudioSession.sharedInstance().requestRecordPermission { cont.resume(returning: $0) }
+                }
+            }
+            guard granted else {
+                error = "Autorisez le micro dans Réglages pour enregistrer un vocal."
+                return
+            }
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+                try session.setActive(true)
+                let fmt = DateFormatter()
+                fmt.dateFormat = "yyyy-MM-dd HH-mm"
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("vocal-\(fmt.string(from: Date())).m4a")
+                recordingURL = url
+                let settings: [String: Any] = [
+                    AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                    AVSampleRateKey: 44100,
+                    AVNumberOfChannelsKey: 1,
+                    AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
+                ]
+                recorder = try AVAudioRecorder(url: url, settings: settings)
+                recorder?.record()
+                recordStarted = Date()
+                isRecording = true
+            } catch {
+                self.error = "Enregistrement impossible : \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func stopRecording(save: Bool) {
+        guard isRecording else { return }
+        recorder?.stop()
+        recorder = nil
+        isRecording = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        guard save, let url = recordingURL else { return }
+        recordingURL = nil
+        pending.append(PendingFile(name: url.lastPathComponent, mime: "audio/mp4", source: .url(url)))
+    }
+
+    private func iconFor(_ mime: String) -> String {
+        if mime.hasPrefix("image/") { return "photo" }
+        if mime.hasPrefix("audio/") { return "waveform" }
+        if mime.contains("pdf") { return "doc.richtext" }
+        if mime.contains("word") || mime.contains("document") { return "doc.text" }
+        return "doc"
+    }
+
+    private func fmtSize(_ bytes: Int) -> String {
+        guard bytes > 0 else { return "" }
+        let k: Double = 1024
+        let units = ["o", "Ko", "Mo", "Go"]
+        let i = min(units.count - 1, Int(log(Double(bytes)) / log(k)))
+        return String(format: "%.1f %@", Double(bytes) / pow(k, Double(i)), units[i])
+    }
+
+    // MARK: - Import
 
     private func importLesson() async {
         busy = true
         error = nil
         defer { busy = false }
         do {
-            // AI cleanup first — falls back to raw text on failure.
-            var outText = text
-            if let cleaned = try? await store.api.learning("clean-lesson", [
-                "text": text,
-                "instructions": "",
-                "source": "import",
-            ]), let cleanedText = cleaned["text"] as? String, !cleanedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                outText = cleanedText
-            }
             let lessonId = J.int(chapter, "lesson_id")
-            let current = J.str(chapter, target)
-            let merged = current.isEmpty ? outText : "\(current)\n\n\(outText)"
+            var uploadedIds: [String] = []
+
+            // 1. Upload every pending attachment to MEGA first — the chapter
+            //    is only touched once all uploads succeeded.
+            for item in pending {
+                let data: Data
+                switch item.source {
+                case .data(let d): data = d
+                case .url(let url):
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    data = try Data(contentsOf: url)
+                }
+                let safe = item.name.replacingOccurrences(of: "[^\\w.\\-]+", with: "_", options: .regularExpression)
+                let rel = "attachments/chapters/\(Int(Date().timeIntervalSince1970 * 1000))-\(safe.suffix(80))"
+                let resp = try await store.api.fileUpload(
+                    data: data, filename: item.name, mimeType: item.mime, relativePath: rel)
+                guard let nodeId = J.optStr(resp, "nodeId"), !nodeId.isEmpty else {
+                    throw APIClient.APIError.workerError("Réponse d'upload invalide pour \(item.name)")
+                }
+                uploadedIds.append(nodeId)
+            }
+
+            // 2. Text cleanup + merge (skipped when only files were added).
+            var mergedField: String?
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                var outText = text
+                if let cleaned = try? await store.api.learning("clean-lesson", [
+                    "text": text,
+                    "instructions": "",
+                    "source": "import",
+                ]), let cleanedText = cleaned["text"] as? String, !cleanedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    outText = cleanedText
+                }
+                let current = J.str(chapter, target)
+                mergedField = current.isEmpty ? outText : "\(current)\n\n\(outText)"
+            }
+
+            // 3. Merge attachment ids into linked_files (JSON array of node IDs).
+            var fields: [String: Any] = [:]
+            if let mergedField { fields[target] = mergedField }
+            if !uploadedIds.isEmpty {
+                var ids = existingFileIds()
+                for id in uploadedIds where !ids.contains(id) { ids.append(id) }
+                if let json = String(data: try JSONSerialization.data(withJSONObject: ids), encoding: .utf8) {
+                    fields["linked_files"] = json
+                }
+            }
+
             let fmt = ISO8601DateFormatter()
             fmt.formatOptions = [.withFullDate]
-            try await store.updateChapter(lessonId: lessonId, fields: [
-                target: merged,
-                "session_date": fmt.string(from: sessionDate),
-            ])
-            if genFlashcards {
+            fields["session_date"] = fmt.string(from: sessionDate)
+
+            try await store.updateChapter(lessonId: lessonId, fields: fields)
+            if genFlashcards && mergedField != nil {
                 _ = try? await store.api.learning("flashcards", [
                     "lesson_id": lessonId, "append": true,
                 ])
@@ -626,6 +843,19 @@ struct ImportLessonSheet: View {
             dismiss()
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// `linked_files` stores a JSON array of MEGA node IDs (strings or {id}).
+    private func existingFileIds() -> [String] {
+        let raw = J.str(chapter, "linked_files")
+        guard !raw.isEmpty,
+              let data = raw.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return [] }
+        return arr.compactMap { item in
+            if let s = item as? String { return s }
+            if let d = item as? [String: Any] { return J.optStr(d, "id") }
+            return nil
         }
     }
 }

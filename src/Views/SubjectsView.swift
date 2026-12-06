@@ -189,6 +189,14 @@ struct SubjectDetailView: View {
         store.chaptersOf(J.int(subject, "subject_id"))
     }
 
+    /// Leçons globales (méthode permanente à l'année) — affichées à part.
+    private var globalChapters: [[String: Any]] {
+        chapters.filter { J.str($0, "lesson_scope") == "global" }
+    }
+    private var datedChapters: [[String: Any]] {
+        chapters.filter { J.str($0, "lesson_scope") != "global" }
+    }
+
     private func templatePayload(_ t: [String: Any]) -> [String: Any] {
         if let d = J.dict(t["payload"]) { return d }
         if let s = t["payload"] as? String, !s.isEmpty,
@@ -306,8 +314,23 @@ struct SubjectDetailView: View {
                                 .font(.callout).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity).padding(.vertical, 20)
                         }
-                        ForEach(chapters, id: \.self.lessonRowId) { c in
-                            chapterRow(c)
+                        if !globalChapters.isEmpty {
+                            Text("LEÇONS GLOBALES")
+                                .font(.system(size: 10, weight: .bold)).tracking(0.8)
+                                .foregroundStyle(Color.yellow.opacity(0.8))
+                            ForEach(globalChapters, id: \.self.lessonRowId) { c in
+                                chapterRow(c)
+                            }
+                        }
+                        if !datedChapters.isEmpty {
+                            if !globalChapters.isEmpty {
+                                Text("CHAPITRES")
+                                    .font(.system(size: 10, weight: .bold)).tracking(0.8)
+                                    .foregroundStyle(.secondary)
+                            }
+                            ForEach(datedChapters, id: \.self.lessonRowId) { c in
+                                chapterRow(c)
+                            }
                         }
                     }
                 }
@@ -370,6 +393,12 @@ struct SubjectDetailView: View {
                             .background(Color.orange.opacity(0.15), in: Capsule())
                             .foregroundStyle(.orange)
                     }
+                    if J.str(c, "lesson_scope") == "global" {
+                        Text("Global").font(.system(size: 9, weight: .bold))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.yellow.opacity(0.18), in: Capsule())
+                            .foregroundStyle(.yellow)
+                    }
                     if J.bool(c, "is_method") {
                         Text("Méthode").font(.system(size: 9, weight: .bold))
                             .padding(.horizontal, 6).padding(.vertical, 2)
@@ -411,6 +440,7 @@ struct ChapterDetailView: View {
     @ObservedObject var store: WorkspaceStore
     let chapter: [String: Any]
     let onClose: () -> Void
+    @Environment(\.openURL) private var openURL
     @State private var editing = false
     @State private var confirmDelete = false
     @State private var deleteName = ""
@@ -443,6 +473,7 @@ struct ChapterDetailView: View {
     @State private var exportOpen = false
     @State private var sessionCount = 0
     @State private var pointsTotal = 0
+    @State private var attFiles: [String: [String: Any]] = [:] // nodeId -> {name,size,path}
 
     private var courseDaysEmpty: Bool {
         WorkspaceStore.courseDays(of: chapter).isEmpty
@@ -642,6 +673,22 @@ struct ChapterDetailView: View {
         }
     }
 
+    /// Chapitres liables aux exercices (focus_lesson_id) — tous les chapitres,
+    /// libellé "nom — matière". Le backend combine méthode + chapitre ciblé.
+    private var focusChapterOptions: [(id: Int, label: String)] {
+        let subjectNames = Dictionary(
+            store.subjects.map { (J.int($0, "subject_id"), J.str($0, "subject_name")) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return store.chapters.compactMap { c in
+            let id = J.int(c, "lesson_id")
+            guard id > 0 else { return nil }
+            let name = J.str(c, "lesson_name")
+            let subj = subjectNames[J.int(c, "subject_id")] ?? ""
+            return (id, subj.isEmpty ? name : "\(name) — \(subj)")
+        }
+    }
+
     private func refreshStats() async {
         do {
             let result = try await store.api.learning("sessions", ["lesson_id": chapterId()])
@@ -689,6 +736,7 @@ struct ChapterDetailView: View {
                     ForEach(Array(chapterLinks.enumerated()), id: \.offset) { _, link in
                         linksPanel(link.0, link.1)
                     }
+                    attachmentsPanel
                     if !J.str(chapter, "teacher_notes").isEmpty {
                         notesPanel("Notes de la prof", J.str(chapter, "teacher_notes"))
                     }
@@ -733,7 +781,10 @@ struct ChapterDetailView: View {
             } message: {
                 Text("Tape le nom exact du chapitre pour confirmer : « \(J.str(chapter, "lesson_name")) »")
             }
-            .task { await refreshStats() }
+            .task {
+                await refreshStats()
+                await refreshAttachments()
+            }
             .confirmationDialog(
                 "Une séance existe déjà",
                 isPresented: $showResumeChoice,
@@ -762,9 +813,10 @@ struct ChapterDetailView: View {
                 }
             }
             .sheet(isPresented: $showExerciseSetup) {
-                ExerciseSetupSheet { count, maxMinutes, difficulty in
+                ExerciseSetupSheet(focusChapters: focusChapterOptions) { count, maxMinutes, difficulty, focusId in
                     var options: [String: Any] = ["count": count, "difficulty": difficulty]
                     if let maxMinutes { options["max_minutes"] = maxMinutes }
+                    if focusId > 0 { options["focus_lesson_id"] = focusId }
                     startSession("exercise", options: options)
                 }
             }
@@ -1070,6 +1122,7 @@ struct ChapterDetailView: View {
         ChapterPanel(eyebrow: "INFOS", title: "Détails du chapitre") {
             VStack(alignment: .leading, spacing: 8) {
                 infoRow("Matière", store.subjectName(J.int(chapter, "subject_id")))
+                if J.str(chapter, "lesson_scope") == "global" { infoRow("Type", "Leçon globale (permanente)") }
                 if J.bool(chapter, "is_method") { infoRow("Type", "Méthode / ressource") }
                 if J.bool(chapter, "is_yearly") { infoRow("Révision", "Annuel") }
                 let methodIds = methodIdSet(chapter["methods"])
@@ -1109,6 +1162,85 @@ struct ChapterDetailView: View {
             ("Quizlets", J.str(chapter, "linked_quizlets")),
             ("Sites liés", J.str(chapter, "linked_websites")),
         ].filter { !$0.1.isEmpty }
+    }
+
+    // MARK: - Attachments (linked_files → MEGA node IDs)
+
+    /// `linked_files` stores a JSON array of MEGA node IDs (strings or {id}).
+    private var attachmentIds: [String] {
+        let raw = J.str(chapter, "linked_files")
+        guard !raw.isEmpty,
+              let data = raw.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return [] }
+        return arr.compactMap { item in
+            if let s = item as? String { return s }
+            if let d = item as? [String: Any] { return J.optStr(d, "id") }
+            return nil
+        }
+    }
+
+    private var attachmentsPanel: some View {
+        let ids = attachmentIds
+        return Group {
+            if !ids.isEmpty {
+                ChapterPanel(eyebrow: "FICHIERS", title: "Pièces jointes") {
+                    ForEach(ids, id: \.self) { id in
+                        let meta = attFiles[id]
+                        Button { openAttachment(id) } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "paperclip")
+                                    .foregroundStyle(AppTheme.uiAccent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(J.str(meta ?? [:], "name").isEmpty ? id : J.str(meta ?? [:], "name"))
+                                        .font(.subheadline.weight(.medium)).lineLimit(1)
+                                    Text(fmtAttSize(J.int(meta ?? [:], "size")))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.tertiary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func fmtAttSize(_ bytes: Int) -> String {
+        guard bytes > 0 else { return "" }
+        let k: Double = 1024
+        let units = ["o", "Ko", "Mo", "Go"]
+        let i = min(units.count - 1, Int(log(Double(bytes)) / log(k)))
+        return String(format: "%.1f %@", Double(bytes) / pow(k, Double(i)), units[i])
+    }
+
+    private func refreshAttachments() async {
+        let ids = attachmentIds
+        guard !ids.isEmpty else { attFiles = [:]; return }
+        if let rows = try? await store.api.storageFilesLookup(ids) {
+            var map: [String: [String: Any]] = [:]
+            for f in rows { map[J.str(f, "id")] = f }
+            attFiles = map
+        }
+    }
+
+    private func openAttachment(_ id: String) {
+        Task {
+            do {
+                let meta = attFiles[id] ?? [:]
+                var path = J.str(meta, "path")
+                if path.isEmpty {
+                    // Fallback: lookup again in case metadata hasn't loaded.
+                    if let rows = try? await store.api.storageFilesLookup([id]), let f = rows.first {
+                        path = J.str(f, "path")
+                    }
+                }
+                guard !path.isEmpty else { return }
+                let url = try await store.api.fileDownloadURL(path.replacingOccurrences(of: "^files/", with: "", options: .regularExpression))
+                openURL(url)
+            } catch {}
+        }
     }
 
     private func linksPanel(_ title: String, _ raw: String) -> some View {
@@ -1432,6 +1564,7 @@ struct SubjectEditorView: View {
     @State private var testsComments = ""
     @State private var teacherNotes = ""
     @State private var aiComments = ""
+    @State private var isForeignLanguage = false
     @State private var aiBusy = false
     @State private var busy = false
     @State private var error: String?
@@ -1450,6 +1583,7 @@ struct SubjectEditorView: View {
                     TextField("Code ED", text: $edCode)
                         .autocorrectionDisabled().textInputAutocapitalization(.characters)
                     TextField("Nom ED", text: $edName)
+                    Toggle("Matière de langue étrangère", isOn: $isForeignLanguage)
                     if !store.methodOptions().isEmpty {
                         Text("Méthodes").font(.caption).foregroundStyle(.secondary)
                         ForEach(store.methodOptions(), id: \.id) { m in
@@ -1507,6 +1641,7 @@ struct SubjectEditorView: View {
                 testsComments = J.str(s, "tests_comments")
                 teacherNotes = J.str(s, "teacher_notes")
                 aiComments = J.str(s, "ai_comments")
+                isForeignLanguage = J.bool(s, "is_foreign_language")
                 methods = methodIdSet(s["methods"])
             }
             .alert("Nom du modèle", isPresented: $showSaveTemplate) {
@@ -1529,6 +1664,7 @@ struct SubjectEditorView: View {
         if !s("tests_comments").isEmpty { testsComments = s("tests_comments") }
         if !s("teacher_notes").isEmpty { teacherNotes = s("teacher_notes") }
         if !s("ai_comments").isEmpty { aiComments = s("ai_comments") }
+        isForeignLanguage = J.bool(p, "is_foreign_language")
         methods = methodIdSet(p["methods"])
     }
 
@@ -1544,6 +1680,7 @@ struct SubjectEditorView: View {
             "comments": comments,
             "tests_comments": testsComments,
             "teacher_notes": teacherNotes,
+            "is_foreign_language": isForeignLanguage ? 1 : 0,
         ]
         payload["ai_comments"] = aiComments
         do {
@@ -1600,6 +1737,7 @@ struct SubjectEditorView: View {
             "comments": comments,
             "tests_comments": testsComments,
             "teacher_notes": teacherNotes,
+            "is_foreign_language": isForeignLanguage ? 1 : 0,
             "ai_comments": aiComments,
         ]
         do {
@@ -1643,6 +1781,7 @@ struct ChapterEditorView: View {
     @State private var awaitingEval = false
     @State private var isYearly = false
     @State private var isMethod = false
+    @State private var lessonScope = "chapter"
     @State private var parents: Set<Int> = []
     @State private var childs: Set<Int> = []
     @State private var methods: Set<Int> = []
@@ -1698,6 +1837,10 @@ struct ChapterEditorView: View {
                     Toggle("Prochain test", isOn: $hasTest)
                     if hasTest { DatePicker("Test", selection: $testDate, displayedComponents: .date) }
                     Toggle("En attente d'évaluation", isOn: $awaitingEval)
+                    Picker("Type de leçon", selection: $lessonScope) {
+                        Text("Chapitre").tag("chapter")
+                        Text("Leçon globale (permanente)").tag("global")
+                    }
                     Toggle("Annuel", isOn: $isYearly)
                     Toggle("Est une méthode/ressource", isOn: $isMethod)
                 }
@@ -1775,6 +1918,7 @@ struct ChapterEditorView: View {
                     childs = csvIdSet(J.str(c, "childs_lessons_id"))
                     methods = methodIdSet(c["methods"])
                     isMethod = J.bool(c, "is_method")
+                    lessonScope = J.str(c, "lesson_scope").isEmpty ? "chapter" : J.str(c, "lesson_scope")
                     let entries = WorkspaceStore.courseDays(of: c)
                     courseDays = Dictionary(entries.map { ($0.day, $0.content) }, uniquingKeysWith: { first, _ in first })
                     let sessionDay = String(J.str(c, "session_date").prefix(10))
@@ -1830,6 +1974,8 @@ struct ChapterEditorView: View {
         methods = methodIdSet(p["methods"])
         isMethod = J.bool(p, "is_method")
         isYearly = J.bool(p, "is_yearly")
+        let scope = J.str(p, "lesson_scope")
+        if !scope.isEmpty { lessonScope = scope }
         awaitingEval = J.bool(p, "awaiting_evaluation")
         if i("tests_date") > 0 || !s("tests_date").isEmpty {
             if let d = J.date(["tests_date": s("tests_date")], "tests_date") { hasTest = true; testDate = d }
@@ -1855,6 +2001,7 @@ struct ChapterEditorView: View {
             "methods": methodsJSON(),
             "is_method": isMethod ? 1 : 0,
             "is_yearly": isYearly ? 1 : 0,
+            "lesson_scope": lessonScope,
             "awaiting_evaluation": awaitingEval ? 1 : 0,
             "parents_lessons_id": csvString(parents),
             "childs_lessons_id": csvString(childs),
@@ -1982,6 +2129,7 @@ struct ChapterEditorView: View {
             "awaiting_evaluation": awaitingEval ? 1 : 0,
             "is_yearly": isYearly ? 1 : 0,
             "is_method": isMethod ? 1 : 0,
+            "lesson_scope": lessonScope,
             "methods": methodsJSON(),
             "parents_lessons_id": csvString(parents),
             "childs_lessons_id": csvString(childs),

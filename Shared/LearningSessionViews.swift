@@ -128,11 +128,27 @@ struct ChapterLearningSection: View {
             }
         }
         .sheet(isPresented: $showExerciseSetup) {
-            ExerciseSetupSheet { count, maxMinutes, difficulty in
+            ExerciseSetupSheet(focusChapters: focusChapterOptions) { count, maxMinutes, difficulty, focusId in
                 var options: [String: Any] = ["count": count, "difficulty": difficulty]
                 if let maxMinutes { options["max_minutes"] = maxMinutes }
+                if focusId > 0 { options["focus_lesson_id"] = focusId }
                 start("exercise", options: options)
             }
+        }
+    }
+
+    /// Chapitres liables aux exercices (focus_lesson_id) — tous les chapitres.
+    private var focusChapterOptions: [(id: Int, label: String)] {
+        let subjectNames = Dictionary(
+            store.subjects.map { (J.int($0, "subject_id"), J.str($0, "subject_name")) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return store.chapters.compactMap { c in
+            let id = J.int(c, "lesson_id")
+            guard id > 0 else { return nil }
+            let name = J.str(c, "lesson_name")
+            let subj = subjectNames[J.int(c, "subject_id")] ?? ""
+            return (id, subj.isEmpty ? name : "\(name) — \(subj)")
         }
     }
 
@@ -767,11 +783,14 @@ struct LearningSessionRunnerView: View {
 // MARK: - Exercise setup (count / duration / difficulty)
 
 struct ExerciseSetupSheet: View {
-    let onStart: (Int, Int?, Int) -> Void
+    /// Chapitre lié optionnel : (lesson_id, label affiché).
+    var focusChapters: [(id: Int, label: String)] = []
+    let onStart: (Int, Int?, Int, Int) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var count = 6
     @State private var minutesText = ""
     @State private var difficulty = 3
+    @State private var focusLessonId = 0
 
     var body: some View {
         NavigationStack {
@@ -786,6 +805,18 @@ struct ExerciseSetupSheet: View {
                 } footer: {
                     Text("Les exercices sont générés par l'IA à partir du cours du chapitre.")
                 }
+                if !focusChapters.isEmpty {
+                    Section {
+                        Picker("Chapitre lié (optionnel)", selection: $focusLessonId) {
+                            Text("Aucun").tag(0)
+                            ForEach(focusChapters, id: \.id) { c in
+                                Text(c.label).tag(c.id)
+                            }
+                        }
+                    } footer: {
+                        Text("L'exercice appliquera la méthode/leçon choisie au contenu du chapitre (ex. paragraphes à rédiger).")
+                    }
+                }
             }
             .navigationTitle("Exercices")
             .toolbar {
@@ -795,7 +826,7 @@ struct ExerciseSetupSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Générer") {
                         let mins = Int(minutesText).map { max(1, min(600, $0)) }
-                        onStart(count, mins, difficulty)
+                        onStart(count, mins, difficulty, focusLessonId)
                         dismiss()
                     }
                 }
