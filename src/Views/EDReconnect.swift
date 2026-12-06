@@ -11,7 +11,9 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     enum Mode { case gtk, full }
     enum Phase { case idle, running, qcm, done, failed }
 
-    @Published var mode: Mode = .gtk
+    // GTK paste is kept as fallback but cannot work while ED relay-blocks all
+    // Worker egresses (login.awp POST included) — the native flow is default.
+    @Published var mode: Mode = .full
     @Published var phase: Phase = .idle
     @Published var status = ""
     @Published var error: String?
@@ -179,10 +181,44 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                 let q = try await edFormPOST("\(ED)/connexion/doubleauth.awp?verbe=get",
                                              token: token.isEmpty ? nil : token,
                                              formFields: [("data", "{}")])
-                let qData = J.dict(q["data"]) ?? [:]
+                // ED renvoie parfois `data` en dict, parfois en string JSON —
+                // et `propositions` peut contenir des strings ou des objets.
+                var qData = J.dict(q["data"]) ?? [:]
+                if qData.isEmpty, let s = J.optStr(q, "data"),
+                   let d = s.data(using: .utf8),
+                   let parsed = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                    qData = parsed
+                }
+                if qData.isEmpty { qData = q }
+                let rawProps = qData["propositions"] as? [Any] ?? []
+                var props: [String] = []
+                for item in rawProps {
+                    if let s = item as? String {
+                        props.append(b64decode(s))
+                    } else if let d = item as? [String: Any] {
+                        // {texte|label|content|reponse|question} objects
+                        for k in ["texte", "label", "content", "reponse", "question", "answer", "choice"] {
+                            if let v = J.optStr(d, k), !v.isEmpty { props.append(b64decode(v)); break }
+                        }
+                    }
+                }
+                // Fallback: certaines réponses ED listent les choix autrement.
+                if props.isEmpty {
+                    for k in ["choix", "choices", "reponses", "options", "questions"] {
+                        if let arr = qData[k] as? [Any] {
+                            for item in arr {
+                                if let s = item as? String { props.append(b64decode(s)) }
+                                else if let d = item as? [String: Any], let v = J.optStr(d, "texte") ?? J.optStr(d, "label") { props.append(b64decode(v)) }
+                            }
+                            if !props.isEmpty { break }
+                        }
+                    }
+                }
                 let question = b64decode(J.str(qData, "question"))
-                let props = ((qData["propositions"] as? [String]) ?? []).map { b64decode($0) }
-                guard !props.isEmpty else { throw APIClient.APIError.workerError("QCM illisible") }
+                guard !props.isEmpty else {
+                    let raw = String(data: (try? JSONSerialization.data(withJSONObject: q)) ?? Data(), encoding: .utf8) ?? "{}"
+                    throw APIClient.APIError.workerError("QCM illisible — réponse ED inattendue : \(raw.prefix(300))")
+                }
                 qcmQuestion = question.isEmpty ? "ÉcoleDirecte demande une vérification" : question
                 qcmOptions = props
                 phase = .qcm
@@ -193,10 +229,17 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                 let sel = props[idx]
                 let pa = try await edFormPOST("\(ED)/connexion/doubleauth.awp?verbe=post", token: token.isEmpty ? nil : token,
                                               formFields: [("data", edDataJSON(["choix": b64encode(sel)]))])
-                let paData = J.dict(pa["data"]) ?? [:]
+                var paData = J.dict(pa["data"]) ?? [:]
+                if paData.isEmpty, let s = J.optStr(pa, "data"),
+                   let d = s.data(using: .utf8),
+                   let parsed = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                    paData = parsed
+                }
+                if paData.isEmpty { paData = pa }
                 let cn = J.str(paData, "cn"), cv = J.str(paData, "cv")
                 guard !cn.isEmpty, !cv.isEmpty else {
-                    throw APIClient.APIError.workerError("Réponse QCM invalide")
+                    let raw = String(data: (try? JSONSerialization.data(withJSONObject: pa)) ?? Data(), encoding: .utf8) ?? "{}"
+                    throw APIClient.APIError.workerError("Réponse QCM invalide : \(raw.prefix(300))")
                 }
                 status = "Connexion (2e étape)…"
                 login = try await edLoginAttempt(ED: ED, V: V, gtk: gtk, user: user, pass: pass,
@@ -332,7 +375,7 @@ struct EDReconnectSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("ÉcoleDirecte bloque nos serveurs")
                 .font(.headline)
-            Text("Deux options : coller le cookie GTK depuis ton navigateur, ou laisser l'app faire toute la connexion depuis ton iPhone (plus fiable).")
+            Text("ÉcoleDirecte bloque nos serveurs. L'app peut faire toute la connexion elle-même depuis ton iPhone — entre juste tes identifiants ÉcoleDirecte.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
     }
@@ -340,8 +383,8 @@ struct EDReconnectSheet: View {
     private var modePicker: some View {
         VStack(spacing: 16) {
             Picker("Mode", selection: $model.mode) {
-                Text("Cookie GTK").tag(EDReconnectModel.Mode.gtk)
                 Text("Connexion complète").tag(EDReconnectModel.Mode.full)
+                Text("Cookie GTK").tag(EDReconnectModel.Mode.gtk)
             }
             .pickerStyle(.segmented)
             .disabled(model.phase == .running)
