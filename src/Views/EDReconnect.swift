@@ -8,20 +8,14 @@ import SwiftUI
 @MainActor
 final class EDReconnectModel: ObservableObject, Identifiable {
     let id = UUID()
-    enum Mode { case gtk, full }
     enum Phase { case idle, running, qcm, done, failed }
 
-    // GTK paste is kept as fallback but cannot work while ED relay-blocks all
-    // Worker egresses (login.awp POST included) — the native flow is default.
-    @Published var mode: Mode = .full
     @Published var phase: Phase = .idle
     @Published var status = ""
     @Published var error: String?
 
-    // GTK paste
-    @Published var gtkInput = ""
-
-    // Full mode credentials
+    // Credentials — the whole ED flow (GTK → login → 2FA QCM → data) runs
+    // natively on-device; nothing GTK-related is ever shown to the user.
     @Published var username = ""
     @Published var password = ""
 
@@ -35,31 +29,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
 
     init(api: APIClient) { self.api = api }
 
-    // MARK: - Level 2: GTK paste → worker logs in
-
-    func importGTK() {
-        let gtk = gtkInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !gtk.isEmpty else { error = "Colle d'abord le GTK depuis ecoledirecte.com."; return }
-        run {
-            self.status = "Envoi du GTK au serveur…"
-            let res = try await self.api.edSessionGTK(gtk)
-            if J.bool(res, "qcm_required") {
-                // Worker stashed the pending login — the next ED call will
-                // surface the QCM through the normal flow.
-                self.status = "Vérification demandée — elle apparaîtra à la prochaine synchro."
-            } else if J.bool(res, "ok") || J.bool(res, "warm") {
-                self.phase = .done
-                self.status = "Session ÉcoleDirecte rétablie."
-                self.onDone?()
-                return
-            } else {
-                throw APIClient.APIError.workerError(J.optStr(res, "error") ?? "GTK refusé par ÉcoleDirecte")
-            }
-            self.phase = .idle
-        }
-    }
-
-    // MARK: - Level 3: full native flow
+    // MARK: - Native flow
 
     func startFull() {
         let u = username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -85,9 +55,23 @@ final class EDReconnectModel: ObservableObject, Identifiable {
 
     private struct EDCredentials { var user: String; var pass: String }
 
+    // Même User-Agent que le worker ED (edUserAgent() dans informations.ts).
+    private let edUA = "Lumaris-Dashboard/1.0 (+https://lumaris.fr)"
+
+    private struct EDHTTPResult {
+        var json: [String: Any]
+        var xToken: String
+    }
+
+    // Jar de cookies dédié au flux ED — équivalent du tableau `cookies[]`
+    // que le worker construit depuis les Set-Cookie. Privé (pas .shared) :
+    // pas de cookies périmés d'autres sessions, et URLSession les attache
+    // automatiquement comme le header Cookie explicite du worker.
+    private let edCookieStore = HTTPCookieStorage()
+
     private func edSession() -> URLSession {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.httpCookieStorage = HTTPCookieStorage.shared
+        cfg.httpCookieStorage = edCookieStore
         cfg.httpShouldSetCookies = true
         cfg.timeoutIntervalForRequest = 30
         return URLSession(configuration: cfg)
@@ -96,7 +80,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     private func edGET(_ url: String, token: String? = nil) async throws -> [String: Any] {
         var req = URLRequest(url: URL(string: url)!)
         req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
-        req.setValue("LumarisED/1.0", forHTTPHeaderField: "User-Agent")
+        req.setValue(edUA, forHTTPHeaderField: "User-Agent")
         req.setValue("https://www.ecoledirecte.com/", forHTTPHeaderField: "Referer")
         req.setValue("https://www.ecoledirecte.com", forHTTPHeaderField: "Origin")
         if let token { req.setValue(token, forHTTPHeaderField: "X-Token") }
@@ -105,13 +89,22 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     }
 
     private func edFormPOST(_ url: String, token: String?, formFields: [(String, String)], extraHeaders: [String: String] = [:]) async throws -> [String: Any] {
+        try await edPost(url, token: token, formFields: formFields, extraHeaders: extraHeaders, browserHeaders: true).json
+    }
+
+    // Miroir des appels edFetch du worker : headers identiques à
+    // informations.ts. browserHeaders=false reproduit le verbe=post du QCM
+    // (Content-Type + X-Token + Cookie + UA uniquement, pas de Referer/Origin).
+    private func edPost(_ url: String, token: String?, formFields: [(String, String)], extraHeaders: [String: String] = [:], browserHeaders: Bool = true) async throws -> EDHTTPResult {
         var req = URLRequest(url: URL(string: url)!)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
-        req.setValue("LumarisED/1.0", forHTTPHeaderField: "User-Agent")
-        req.setValue("https://www.ecoledirecte.com/", forHTTPHeaderField: "Referer")
-        req.setValue("https://www.ecoledirecte.com", forHTTPHeaderField: "Origin")
+        if browserHeaders {
+            req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+            req.setValue("https://www.ecoledirecte.com/", forHTTPHeaderField: "Referer")
+            req.setValue("https://www.ecoledirecte.com", forHTTPHeaderField: "Origin")
+        }
+        req.setValue(edUA, forHTTPHeaderField: "User-Agent")
         if let token { req.setValue(token, forHTTPHeaderField: "X-Token") }
         for (k, v) in extraHeaders { req.setValue(v, forHTTPHeaderField: k) }
         // urlQueryAllowed keeps & = + unescaped — strip them so JSON payloads
@@ -120,14 +113,16 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         req.httpBody = formFields.map {
             "\($0.0)=\(($0.1).addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
         }.joined(separator: "&").data(using: .utf8)
-        let (data, _) = try await edSession().data(for: req)
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let (data, response) = try await edSession().data(for: req)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let xToken = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-token") ?? ""
+        return EDHTTPResult(json: json, xToken: xToken)
     }
 
     private func gtkCookie() -> String? {
         for host in ["https://www.ecoledirecte.com", "https://api.ecoledirecte.com"] {
             guard let url = URL(string: host),
-                  let cookies = HTTPCookieStorage.shared.cookies(for: url) else { continue }
+                  let cookies = edCookieStore.cookies(for: url) else { continue }
             if let gtk = cookies.first(where: { $0.name == "GTK" })?.value, !gtk.isEmpty { return gtk }
         }
         return nil
@@ -137,7 +132,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         var seen = Set<String>(); var out: [String] = []
         for host in ["https://www.ecoledirecte.com", "https://api.ecoledirecte.com"] {
             guard let url = URL(string: host),
-                  let cookies = HTTPCookieStorage.shared.cookies(for: url) else { continue }
+                  let cookies = edCookieStore.cookies(for: url) else { continue }
             for c in cookies {
                 let pair = "\(c.name)=\(c.value)"
                 if !seen.contains(pair) { seen.insert(pair); out.append(pair) }
@@ -159,28 +154,76 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         (try? JSONSerialization.data(withJSONObject: obj)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     }
 
+    // Miroir de fetchGtk() dans informations.ts : GET login.awp?gtk=1 puis
+    // lecture des cookies déposés (HTTPCookieStorage ≈ getSetCookie côté worker).
+    private func fetchGtk(ED: String, V: String) async throws -> (gtk: String, cookies: [String]) {
+        _ = try? await edGET("\(ED)/login.awp?gtk=1&v=\(V)")
+        guard let gtk = gtkCookie(), !gtk.isEmpty else {
+            throw APIClient.APIError.workerError("Connexion à ÉcoleDirecte impossible — réessaie dans un instant.")
+        }
+        return (gtk, allEDCookies())
+    }
+
+    // Miroir de edLogin() : POST login.awp avec data={identifiant,motdepasse,
+    // isRelogin:false,uuid[,fa]} + X-Gtk + Cookie explicites ; token = header
+    // « x-token » sinon json.token (comme tokenFromHeader côté worker).
+    private func edLoginAttempt(ED: String, V: String, gtk: String, user: String, pass: String, fa: [[String: String]]?) async throws -> (json: [String: Any], token: String) {
+        var data: [String: Any] = [
+            "identifiant": user,
+            "motdepasse": pass,
+            "isRelogin": false,
+            "uuid": "",
+        ]
+        if let fa { data["fa"] = fa }
+        let jsonData = try JSONSerialization.data(withJSONObject: data)
+        let jsonStr = String(data: jsonData, encoding: .utf8) ?? "{}"
+        // Cookie header = auto-attached depuis edCookieStore (jar privé) —
+        // équivalent du `Cookie: cookies.join("; ")` explicite du worker.
+        let res = try await edPost("\(ED)/login.awp?v=\(V)", token: nil,
+                                   formFields: [("data", jsonStr)],
+                                   extraHeaders: ["X-Gtk": gtk])
+        let jsonToken = J.str(res.json, "token")
+        let dataToken = J.str(J.dict(res.json["data"]) ?? [:], "token")
+        let token = !res.xToken.isEmpty ? res.xToken : (!jsonToken.isEmpty ? jsonToken : dataToken)
+        return (res.json, token)
+    }
+
     // MARK: - Flow
 
     private func fullFlow(user: String, pass: String) async {
         let ED = "https://api.ecoledirecte.com/v3"
         let V = "4.75.0"
         do {
+            // Jar propre à chaque tentative — comme le worker qui repart
+            // d'un fetchGtk frais (pas de cookies d'un essai précédent).
+            edCookieStore.removeCookies(since: .distantPast)
             status = "Récupération du GTK…"
-            _ = try? await edGET("\(ED)/login.awp?gtk=1&v=\(V)")
-            guard let gtk = gtkCookie() else {
-                throw APIClient.APIError.workerError("GTK introuvable — ouvre d'abord ecoledirecte.com dans Safari et connecte-toi.")
-            }
+            var gtkRes = try await fetchGtk(ED: ED, V: V)
 
             status = "Connexion à ÉcoleDirecte…"
-            var login = try await edLoginAttempt(ED: ED, V: V, gtk: gtk, user: user, pass: pass, fa: nil)
+            var login = try await edLoginAttempt(ED: ED, V: V, gtk: gtkRes.gtk, user: user, pass: pass, fa: nil)
+            var loginJSON = login.json
+            var token = login.token
+            var gtk = gtkRes.gtk
+            var cookies = gtkRes.cookies
 
-            if J.int(login, "code") == 250 {
+            if J.int(loginJSON, "code") == 250 {
+                guard !token.isEmpty else {
+                    throw APIClient.APIError.workerError("Token absent sur le login 250: \(String(data: (try? JSONSerialization.data(withJSONObject: loginJSON)) ?? Data(), encoding: .utf8) ?? "{}")")
+                }
                 status = "Vérification demandée…"
-                let token = J.str(login, "token").isEmpty
-                    ? J.str(J.dict(login["data"]) ?? [:], "token") : J.str(login, "token")
-                let q = try await edFormPOST("\(ED)/connexion/doubleauth.awp?verbe=get",
-                                             token: token.isEmpty ? nil : token,
-                                             formFields: [("data", "{}")])
+                // verbe=get — mêmes headers que EDinformations (X-Token + Cookie).
+                let qRes = try await edPost("\(ED)/connexion/doubleauth.awp?verbe=get",
+                                            token: token.isEmpty ? nil : token,
+                                            formFields: [("data", "{}")])
+                let q = qRes.json
+                if J.int(q, "code") == 520 {
+                    throw APIClient.APIError.workerError("Token invalide pendant l'accès au QCM")
+                }
+                guard J.int(q, "code") == 200, q["data"] != nil else {
+                    let raw = String(data: (try? JSONSerialization.data(withJSONObject: q)) ?? Data(), encoding: .utf8) ?? "{}"
+                    throw APIClient.APIError.workerError("QCM 2FA introuvable : \(raw.prefix(200))")
+                }
                 // ED renvoie parfois `data` en dict, parfois en string JSON —
                 // et `propositions` peut contenir des strings ou des objets.
                 var qData = J.dict(q["data"]) ?? [:]
@@ -215,11 +258,11 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                     }
                 }
                 let question = b64decode(J.str(qData, "question"))
-                guard !props.isEmpty else {
+                guard !question.isEmpty, !props.isEmpty else {
                     let raw = String(data: (try? JSONSerialization.data(withJSONObject: q)) ?? Data(), encoding: .utf8) ?? "{}"
-                    throw APIClient.APIError.workerError("QCM illisible — réponse ED inattendue : \(raw.prefix(300))")
+                    throw APIClient.APIError.workerError("QCM 2FA introuvable : \(raw.prefix(300))")
                 }
-                qcmQuestion = question.isEmpty ? "ÉcoleDirecte demande une vérification" : question
+                qcmQuestion = question
                 qcmOptions = props
                 phase = .qcm
                 let idx = await waitQCMChoice()
@@ -227,33 +270,40 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                     phase = .idle; return
                 }
                 let sel = props[idx]
-                let pa = try await edFormPOST("\(ED)/connexion/doubleauth.awp?verbe=post", token: token.isEmpty ? nil : token,
-                                              formFields: [("data", edDataJSON(["choix": b64encode(sel)]))])
-                var paData = J.dict(pa["data"]) ?? [:]
-                if paData.isEmpty, let s = J.optStr(pa, "data"),
-                   let d = s.data(using: .utf8),
-                   let parsed = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-                    paData = parsed
-                }
-                if paData.isEmpty { paData = pa }
-                let cn = J.str(paData, "cn"), cv = J.str(paData, "cv")
-                guard !cn.isEmpty, !cv.isEmpty else {
+                // verbe=post — miroir de completeQCMLogin : headers minimaux
+                // (Content-Type + X-Token + Cookie + UA, pas de Referer/Origin).
+                status = "Validation 2FA…"
+                let paRes = try await edPost("\(ED)/connexion/doubleauth.awp?verbe=post",
+                                             token: token.isEmpty ? nil : token,
+                                             formFields: [("data", edDataJSON(["choix": b64encode(sel)]))],
+                                             browserHeaders: false)
+                let pa = paRes.json
+                guard J.int(pa, "code") == 200,
+                      let paData = J.dict(pa["data"]),
+                      !J.str(paData, "cn").isEmpty, !J.str(paData, "cv").isEmpty else {
                     let raw = String(data: (try? JSONSerialization.data(withJSONObject: pa)) ?? Data(), encoding: .utf8) ?? "{}"
-                    throw APIClient.APIError.workerError("Réponse QCM invalide : \(raw.prefix(300))")
+                    throw APIClient.APIError.workerError("Échec QCM : \(raw.prefix(300))")
                 }
+                let cn = J.str(paData, "cn"), cv = J.str(paData, "cv")
+
+                // Re-login avec les facteurs fa — getGtk refait un gtk=1 frais
+                // comme côté worker (fallback GTK précédent si échec).
                 status = "Connexion (2e étape)…"
-                login = try await edLoginAttempt(ED: ED, V: V, gtk: gtk, user: user, pass: pass,
-                                                 fa: [["cn": cn, "cv": cv]])
+                if let fresh = try? await fetchGtk(ED: ED, V: V) {
+                    gtkRes = fresh
+                }
+                gtk = gtkRes.gtk; cookies = gtkRes.cookies
+                let relogin = try await edLoginAttempt(ED: ED, V: V, gtk: gtk, user: user, pass: pass,
+                                                       fa: [["cn": cn, "cv": cv]])
+                loginJSON = relogin.json
+                token = relogin.token
             }
 
-            guard J.int(login, "code") == 200 else {
-                throw APIClient.APIError.workerError("Login refusé (code \(J.int(login, "code"))) — \(J.str(login, "message"))")
+            guard J.int(loginJSON, "code") == 200 else {
+                throw APIClient.APIError.workerError("Login failed with code \(J.int(loginJSON, "code")) — \(J.str(loginJSON, "message"))")
             }
-            let token = { () -> String in
-                let t = J.str(login, "token")
-                return t.isEmpty ? J.str(J.dict(login["data"]) ?? [:], "token") : t
-            }()
-            let accounts = J.array(J.dict(login["data"]) ?? [:]["accounts"])
+            if token.isEmpty { token = J.str(loginJSON, "token") }
+            let accounts = J.array(J.dict(loginJSON["data"]) ?? [:]["accounts"])
             let eleveId = J.int(accounts.first ?? [:], "id")
             guard !token.isEmpty, eleveId > 0 else {
                 throw APIClient.APIError.workerError("Session ED incomplète.")
@@ -278,12 +328,15 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             payloads["grades"] = ["notes": notes, "timeline": timeline]
 
             status = "Envoi au serveur Lumaris…"
+            // Même shape de session que le worker : {json, gtk, cookies, token}
+            // + eleveId — EDimportSession lit body.json (pas informations).
             let res = try await api.edSessionFull([
                 "token": token,
-                "cookies": allEDCookies(),
+                "cookies": cookies.isEmpty ? allEDCookies() : cookies,
                 "gtk": gtk,
                 "eleveId": eleveId,
-                "informations": login,
+                "json": loginJSON,
+                "informations": loginJSON,
                 "payloads": payloads,
             ])
             if J.bool(res, "ok") == false, let err = J.optStr(res, "error"), !err.isEmpty {
@@ -295,21 +348,6 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         } catch {
             fail(error.localizedDescription)
         }
-    }
-
-    private func edLoginAttempt(ED: String, V: String, gtk: String, user: String, pass: String, fa: [[String: String]]?) async throws -> [String: Any] {
-        var data: [String: Any] = [
-            "identifiant": user,
-            "motdepasse": pass,
-            "isRelogin": false,
-            "uuid": "",
-        ]
-        if let fa { data["fa"] = fa }
-        let jsonData = try JSONSerialization.data(withJSONObject: data)
-        let jsonStr = String(data: jsonData, encoding: .utf8) ?? "{}"
-        return try await edFormPOST("\(ED)/login.awp?v=\(V)", token: nil,
-                                    formFields: [("data", jsonStr)],
-                                    extraHeaders: ["X-Gtk": gtk])
     }
 
     // MARK: - QCM continuation
@@ -344,7 +382,7 @@ struct EDReconnectSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
-                    if model.phase == .qcm { qcmPanel } else { modePicker }
+                    if model.phase == .qcm { qcmPanel } else { fullPanel }
                     if !model.status.isEmpty {
                         HStack(spacing: 8) {
                             if model.phase == .running { ProgressView().controlSize(.small) }
@@ -377,52 +415,6 @@ struct EDReconnectSheet: View {
                 .font(.headline)
             Text("ÉcoleDirecte bloque nos serveurs. L'app peut faire toute la connexion elle-même depuis ton iPhone — entre juste tes identifiants ÉcoleDirecte.")
                 .font(.subheadline).foregroundStyle(.secondary)
-        }
-    }
-
-    private var modePicker: some View {
-        VStack(spacing: 16) {
-            Picker("Mode", selection: $model.mode) {
-                Text("Connexion complète").tag(EDReconnectModel.Mode.full)
-                Text("Cookie GTK").tag(EDReconnectModel.Mode.gtk)
-            }
-            .pickerStyle(.segmented)
-            .disabled(model.phase == .running)
-
-            if model.mode == .gtk {
-                gtkPanel
-            } else {
-                fullPanel
-            }
-        }
-    }
-
-    private var gtkPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Sur ecoledirecte.com (connecté), ouvre la console (F12 → Console) et tape :")
-                .font(.caption).foregroundStyle(.secondary)
-            Text("document.cookie.match(/GTK=([^;]+)/)[0]")
-                .font(.system(.caption, design: .monospaced))
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 8))
-                .textSelection(.enabled)
-            TextField("GTK=… ou cookie complet", text: $model.gtkInput)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .font(.system(.body, design: .monospaced))
-                .padding(10)
-                .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 10))
-            Button {
-                model.importGTK()
-            } label: {
-                if model.phase == .running { ProgressView().frame(maxWidth: .infinity) }
-                else { Text("Envoyer le GTK").frame(maxWidth: .infinity) }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(model.phase == .running || model.gtkInput.trimmingCharacters(in: .whitespaces).isEmpty)
-            Text("Le GTK est à usage unique — si la session expire, il suffira d'en générer un nouveau.")
-                .font(.caption2).foregroundStyle(.secondary)
         }
     }
 
