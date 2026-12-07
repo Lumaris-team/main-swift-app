@@ -111,13 +111,6 @@ final class APIClient {
         J.dict(try await call("api/ed/\(subpath)", body: payload)) ?? [:]
     }
 
-    /// POST /api/ed/session/gtk — hand the worker a GTK cookie so it can run
-    /// the full ED login itself (level-2 recovery).
-    @discardableResult
-    func edSessionGTK(_ gtk: String) async throws -> [String: Any] {
-        J.dict(try await call("api/ed/session/gtk", body: ["gtk": gtk])) ?? [:]
-    }
-
     /// POST /api/ed/session/full — the native rescue flow ran the whole ED
     /// login + fetches on the device (level-3) and posts session + payloads.
     @discardableResult
