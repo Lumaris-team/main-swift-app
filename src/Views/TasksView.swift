@@ -427,6 +427,9 @@ struct TasksView: View {
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(store.theme.accent)
             .frame(width: 36, height: 36)
+            // Nudge right so the glyph sits at the same trailing offset as
+            // the Subjects toolbar "+" (which hugs the nav-bar margin).
+            .offset(x: 6)
     }
 
     /// Same "+" control as the Subjects toolbar button, kept inline on the
