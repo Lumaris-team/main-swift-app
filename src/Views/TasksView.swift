@@ -419,17 +419,18 @@ struct TasksView: View {
         }
     }
 
-    /// Glass-circle "+" glyph — identical chrome to the old toolbar button.
+    /// Plain "+" glyph — same chrome as the Subjects toolbar button
+    /// (accent-tinted glyph, no glass circle). The 36×36 frame only keeps
+    /// the tap target next to the search field.
     private var plusGlyph: some View {
         Image(systemName: "plus")
             .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(.primary)
+            .foregroundStyle(store.theme.accent)
             .frame(width: 36, height: 36)
-            .liquidGlass()
     }
 
-    /// Same control as the old toolbar "+", restyled as a glass circle so it
-    /// sits on the same line as the search field with identical chrome.
+    /// Same "+" control as the Subjects toolbar button, kept inline on the
+    /// search-field line since this view has no navigation bar items.
     @ViewBuilder
     private var addTaskButton: some View {
         let tpls = store.templatesOfKind("task")
