@@ -298,25 +298,21 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        TextField("Rechercher", text: $query)
-                            .textFieldStyle(.plain)
-                            .font(.subheadline)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .padding(4)
-                    .liquidGlass()
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-
-                    addTaskButton
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    TextField("Rechercher", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.subheadline)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .padding(4)
+                .liquidGlass()
+                .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal)
                 .padding(.top, 4)
                 .padding(.bottom, 6)
@@ -400,7 +396,36 @@ struct TasksView: View {
                 }
             }
             .background { store.theme.backgroundView() }
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    let tpls = store.templatesOfKind("task")
+                    if tpls.isEmpty {
+                        Button { newTemplatePayload = nil; editingNew = true } label: {
+                            plusGlyph
+                        }
+                        .accessibilityLabel("Ajouter une tâche")
+                    } else {
+                        Menu {
+                            Button { newTemplatePayload = nil; editingNew = true } label: {
+                                Label("Nouvelle tâche", systemImage: "plus")
+                            }
+                            Divider()
+                            ForEach(tpls, id: \.self.templateRowId) { t in
+                                Button(J.str(t, "name")) {
+                                    newTemplatePayload = templatePayload(t)
+                                    editingNew = true
+                                }
+                            }
+                            Divider()
+                            ForEach(tpls, id: \.self.templateRowId) { t in
+                                Button(J.str(t, "name"), role: .destructive) {
+                                    Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
+                                }
+                            }
+                        } label: { plusGlyph }
+                    }
+                }
+            }
             .refreshable { await store.loadAll() }
             .sheet(item: Binding(
                 get: { selected.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) } },
@@ -419,50 +444,14 @@ struct TasksView: View {
         }
     }
 
-    /// Plain "+" glyph — same chrome as the Subjects toolbar button
-    /// (accent-tinted glyph, no glass circle). The 36×36 frame only keeps
-    /// the tap target next to the search field.
+    /// "+" glyph inside a liquid-glass circle — same toolbar slot as the
+    /// Subjects button, with the glass chrome kept around it.
     private var plusGlyph: some View {
         Image(systemName: "plus")
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(store.theme.accent)
             .frame(width: 36, height: 36)
-            // Nudge right so the glyph sits at the same trailing offset as
-            // the Subjects toolbar "+" (which hugs the nav-bar margin).
-            .offset(x: 6)
-    }
-
-    /// Same "+" control as the Subjects toolbar button, kept inline on the
-    /// search-field line since this view has no navigation bar items.
-    @ViewBuilder
-    private var addTaskButton: some View {
-        let tpls = store.templatesOfKind("task")
-        if tpls.isEmpty {
-            Button { newTemplatePayload = nil; editingNew = true } label: {
-                plusGlyph
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Ajouter une tâche")
-        } else {
-            Menu {
-                Button { newTemplatePayload = nil; editingNew = true } label: {
-                    Label("Nouvelle tâche", systemImage: "plus")
-                }
-                Divider()
-                ForEach(tpls, id: \.self.templateRowId) { t in
-                    Button(J.str(t, "name")) {
-                        newTemplatePayload = templatePayload(t)
-                        editingNew = true
-                    }
-                }
-                Divider()
-                ForEach(tpls, id: \.self.templateRowId) { t in
-                    Button(J.str(t, "name"), role: .destructive) {
-                        Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
-                    }
-                }
-            } label: { plusGlyph }
-        }
+            .liquidGlass()
     }
 
     /// template.payload may come back as a dict or a JSON string.
