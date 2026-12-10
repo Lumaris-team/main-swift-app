@@ -255,6 +255,20 @@ final class APIClient {
         J.array(J.dict(try await call("api/storage/files/lookup", body: ["ids": ids]))?["files"])
     }
 
+    /// POST /api/storage/files/register {file:{id,path,name,size,source,remote_path}}
+    /// — registers an ED cloud/workspace node so it behaves like a MEGA file
+    /// in lookup/download flows (id = ED UNC path).
+    func storageFilesRegister(_ file: [String: Any]) async throws {
+        _ = try await call("api/storage/files/register", body: ["file": file])
+    }
+
+    /// POST /api/storage/files/list {search, limit} → registered file rows
+    /// (MEGA uploads + previously linked ED files).
+    func storageFilesList(search: String = "", limit: Int = 200) async throws -> [[String: Any]] {
+        J.array(J.dict(try await call("api/storage/files/list",
+            body: ["search": search, "limit": limit]))?["files"])
+    }
+
     func fileDelete(_ path: String) async throws {
         let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
         _ = try await call("api/files/delete/\(encoded)", method: "DELETE")
@@ -262,6 +276,128 @@ final class APIClient {
 
     func fileRename(oldPath: String, newName: String) async throws {
         _ = try await call("api/files/rename", body: ["oldPath": oldPath, "newName": newName])
+    }
+
+    // MARK: - ÉcoleDirecte files (cloud + espaces de travail)
+
+    /// ED cloud node — id is the UNC path (\{RNE}\E\{id}\… or \{RNE}\W\{id}\…).
+    /// `raw` keeps the original ED node for rename/delete payloads.
+    struct EDFileItem: Identifiable {
+        let id: String
+        let name: String
+        let size: Int
+        let date: String
+        let isFolder: Bool
+        let readonly: Bool
+        let link: String?
+        let raw: [String: Any]
+    }
+
+    struct EDDir {
+        let folders: [EDFileItem]
+        let files: [EDFileItem]
+        let readonly: Bool
+    }
+
+    /// GET /api/ed/files/workspaces → [{id, titre, cloud, estMembre, …}]
+    func edWorkspaces() async throws -> [[String: Any]] {
+        J.array(J.dict(try await call("api/ed/files/workspaces", method: "GET"))?["workspaces"])
+    }
+
+    /// GET /api/ed/files/list/<scope>[/<idfolder>] — scope "E" (student cloud,
+    /// mutable) or "W:{workspaceId}" (read-only). idfolder = UNC folder path.
+    func edFilesList(scope: String, idfolder: String = "") async throws -> EDDir {
+        var sub = "api/ed/files/list/\(scope)"
+        if !idfolder.isEmpty {
+            sub += "/" + (idfolder.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? idfolder)
+        }
+        let resp = J.dict(try await call(sub, method: "GET")) ?? [:]
+        func items(_ key: String, _ folder: Bool) -> [EDFileItem] {
+            J.array(resp[key]).map {
+                EDFileItem(id: J.str($0, "id"), name: J.str($0, "name"),
+                           size: J.int($0, "size"), date: J.str($0, "date"),
+                           isFolder: folder, readonly: J.bool($0, "readonly"),
+                           link: J.optStr($0, "link"), raw: $0)
+            }
+        }
+        return EDDir(folders: items("folders", true), files: items("files", false),
+                     readonly: J.bool(resp, "readonly"))
+    }
+
+    /// POST /api/ed/files/mkdir|rename|delete — student cloud only.
+    func edMkdir(parent: String, name: String) async throws {
+        _ = try await edPost("files/mkdir", ["parent": parent, "name": name])
+    }
+
+    func edRename(node: [String: Any], newLibelle: String) async throws {
+        _ = try await edPost("files/rename", ["node": node, "newLibelle": newLibelle])
+    }
+
+    func edDelete(nodes: [[String: Any]]) async throws {
+        _ = try await edPost("files/delete", ["nodes": nodes])
+    }
+
+    /// POST /api/ed/files/upload (multipart) — file into the student cloud.
+    /// `parent` = UNC destination folder ("" = cloud root). Returns the node.
+    @discardableResult
+    func edFileUpload(data: Data, filename: String, mimeType: String, parent: String) async throws -> [String: Any] {
+        guard let base = auth.workerBase else { throw APIError.notAuthenticated }
+        let viaWeb = SessionBridge.shared.webView != nil
+        guard let token = viaWeb
+                ? await SessionBridge.shared.token(workerBase: base)
+                : auth.jwt else {
+            throw APIError.notAuthenticated
+        }
+        let boundary = "LumarisBoundary\(UUID().uuidString)"
+        var body = Data()
+        func field(_ name: String, _ value: String) {
+            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".data(using: .utf8)!)
+        }
+        field("parent", parent)
+        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
+        body.append(data)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+
+        var req = URLRequest(url: base.appendingPathComponent("api/ed/files/upload"))
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.httpBody = body
+        req.timeoutInterval = 300
+        let (respData, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
+        let json = (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any]
+        if http.statusCode >= 400 {
+            throw APIError.http(http.statusCode, J.str(json ?? [:], "error"))
+        }
+        return J.dict(json?["resp"]) ?? json ?? [:]
+    }
+
+    /// GET /api/ed/files/download/<unc> — authenticated binary stream.
+    /// Returns (data, suggested filename). Caller writes it to a temp file.
+    func edFileDownload(remote: String) async throws -> (data: Data, name: String) {
+        guard let base = auth.workerBase else { throw APIError.notAuthenticated }
+        let viaWeb = SessionBridge.shared.webView != nil
+        guard let token = viaWeb
+                ? await SessionBridge.shared.token(workerBase: base)
+                : auth.jwt else {
+            throw APIError.notAuthenticated
+        }
+        let encoded = remote.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? remote
+        var req = URLRequest(url: base.appendingPathComponent("api/ed/files/download/\(encoded)"))
+        req.httpMethod = "GET"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        req.timeoutInterval = 300
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
+        if http.statusCode >= 400 {
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            throw APIError.http(http.statusCode, J.str(json ?? [:], "error") ?? "Téléchargement impossible")
+        }
+        let name = remote.split(separator: "\\").last.map(String.init) ?? "fichier"
+        return (data, name)
     }
 
     // MARK: - AI (via /api/ai/*)

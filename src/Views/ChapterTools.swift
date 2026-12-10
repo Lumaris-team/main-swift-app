@@ -581,7 +581,11 @@ struct ImportLessonSheet: View {
 
     // Multi-source attachments: files, photos, voice memos — all at once.
     @State private var pending: [PendingFile] = []
+    /// Files already stored (MEGA / ED cloud / ED workspace) linked by id —
+    /// no upload needed, the id goes straight into linked_files.
+    @State private var linkedPicks: [FileLinkItem] = []
     @State private var showFilePicker = false
+    @State private var linkPicker = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var recorder: AVAudioRecorder?
     @State private var recordingURL: URL?
@@ -589,7 +593,7 @@ struct ImportLessonSheet: View {
     @State private var recordStarted = Date()
 
     private var hasContent: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pending.isEmpty
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pending.isEmpty || !linkedPicks.isEmpty
     }
 
     var body: some View {
@@ -621,6 +625,9 @@ struct ImportLessonSheet: View {
                             Label(isRecording ? "Stop" : "Vocal", systemImage: isRecording ? "stop.circle.fill" : "mic.fill")
                                 .foregroundStyle(isRecording ? .red : .primary)
                         }
+                        Button { linkPicker = true } label: {
+                            Label("Existant", systemImage: "link")
+                        }
                     }
                     .font(.subheadline)
                     if isRecording {
@@ -647,8 +654,30 @@ struct ImportLessonSheet: View {
                             } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                         }
                     }
-                    if !pending.isEmpty {
-                        Text("\(pending.count) pièce(s) jointe(s) — envoyées sur MEGA avec la leçon.")
+                    ForEach(linkedPicks) { f in
+                        HStack {
+                            Image(systemName: f.source == "ed" ? "icloud" : "externaldrive")
+                                .foregroundStyle(AppTheme.uiAccent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(f.name).font(.subheadline).lineLimit(1)
+                                    if f.source == "ed" {
+                                        Text("ED").font(.system(size: 9, weight: .bold))
+                                            .padding(.horizontal, 5).padding(.vertical, 1)
+                                            .background(AppTheme.uiAccent.opacity(0.15), in: Capsule())
+                                            .foregroundStyle(AppTheme.uiAccent)
+                                    }
+                                }
+                                Text(fmtSize(f.size)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                linkedPicks.removeAll { $0.id == f.id }
+                            } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        }
+                    }
+                    if !pending.isEmpty || !linkedPicks.isEmpty {
+                        Text("\(pending.count + linkedPicks.count) pièce(s) jointe(s) — les nouveaux fichiers sont envoyés sur MEGA, les fichiers existants sont liés par ID.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if let error { Text(error).font(.caption).foregroundStyle(AppTheme.uiDanger) }
@@ -677,6 +706,13 @@ struct ImportLessonSheet: View {
                         guard !isDir else { if scoped { url.stopAccessingSecurityScopedResource() }; continue }
                         let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
                         pending.append(PendingFile(name: url.lastPathComponent, mime: mime, source: .url(url)))
+                    }
+                }
+            }
+            .sheet(isPresented: $linkPicker) {
+                FileLinkPickerSheet(store: store, linked: Set(existingFileIds())) { item in
+                    if !linkedPicks.contains(where: { $0.id == item.id }) {
+                        linkedPicks.append(item)
                     }
                 }
             }
@@ -817,12 +853,14 @@ struct ImportLessonSheet: View {
                 mergedField = current.isEmpty ? outText : "\(current)\n\n\(outText)"
             }
 
-            // 3. Merge attachment ids into linked_files (JSON array of node IDs).
+            // 3. Merge attachment ids into linked_files (JSON array of ids —
+            //    MEGA node ids or ED UNC paths for source="ed" rows).
             var fields: [String: Any] = [:]
             if let mergedField { fields[target] = mergedField }
-            if !uploadedIds.isEmpty {
+            let linkedIds = uploadedIds + linkedPicks.map(\.id)
+            if !linkedIds.isEmpty {
                 var ids = existingFileIds()
-                for id in uploadedIds where !ids.contains(id) { ids.append(id) }
+                for id in linkedIds where !ids.contains(id) { ids.append(id) }
                 if let json = String(data: try JSONSerialization.data(withJSONObject: ids), encoding: .utf8) {
                     fields["linked_files"] = json
                 }

@@ -46,6 +46,11 @@ struct WorkspaceTabs: View {
                     await store.loadAll()
                     // Force a fresh widget snapshot on every app launch.
                     Task { await WidgetSync.refresh(store: store, force: true) }
+                    // Listes de fichiers → dossier Lumaris dans l'app Fichiers
+                    // (throttlé : au plus une fois toutes les 6h).
+                    Task { await LocalSync.maybeSyncFiles(api: store.api) }
+                    // Keep the BG refresh request alive + schedule next slot.
+                    LocalSync.schedule()
                     // Register the APNs token so the cron can push new grades.
                     PushManager.shared.bind(api: store.api)
                 }
