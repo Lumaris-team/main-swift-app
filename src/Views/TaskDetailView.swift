@@ -776,6 +776,10 @@ struct TaskEditorView: View {
     @State private var learnMethod = ""
     @State private var frequency = ""
     @State private var homeworksId = ""
+    @State private var edSync = false
+    @State private var daypart = ""
+    @State private var edHomeworkItems: [[String: Any]] = []
+    @State private var edHwLoading = false
     @State private var urlsText = ""
     @State private var periodsText = ""
     @State private var excludesText = ""
@@ -812,6 +816,7 @@ struct TaskEditorView: View {
         ("repeat_tasks", "Tâche récurrente"), ("repeat_events", "Événement récurrent"),
     ]
     private let scopeOptions: [(String, String)] = [("school", "Scolaire"), ("extra", "Extrascolaire")]
+    private let daypartOptions: [(String, String)] = [("", "—"), ("morning", "Matin"), ("afternoon", "Après-midi"), ("allday", "Toute la journée")]
     private let actions: [(String, String)] = [
         ("", "—"), ("import", "Importer une leçon"), ("course", "Générer le cours"),
         ("flashcards", "Flashcards"), ("activities", "Activités / tests"),
@@ -948,6 +953,9 @@ struct TaskEditorView: View {
                     Picker("Domaine", selection: $scope) {
                         ForEach(scopeOptions, id: \.0) { Text($1).tag($0) }
                     }
+                    Picker("Moment de la journée", selection: $daypart) {
+                        ForEach(daypartOptions, id: \.0) { Text($1).tag($0) }
+                    }
                     if showSchoolFields {
                         Picker("Matière", selection: $subjectId) {
                             Text("—").tag(0)
@@ -1025,9 +1033,21 @@ struct TaskEditorView: View {
                     TextField("URLs (une par ligne)", text: $urlsText, axis: .vertical)
                         .lineLimit(2...6)
                     if isSchoolTask {
-                        TextField("Réf. devoir ÉcoleDirecte", text: $homeworksId)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
+                        if edHomeworkItems.isEmpty && !edHwLoading {
+                            TextField("Réf. devoir ÉcoleDirecte", text: $homeworksId)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                        } else {
+                            Picker("Devoir ÉcoleDirecte", selection: $homeworksId) {
+                                Text("— Aucun devoir —").tag("")
+                                ForEach(Array(edHomeworkItems.enumerated()), id: \.offset) { _, item in
+                                    Text(J.str(item, "label")).tag(J.str(item, "id"))
+                                }
+                            }
+                        }
+                        if !homeworksId.isEmpty {
+                            Toggle("Synchroniser sur ÉcoleDirecte", isOn: $edSync)
+                        }
                     }
                 }
 
@@ -1070,6 +1090,7 @@ struct TaskEditorView: View {
                 }
             }
             .onAppear(perform: load)
+            .task { await loadEdHomeworkOptions() }
             .alert("Nom du modèle", isPresented: $showSaveTemplate) {
                 TextField("ex. Devoir type", text: $templateName)
                 Button("Enregistrer") { Task { await saveTemplate() } }
@@ -1123,6 +1144,7 @@ struct TaskEditorView: View {
         learnMethod = J.str(row, "learn_method")
         frequency = J.str(row, "frequency")
         homeworksId = J.str(row, "homeworks_id")
+        daypart = J.str(row, "daypart")
         path = J.str(row, "path").isEmpty ? "/" : J.str(row, "path")
         urlsText = linesText(row["urls"])
         periodsText = linesText(row["periods"])
@@ -1133,6 +1155,7 @@ struct TaskEditorView: View {
             remindDate = d
         }
         let ad = additionalDataDict(row)
+        edSync = J.bool(ad, "ed_sync")
         reminderMode = J.str(ad, "reminder_mode").isEmpty
             ? (J.bool(row, "remind") ? "same_day" : "none")
             : J.str(ad, "reminder_mode")
@@ -1174,6 +1197,67 @@ struct TaskEditorView: View {
         if J.int(p, "duration") > 0 { durHours = J.int(p, "duration") / 60; durMinutes = J.int(p, "duration") % 60 }
         urlsText = linesText(p["urls"]); periodsText = linesText(p["periods"]); excludesText = linesText(p["excludes_periods"])
         steps = parseSteps(p["steps"])
+    }
+
+    // MARK: - ED devoir picker
+
+    /// Fetches the ED homework feed once and flattens it into picker items
+    /// {id, label, done} — mirrors the web hwFields() extraction.
+    private func loadEdHomeworkOptions() async {
+        guard isSchoolTask, edHomeworkItems.isEmpty, !edHwLoading else { return }
+        edHwLoading = true
+        defer { edHwLoading = false }
+        do {
+            let resp = try await store.api.ed("homeworks", headers: ["filter": "true"])
+            var items: [[String: Any]] = []
+            if let byDate = J.dict(resp["data"]) {
+                for (date, list) in byDate.sorted(by: { $0.key < $1.key }) {
+                    for d in (list as? [[String: Any]] ?? []) {
+                        let id = hwField(d, [["aFaire", "idDevoir"], ["idDevoir"], ["aFaire", "id"], ["id"]])
+                        guard !id.isEmpty else { continue }
+                        let title = hwField(d, [["titre"], ["intitule"], ["devoir"], ["aFaire", "devoir"], ["matiere", "aFaire", "devoir"], ["contenu"]])
+                        let matiere = J.dict(d["matiere"]) ?? [:]
+                        let subject = J.str(matiere, "libelle").isEmpty ? J.str(matiere, "nom") : J.str(matiere, "libelle")
+                        let done = hwDone(d)
+                        items.append(["id": id, "label": [date, title.isEmpty ? "Devoir" : title, subject].filter { !$0.isEmpty }.joined(separator: " · "), "done": done])
+                    }
+                }
+            }
+            edHomeworkItems = items
+        } catch { /* picker falls back to the manual id field */ }
+    }
+
+    private func hwDig(_ d: [String: Any], _ path: [String]) -> Any? {
+        var cur: Any? = d
+        for k in path {
+            guard let dict = cur as? [String: Any] else { return nil }
+            cur = dict[k]
+        }
+        return cur
+    }
+
+    private func hwField(_ d: [String: Any], _ paths: [[String]]) -> String {
+        for p in paths {
+            guard let v = hwDig(d, p) else { continue }
+            if v is Bool || v is Int || v is Double {
+                let n = (v as? NSNumber)?.intValue ?? 0
+                if n != 0 { return String(describing: v) }
+                continue
+            }
+            let s = String(describing: v)
+            if !s.isEmpty && s != "nil" { return s }
+        }
+        return ""
+    }
+
+    private func hwDone(_ d: [String: Any]) -> Bool {
+        for p in [["fait"], ["effectue"], ["aFaire", "fait"], ["aFaire", "effectue"]] {
+            guard let v = hwDig(d, p) else { continue }
+            if let b = v as? Bool { if b { return true } }
+            else if let n = (v as? NSNumber)?.intValue, n != 0 { return true }
+            else if let s = v as? String, s.lowercased() == "true" { return true }
+        }
+        return false
     }
 
     // MARK: - Field codecs (mirror the web collectFields formats)
@@ -1286,6 +1370,11 @@ struct TaskEditorView: View {
             if let rec = recurrenceObject() { ad["recurrence"] = rec }
             else { ad.removeValue(forKey: "recurrence") }
         }
+        // ED devoir sync is strictly opt-in (web rule: additional_data.ed_sync)
+        if isSchoolTask {
+            if edSync && !homeworksId.isEmpty { ad["ed_sync"] = true }
+            else { ad.removeValue(forKey: "ed_sync") }
+        }
         guard !ad.isEmpty,
               let data = try? JSONSerialization.data(withJSONObject: ad),
               let s = String(data: data, encoding: .utf8) else { return "" }
@@ -1304,6 +1393,7 @@ struct TaskEditorView: View {
             "after_class": afterClass ? 1 : 0,
             "remind": reminderMode == "none" ? 0 : 1,
             "scope": scope,
+            "daypart": daypart.isEmpty ? NSNull() : daypart,
             "subject_id": subjectId,
             "chapter_id": chapterId,
             "chapter_part_id": chapterPartId,

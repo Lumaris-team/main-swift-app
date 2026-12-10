@@ -473,7 +473,8 @@ struct ChapterDetailView: View {
     @State private var exportOpen = false
     @State private var sessionCount = 0
     @State private var pointsTotal = 0
-    @State private var attFiles: [String: [String: Any]] = [:] // nodeId -> {name,size,path}
+    @State private var attFiles: [String: [String: Any]] = [:] // nodeId -> {name,size,path,source,remote_path}
+    @State private var attShareURL: URL? = nil
 
     private var courseDaysEmpty: Bool {
         WorkspaceStore.courseDays(of: chapter).isEmpty
@@ -875,9 +876,17 @@ struct ChapterDetailView: View {
             .sheet(isPresented: $exportOpen) {
                 ChapterExportSheet(store: store, chapter: chapter)
             }
+            .sheet(item: Binding(
+                get: { attShareURL.map { AttShareItem(url: $0) } },
+                set: { attShareURL = $0?.url }
+            )) { item in
+                ActivityView(activityItems: [item.url])
+            }
         }
         .frostedSheet()
     }
+
+    private struct AttShareItem: Identifiable { let id = UUID(); let url: URL }
 
     // MARK: - Dashboard panels (mirrors chapterDashboardHTML)
 
@@ -1191,8 +1200,16 @@ struct ChapterDetailView: View {
                                 Image(systemName: "paperclip")
                                     .foregroundStyle(AppTheme.uiAccent)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(J.str(meta ?? [:], "name").isEmpty ? id : J.str(meta ?? [:], "name"))
-                                        .font(.subheadline.weight(.medium)).lineLimit(1)
+                                    HStack(spacing: 6) {
+                                        Text(J.str(meta ?? [:], "name").isEmpty ? id : J.str(meta ?? [:], "name"))
+                                            .font(.subheadline.weight(.medium)).lineLimit(1)
+                                        if J.str(meta ?? [:], "source") == "ed" {
+                                            Text("ED").font(.system(size: 9, weight: .bold))
+                                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                                .background(AppTheme.uiAccent.opacity(0.15), in: Capsule())
+                                                .foregroundStyle(AppTheme.uiAccent)
+                                        }
+                                    }
                                     Text(fmtAttSize(J.int(meta ?? [:], "size")))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
@@ -1228,7 +1245,24 @@ struct ChapterDetailView: View {
     private func openAttachment(_ id: String) {
         Task {
             do {
-                let meta = attFiles[id] ?? [:]
+                var meta = attFiles[id] ?? [:]
+                if meta.isEmpty,
+                   let rows = try? await store.api.storageFilesLookup([id]), let f = rows.first {
+                    meta = f
+                }
+                // ED files (cloud / espace de travail): id = UNC path, the
+                // worker streams the bytes — save to a temp file and share.
+                if J.str(meta, "source") == "ed" {
+                    var remote = J.str(meta, "remote_path")
+                    if remote.isEmpty { remote = id }
+                    guard !remote.isEmpty else { return }
+                    let (data, name) = try await store.api.edFileDownload(remote: remote)
+                    let tmp = FileManager.default.temporaryDirectory
+                        .appendingPathComponent(name.isEmpty ? "fichier" : name)
+                    try data.write(to: tmp, options: .atomic)
+                    await MainActor.run { attShareURL = tmp }
+                    return
+                }
                 var path = J.str(meta, "path")
                 if path.isEmpty {
                     // Fallback: lookup again in case metadata hasn't loaded.

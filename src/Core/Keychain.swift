@@ -15,6 +15,9 @@ enum Keychain {
         SecItemDelete(query as CFDictionary)
         var item = query
         item[kSecValueData as String] = data
+        // AfterFirstUnlock : la session doit rester lisible par les tâches
+        // BGAppRefresh (sync 1h/7h) même écran verrouillé.
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         SecItemAdd(item as CFDictionary, nil)
     }
 
