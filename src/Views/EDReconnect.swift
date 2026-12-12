@@ -77,15 +77,29 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         return URLSession(configuration: cfg)
     }
 
-    private func edGET(_ url: String, token: String? = nil) async throws -> [String: Any] {
+    private func edGET(_ url: String, token: String? = nil) async throws -> (json: [String: Any], response: HTTPURLResponse?) {
         var req = URLRequest(url: URL(string: url)!)
         req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         req.setValue(edUA, forHTTPHeaderField: "User-Agent")
         req.setValue("https://www.ecoledirecte.com/", forHTTPHeaderField: "Referer")
         req.setValue("https://www.ecoledirecte.com", forHTTPHeaderField: "Origin")
         if let token { req.setValue(token, forHTTPHeaderField: "X-Token") }
-        let (data, _) = try await edSession().data(for: req)
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let (data, response) = try await edSession().data(for: req)
+        harvestSetCookies(response as? HTTPURLResponse, url: url)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return (json, response as? HTTPURLResponse)
+    }
+
+    // Le jar peut ignorer des Set-Cookie exotiques — on réinjecte tout ce que
+    // HTTPCookie sait parser depuis les en-têtes bruts (miroir du worker qui
+    // garde les en-têtes tels quels).
+    private func harvestSetCookies(_ response: HTTPURLResponse?, url: String) {
+        guard let response, let u = URL(string: url) else { return }
+        for header in setCookieHeaders(response) {
+            for cookie in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: u) {
+                edCookieStore.setCookie(cookie)
+            }
+        }
     }
 
     private func edFormPOST(_ url: String, token: String?, formFields: [(String, String)], extraHeaders: [String: String] = [:]) async throws -> [String: Any] {
@@ -114,6 +128,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             "\($0.0)=\(($0.1).addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
         }.joined(separator: "&").data(using: .utf8)
         let (data, response) = try await edSession().data(for: req)
+        harvestSetCookies(response as? HTTPURLResponse, url: url)
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         let xToken = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-token") ?? ""
         return EDHTTPResult(json: json, xToken: xToken)
@@ -155,13 +170,72 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     }
 
     // Miroir de fetchGtk() dans informations.ts : GET login.awp?gtk=1 puis
-    // lecture des cookies déposés (HTTPCookieStorage ≈ getSetCookie côté worker).
+    // lecture des cookies déposés. Le worker lit les en-têtes Set-Cookie en
+    // brut — on fait pareil ici : HTTPCookieStorage peut ignorer le cookie
+    // (attributs exotiques), donc on le parse et l'injecte manuellement.
     private func fetchGtk(ED: String, V: String) async throws -> (gtk: String, cookies: [String]) {
-        _ = try? await edGET("\(ED)/login.awp?gtk=1&v=\(V)")
+        let res = try await edGET("\(ED)/login.awp?gtk=1&v=\(V)")
+        _ = res.json
+        if gtkCookie() == nil, let raw = res.response {
+            for header in setCookieHeaders(raw) {
+                if let gtk = cookieValue("GTK", in: header) {
+                    injectCookie(name: "GTK", value: gtk, from: header)
+                    break
+                }
+            }
+        }
         guard let gtk = gtkCookie(), !gtk.isEmpty else {
             throw APIClient.APIError.workerError("Connexion à ÉcoleDirecte impossible — réessaie dans un instant.")
         }
         return (gtk, allEDCookies())
+    }
+
+    // Tous les en-têtes Set-Cookie — allHeaderFields peut les fusionner en
+    // une seule string ou un tableau selon la version d'iOS.
+    private func setCookieHeaders(_ response: HTTPURLResponse) -> [String] {
+        let v = response.allHeaderFields["Set-Cookie"]
+        if let arr = v as? [String] { return arr }
+        if let s = v as? String { return [s] }
+        return []
+    }
+
+    private func cookieValue(_ name: String, in setCookie: String) -> String? {
+        // « NAME=value » en début d'en-tête ou après « ; » / « , » — les
+        // en-têtes Set-Cookie fusionnés collent les paires par des virgules.
+        let pattern = "(?:^|[;,]\\s*)\(NSRegularExpression.escapedPattern(for: name))=([^;,\\s]+)"
+        guard let re = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+              let m = re.firstMatch(in: setCookie, range: NSRange(setCookie.startIndex..., in: setCookie)),
+              let r = Range(m.range(at: 1), in: setCookie) else { return nil }
+        return String(setCookie[r])
+    }
+
+    private func injectCookie(name: String, value: String, from setCookie: String) {
+        var props: [HTTPCookiePropertyKey: Any] = [
+            .name: name,
+            .value: value,
+            .path: cookieAttr("Path", in: setCookie) ?? "/",
+            .domain: cookieAttr("Domain", in: setCookie) ?? ".ecoledirecte.com",
+        ]
+        if let exp = cookieAttr("Expires", in: setCookie) {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+            if let d = f.date(from: exp) { props[.expires] = d }
+        }
+        if setCookie.range(of: "Secure", options: .caseInsensitive) != nil { props[.secure] = "TRUE" }
+        if let cookie = HTTPCookie(properties: props) {
+            edCookieStore.setCookie(cookie)
+        }
+    }
+
+    private func cookieAttr(_ name: String, in setCookie: String) -> String? {
+        for part in setCookie.split(separator: ";").dropFirst() {
+            let kv = part.split(separator: "=", maxSplits: 1)
+            if kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(name) == .orderedSame {
+                return kv[1].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
     }
 
     // Miroir de edLogin() : POST login.awp avec data={identifiant,motdepasse,
