@@ -185,30 +185,53 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     // brut — on fait pareil ici : HTTPCookieStorage peut ignorer le cookie
     // (attributs exotiques), donc on le parse et l'injecte manuellement.
     private func fetchGtk(ED: String, V: String) async throws -> (gtk: String, cookies: [String]) {
-        let res = try await edGET("\(ED)/login.awp?gtk=1&v=\(V)")
-        _ = res.json
-        if gtkCookie() == nil, let raw = res.response {
-            for header in setCookieHeaders(raw) {
-                if let gtk = cookieValue("GTK", in: header) {
-                    injectCookie(name: "GTK", value: gtk, from: header)
-                    break
+        // ED dépose parfois un cookie anti-bot (httponly, nom opaque) AVANT
+        // le GTK : la 2e requête, cookie anti-bot renvoyé, peut être celle
+        // qui donne GTK. On tente donc jusqu'à 2 fois en gardant le jar.
+        var lastHeaders: [String] = []
+        var lastStatus = 0
+        for attempt in 0..<2 {
+            let res = try await edGET("\(ED)/login.awp?gtk=1&v=\(V)")
+            _ = res.json
+            lastHeaders = res.response.map { setCookieHeaders($0) } ?? []
+            lastStatus = res.response?.statusCode ?? 0
+            if gtkCookie() == nil {
+                for header in lastHeaders {
+                    if let gtk = cookieValue("GTK", in: header) {
+                        injectCookie(name: "GTK", value: gtk, from: header)
+                        break
+                    }
                 }
+            }
+            if gtkCookie() != nil { break }
+            if attempt == 0 {
+                try? await Task.sleep(nanoseconds: 400_000_000)
             }
         }
         guard let gtk = gtkCookie(), !gtk.isEmpty else {
-            // Remonter la vraie réponse ED au lieu du message générique :
-            // code HTTP + extrait du corps (le corps est vide par design —
-            // le GTK voyage dans Set-Cookie) + trace des en-têtes cookie.
-            let status = res.response?.statusCode ?? 0
-            let sc = res.response.map { setCookieHeaders($0) } ?? []
-            let cookieTrace = sc.isEmpty
+            // Remonter la vraie réponse ED : code HTTP + noms des cookies
+            // reçus (jamais les valeurs) — le nom du cookie anti-bot
+            // dira si ED a servi une page de blocage.
+            let attrNames: Set<String> = ["path", "domain", "expires", "max-age", "secure", "samesite", "httponly"]
+            var names: [String] = []
+            for header in lastHeaders {
+                // Paires « NOM=valeur » aux frontières (, ou ;) — filtre les
+                // attributs (Path=, Domain=…) pour ne garder que les cookies.
+                let re = try? NSRegularExpression(pattern: "(?:^|[;,]\\s*)([A-Za-z0-9_\\-]{2,})=")
+                let ns = header as NSString
+                re?.enumerateMatches(in: header, range: NSRange(location: 0, length: ns.length)) { m, _, _ in
+                    guard let m, let r = Range(m.range(at: 1), in: header) else { return }
+                    let n = String(header[r])
+                    if !attrNames.contains(n.lowercased()) && !names.contains(n) {
+                        names.append(n.count > 24 ? String(n.prefix(24)) + "…" : n)
+                    }
+                }
+            }
+            let cookieTrace = lastHeaders.isEmpty
                 ? "aucun en-tête Set-Cookie reçu"
-                : "\(sc.count) en-tête(s) Set-Cookie reçu(s) mais GTK absent du jar"
-            var detail = res.body.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-            if detail.count > 160 { detail = String(detail.prefix(160)) + "…" }
-            let msg = detail.isEmpty ? "corps vide (normal — le GTK est un cookie)" : detail
+                : "\(lastHeaders.count) en-tête(s) Set-Cookie reçu(s) mais GTK absent — cookies : \(names.joined(separator: ", "))"
             throw APIClient.APIError.workerError(
-                "ÉcoleDirecte n'a pas fourni de session (HTTP \(status), \(cookieTrace)) : \(msg)")
+                "ÉcoleDirecte n'a pas fourni de session (HTTP \(lastStatus), \(cookieTrace))")
         }
         return (gtk, allEDCookies())
     }
