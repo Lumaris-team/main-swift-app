@@ -878,17 +878,54 @@ struct ImportLessonSheet: View {
             }
             // Visuels à chaque import texte : carte mentale + schéma en mode
             // actualisation — en arrière-plan pour ne pas bloquer la fermeture.
+            // À la toute fin du processus : génération automatique du cours
+            // s'il n'existe pas encore (jamais de régénération auto).
             if mergedField != nil {
                 let lid = lessonId
-                Task { _ = try? await store.api.learning("chapter-visuals", [
-                    "lesson_id": lid, "update": true,
-                ]) }
+                Task {
+                    _ = try? await store.api.learning("chapter-visuals", [
+                        "lesson_id": lid, "update": true,
+                    ])
+                    let hasCourse = await chapterHasCourse()
+                    if !hasCourse {
+                        await generateCourseInBackground(lessonId: lid)
+                    }
+                }
             }
             await store.loadAll()
             onDone()
             dismiss()
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Le chapitre a-t-il déjà un cours généré ? La clé "generated" du body
+    /// JSON couvre le nouveau format ; course-status (job « course » terminé)
+    /// couvre l'ancien format où le cours était mélangé aux jours datés.
+    private func chapterHasCourse() async -> Bool {
+        let raw = J.str(chapter, "body")
+        if !raw.isEmpty,
+           let data = raw.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let gen = obj["generated"] as? String,
+           !gen.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        let lid = J.int(chapter, "lesson_id")
+        guard lid > 0,
+              let st = try? await store.api.learning("course-status", ["lesson_id": lid]),
+              let job = st["job"] as? [String: Any] else { return false }
+        return (job["status"] as? String) == "done"
+    }
+
+    /// course-plan → course-section × N en arrière-plan (même flux que le
+    /// bouton « Générer le cours » de la fiche chapitre, sans UI de suivi).
+    private func generateCourseInBackground(lessonId: Int) async {
+        guard let plan = try? await store.api.learning("course-plan", ["lesson_id": lessonId]),
+              let jobId = J.int(plan, "job_id"), jobId > 0 else { return }
+        for i in 0..<J.array(plan["outline"]).count {
+            _ = try? await store.api.learning("course-section", ["job_id": jobId, "index": i])
         }
     }
 
