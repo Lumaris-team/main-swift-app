@@ -63,18 +63,25 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         var xToken: String
     }
 
-    // Jar de cookies dédié au flux ED — équivalent du tableau `cookies[]`
-    // que le worker construit depuis les Set-Cookie. Privé (pas .shared) :
-    // pas de cookies périmés d'autres sessions, et URLSession les attache
-    // automatiquement comme le header Cookie explicite du worker.
-    private let edCookieStore = HTTPCookieStorage()
+    // Jar de cookies maison — équivalent du tableau `cookies[]` que le
+    // worker construit depuis les Set-Cookie bruts. HTTPCookieStorage
+    // ignorait silencieusement le GTK (en-têtes fusionnés / attributs
+    // exotiques) : on parse nous-mêmes et on envoie le header Cookie
+    // explicitement sur chaque requête.
+    private var edJar: [String: String] = [:]
 
     private func edSession() -> URLSession {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.httpCookieStorage = edCookieStore
-        cfg.httpShouldSetCookies = true
+        // Pas de stockage automatique : toutes les cookies ED passent par
+        // edJar + header Cookie explicite (rien d'autre ne doit fuiter).
+        cfg.httpCookieStorage = nil
+        cfg.httpShouldSetCookies = false
         cfg.timeoutIntervalForRequest = 30
         return URLSession(configuration: cfg)
+    }
+
+    private func cookieHeader() -> String {
+        edJar.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
     }
 
     private func edGET(_ url: String, token: String? = nil) async throws -> (json: [String: Any], response: HTTPURLResponse?, body: String) {
@@ -84,23 +91,45 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         req.setValue("https://www.ecoledirecte.com/", forHTTPHeaderField: "Referer")
         req.setValue("https://www.ecoledirecte.com", forHTTPHeaderField: "Origin")
         if let token { req.setValue(token, forHTTPHeaderField: "X-Token") }
+        let cookie = cookieHeader()
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
         let (data, response) = try await edSession().data(for: req)
-        harvestSetCookies(response as? HTTPURLResponse, url: url)
+        harvestSetCookies(response as? HTTPURLResponse)
         let body = String(data: data.prefix(600), encoding: .utf8) ?? ""
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         return (json, response as? HTTPURLResponse, body)
     }
 
-    // Le jar peut ignorer des Set-Cookie exotiques — on réinjecte tout ce que
-    // HTTPCookie sait parser depuis les en-têtes bruts (miroir du worker qui
-    // garde les en-têtes tels quels).
-    private func harvestSetCookies(_ response: HTTPURLResponse?, url: String) {
-        guard let response, let u = URL(string: url) else { return }
+    // Parse les paires « NOM=valeur » des en-têtes Set-Cookie bruts et les
+    // verse dans edJar. Les en-têtes peuvent être fusionnés en une seule
+    // string (« c1…; Path=/, c2…; HttpOnly ») : une nouvelle paire commence
+    // après « , » — les attributs suivent « ; » et ne matchent pas. Les
+    // virgules dans Expires (« Wed, 21 Oct… ») sont sans danger : pas de
+    // « NOM= » juste après.
+    private func harvestSetCookies(_ response: HTTPURLResponse?) {
+        guard let response else { return }
         for header in setCookieHeaders(response) {
-            for cookie in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: u) {
-                edCookieStore.setCookie(cookie)
+            for (name, value) in cookiePairs(in: header) {
+                if value.isEmpty { edJar.removeValue(forKey: name) }
+                else { edJar[name] = value }
             }
         }
+    }
+
+    private func cookiePairs(in header: String) -> [(String, String)] {
+        let attrNames: Set<String> = ["path", "domain", "expires", "max-age", "secure", "httponly", "samesite", "partitioned", "priority"]
+        guard let re = try? NSRegularExpression(pattern: "(?:^|,\\s*)([A-Za-z0-9_\\-]+)=([^;,]*)") else { return [] }
+        let ns = header as NSString
+        var out: [(String, String)] = []
+        re.enumerateMatches(in: header, range: NSRange(location: 0, length: ns.length)) { m, _, _ in
+            guard let m,
+                  let nr = Range(m.range(at: 1), in: header),
+                  let vr = Range(m.range(at: 2), in: header) else { return }
+            let name = String(header[nr])
+            let value = String(header[vr]).trimmingCharacters(in: .whitespaces)
+            if !attrNames.contains(name.lowercased()) { out.append((name, value)) }
+        }
+        return out
     }
 
     private func edFormPOST(_ url: String, token: String?, formFields: [(String, String)], extraHeaders: [String: String] = [:]) async throws -> [String: Any] {
@@ -122,6 +151,8 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         req.setValue(edUA, forHTTPHeaderField: "User-Agent")
         if let token { req.setValue(token, forHTTPHeaderField: "X-Token") }
         for (k, v) in extraHeaders { req.setValue(v, forHTTPHeaderField: k) }
+        let cookie = cookieHeader()
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
         // urlQueryAllowed keeps & = + unescaped — strip them so JSON payloads
         // (passwords, choices) survive form encoding intact.
         let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+"))
@@ -129,7 +160,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             "\($0.0)=\(($0.1).addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
         }.joined(separator: "&").data(using: .utf8)
         let (data, response) = try await edSession().data(for: req)
-        harvestSetCookies(response as? HTTPURLResponse, url: url)
+        harvestSetCookies(response as? HTTPURLResponse)
         let http = response as? HTTPURLResponse
         // ED répond parfois 4xx/5xx avec un corps JSON porteur du vrai message
         // (ex. 403 « Accès refusé », page anti-bot) — le remonter tel quel
@@ -146,25 +177,12 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     }
 
     private func gtkCookie() -> String? {
-        for host in ["https://www.ecoledirecte.com", "https://api.ecoledirecte.com", "https://ecoledirecte.com"] {
-            guard let url = URL(string: host),
-                  let cookies = edCookieStore.cookies(for: url) else { continue }
-            if let gtk = cookies.first(where: { $0.name == "GTK" })?.value, !gtk.isEmpty { return gtk }
-        }
-        return nil
+        guard let gtk = edJar["GTK"], !gtk.isEmpty else { return nil }
+        return gtk
     }
 
     private func allEDCookies() -> [String] {
-        var seen = Set<String>(); var out: [String] = []
-        for host in ["https://www.ecoledirecte.com", "https://api.ecoledirecte.com", "https://ecoledirecte.com"] {
-            guard let url = URL(string: host),
-                  let cookies = edCookieStore.cookies(for: url) else { continue }
-            for c in cookies {
-                let pair = "\(c.name)=\(c.value)"
-                if !seen.contains(pair) { seen.insert(pair); out.append(pair) }
-            }
-        }
-        return out
+        edJar.map { "\($0.key)=\($0.value)" }
     }
 
     private func b64encode(_ s: String) -> String {
@@ -181,9 +199,8 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     }
 
     // Miroir de fetchGtk() dans informations.ts : GET login.awp?gtk=1 puis
-    // lecture des cookies déposés. Le worker lit les en-têtes Set-Cookie en
-    // brut — on fait pareil ici : HTTPCookieStorage peut ignorer le cookie
-    // (attributs exotiques), donc on le parse et l'injecte manuellement.
+    // lecture des cookies déposés. Comme le worker, on lit les en-têtes
+    // Set-Cookie en brut — edGET les verse déjà dans edJar.
     private func fetchGtk(ED: String, V: String) async throws -> (gtk: String, cookies: [String]) {
         // ED dépose parfois un cookie anti-bot (httponly, nom opaque) AVANT
         // le GTK : la 2e requête, cookie anti-bot renvoyé, peut être celle
@@ -195,14 +212,6 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             _ = res.json
             lastHeaders = res.response.map { setCookieHeaders($0) } ?? []
             lastStatus = res.response?.statusCode ?? 0
-            if gtkCookie() == nil {
-                for header in lastHeaders {
-                    if let gtk = cookieValue("GTK", in: header) {
-                        injectCookie(name: "GTK", value: gtk, from: header)
-                        break
-                    }
-                }
-            }
             if gtkCookie() != nil { break }
             if attempt == 0 {
                 try? await Task.sleep(nanoseconds: 400_000_000)
@@ -253,57 +262,6 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         return out
     }
 
-    private func cookieValue(_ name: String, in setCookie: String) -> String? {
-        // « NAME=value » en début d'en-tête ou après « ; » / « , » — les
-        // en-têtes Set-Cookie fusionnés collent les paires par des virgules.
-        let pattern = "(?:^|[;,]\\s*)\(NSRegularExpression.escapedPattern(for: name))=([^;,\\s]+)"
-        guard let re = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
-              let m = re.firstMatch(in: setCookie, range: NSRange(setCookie.startIndex..., in: setCookie)),
-              let r = Range(m.range(at: 1), in: setCookie) else { return nil }
-        return String(setCookie[r])
-    }
-
-    private func injectCookie(name: String, value: String, from setCookie: String) {
-        // Le domaine doit commencer par « . » : sans lui, HTTPCookie le
-        // traite comme host-only et cookies(for: api.ecoledirecte.com) ne
-        // le retrouve jamais — GTK « absent du jar » alors qu'il est là.
-        var domain = cookieAttr("Domain", in: setCookie) ?? ".ecoledirecte.com"
-        if !domain.hasPrefix(".") { domain = "." + domain }
-        var props: [HTTPCookiePropertyKey: Any] = [
-            .name: name,
-            .value: value,
-            .path: cookieAttr("Path", in: setCookie) ?? "/",
-            .domain: domain,
-        ]
-        if let exp = cookieAttr("Expires", in: setCookie) {
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "en_US_POSIX")
-            f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-            if let d = f.date(from: exp) { props[.expires] = d }
-        }
-        if setCookie.range(of: "Secure", options: .caseInsensitive) != nil { props[.secure] = "TRUE" }
-        if let cookie = HTTPCookie(properties: props) {
-            edCookieStore.setCookie(cookie)
-        }
-    }
-
-    private func cookieAttr(_ name: String, in setCookie: String) -> String? {
-        for part in setCookie.split(separator: ";").dropFirst() {
-            let kv = part.split(separator: "=", maxSplits: 1)
-            if kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(name) == .orderedSame {
-                var v = kv[1].trimmingCharacters(in: .whitespaces)
-                // En-têtes Set-Cookie fusionnés : « domain=x.com, AUTRE=y » —
-                // couper avant le prochain « , NOM= » sans toucher aux dates
-                // « Sat, 12 Dec … » (pas de « = » après le nom de mois).
-                if let r = v.range(of: ",\\s*[A-Za-z0-9_!#$%&'*+\\-.^`|~]+=", options: .regularExpression) {
-                    v = String(v[..<r.lowerBound])
-                }
-                return v
-            }
-        }
-        return nil
-    }
-
     // Miroir de edLogin() : POST login.awp avec data={identifiant,motdepasse,
     // isRelogin:false,uuid[,fa]} + X-Gtk + Cookie explicites ; token = header
     // « x-token » sinon json.token (comme tokenFromHeader côté worker).
@@ -317,8 +275,8 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         if let fa { data["fa"] = fa }
         let jsonData = try JSONSerialization.data(withJSONObject: data)
         let jsonStr = String(data: jsonData, encoding: .utf8) ?? "{}"
-        // Cookie header = auto-attached depuis edCookieStore (jar privé) —
-        // équivalent du `Cookie: cookies.join("; ")` explicite du worker.
+        // Cookie header = edJar → « Cookie: … » explicite via edPost —
+        // équivalent du `Cookie: cookies.join("; ")` du worker.
         let res = try await edPost("\(ED)/login.awp?v=\(V)", token: nil,
                                    formFields: [("data", jsonStr)],
                                    extraHeaders: ["X-Gtk": gtk])
@@ -336,7 +294,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         do {
             // Jar propre à chaque tentative — comme le worker qui repart
             // d'un fetchGtk frais (pas de cookies d'un essai précédent).
-            edCookieStore.removeCookies(since: .distantPast)
+            edJar.removeAll()
             status = "Récupération du GTK…"
             var gtkRes = try await fetchGtk(ED: ED, V: V)
 

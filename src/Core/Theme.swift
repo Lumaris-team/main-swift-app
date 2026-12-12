@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Theme mirrored from the web dashboard customization
 /// (GET /api/settings/customization → background_* fields).
-/// Same gradient stops as the website: c1 0% → c3 50% → c2 100%.
+/// Same gradient stops as the website: c1 0% → c2 50% → c3 100%.
 struct AppTheme {
     /// Site UI palette — workspace style.css :root (fixed values, like the web)
     static let uiAccent = Color(red: 0.549, green: 0.925, blue: 1.0)    // #8cecff
@@ -92,7 +92,7 @@ struct AppTheme {
         if let solid = solidColor {
             solid.ignoresSafeArea()
         } else {
-            let stops: [Color] = [c1, c3, c2]
+            let stops: [Color] = [c1, c2, c3]
             if gradientStyle == "radial" {
                 RadialGradient(colors: stops, center: .center, startRadius: 0, endRadius: 460)
                     .ignoresSafeArea()
