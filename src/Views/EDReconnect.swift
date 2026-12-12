@@ -77,7 +77,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         return URLSession(configuration: cfg)
     }
 
-    private func edGET(_ url: String, token: String? = nil) async throws -> (json: [String: Any], response: HTTPURLResponse?) {
+    private func edGET(_ url: String, token: String? = nil) async throws -> (json: [String: Any], response: HTTPURLResponse?, body: String) {
         var req = URLRequest(url: URL(string: url)!)
         req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         req.setValue(edUA, forHTTPHeaderField: "User-Agent")
@@ -86,8 +86,9 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         if let token { req.setValue(token, forHTTPHeaderField: "X-Token") }
         let (data, response) = try await edSession().data(for: req)
         harvestSetCookies(response as? HTTPURLResponse, url: url)
+        let body = String(data: data.prefix(600), encoding: .utf8) ?? ""
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        return (json, response as? HTTPURLResponse)
+        return (json, response as? HTTPURLResponse, body)
     }
 
     // Le jar peut ignorer des Set-Cookie exotiques — on réinjecte tout ce que
@@ -129,8 +130,18 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         }.joined(separator: "&").data(using: .utf8)
         let (data, response) = try await edSession().data(for: req)
         harvestSetCookies(response as? HTTPURLResponse, url: url)
+        let http = response as? HTTPURLResponse
+        // ED répond parfois 4xx/5xx avec un corps JSON porteur du vrai message
+        // (ex. 403 « Accès refusé », page anti-bot) — le remonter tel quel
+        // plutôt qu'un json vide qui fera échouer plus loin sans explication.
+        if let http, http.statusCode >= 400 {
+            let snippet = String(data: data.prefix(300), encoding: .utf8)?
+                .replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) ?? ""
+            throw APIClient.APIError.workerError(
+                "ÉcoleDirecte a répondu HTTP \(http.statusCode)\(snippet.isEmpty ? "" : " : \(snippet)")")
+        }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        let xToken = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-token") ?? ""
+        let xToken = http?.value(forHTTPHeaderField: "x-token") ?? ""
         return EDHTTPResult(json: json, xToken: xToken)
     }
 
@@ -185,18 +196,38 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             }
         }
         guard let gtk = gtkCookie(), !gtk.isEmpty else {
-            throw APIClient.APIError.workerError("Connexion à ÉcoleDirecte impossible — réessaie dans un instant.")
+            // Remonter la vraie réponse ED au lieu du message générique :
+            // code HTTP + extrait du corps (le corps est vide par design —
+            // le GTK voyage dans Set-Cookie) + trace des en-têtes cookie.
+            let status = res.response?.statusCode ?? 0
+            let sc = res.response.map { setCookieHeaders($0) } ?? []
+            let cookieTrace = sc.isEmpty
+                ? "aucun en-tête Set-Cookie reçu"
+                : "\(sc.count) en-tête(s) Set-Cookie reçu(s) mais GTK absent du jar"
+            var detail = res.body.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+            if detail.count > 160 { detail = String(detail.prefix(160)) + "…" }
+            let msg = detail.isEmpty ? "corps vide (normal — le GTK est un cookie)" : detail
+            throw APIClient.APIError.workerError(
+                "ÉcoleDirecte n'a pas fourni de session (HTTP \(status), \(cookieTrace)) : \(msg)")
         }
         return (gtk, allEDCookies())
     }
 
     // Tous les en-têtes Set-Cookie — allHeaderFields peut les fusionner en
-    // une seule string ou un tableau selon la version d'iOS.
+    // une seule string ou un tableau selon la version d'iOS. La clé peut
+    // arriver en minuscules (« set-cookie ») : comparaison insensible à la
+    // casse, value(forHTTPHeaderField:) en secours (insensible aussi).
     private func setCookieHeaders(_ response: HTTPURLResponse) -> [String] {
-        let v = response.allHeaderFields["Set-Cookie"]
-        if let arr = v as? [String] { return arr }
-        if let s = v as? String { return [s] }
-        return []
+        var out: [String] = []
+        for (k, v) in response.allHeaderFields {
+            guard let key = k as? String, key.caseInsensitiveCompare("set-cookie") == .orderedSame else { continue }
+            if let arr = v as? [String] { out.append(contentsOf: arr) }
+            else if let s = v as? String { out.append(s) }
+        }
+        if out.isEmpty, let merged = response.value(forHTTPHeaderField: "Set-Cookie") {
+            out.append(merged)
+        }
+        return out
     }
 
     private func cookieValue(_ name: String, in setCookie: String) -> String? {
@@ -232,7 +263,14 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         for part in setCookie.split(separator: ";").dropFirst() {
             let kv = part.split(separator: "=", maxSplits: 1)
             if kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(name) == .orderedSame {
-                return kv[1].trimmingCharacters(in: .whitespaces)
+                var v = kv[1].trimmingCharacters(in: .whitespaces)
+                // En-têtes Set-Cookie fusionnés : « domain=x.com, AUTRE=y » —
+                // couper avant le prochain « , NOM= » sans toucher aux dates
+                // « Sat, 12 Dec … » (pas de « = » après le nom de mois).
+                if let r = v.range(of: ",\\s*[A-Za-z0-9_!#$%&'*+\\-.^`|~]+=", options: .regularExpression) {
+                    v = String(v[..<r.lowerBound])
+                }
+                return v
             }
         }
         return nil
