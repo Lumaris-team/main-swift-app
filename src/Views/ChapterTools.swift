@@ -473,7 +473,7 @@ struct CourseReaderView: View {
                     } else {
                         ForEach(Array(entries.enumerated()), id: \.offset) { _, e in
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(e.day == "legacy" ? "Date inconnue" : e.day)
+                                Text(e.day == "legacy" ? "Date inconnue" : (e.day == "generated" ? "Cours généré" : e.day))
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(AppTheme.uiAccent)
                                 MarkdownText(text: e.content, accent: AppTheme.uiAccent, font: .callout)
@@ -875,6 +875,14 @@ struct ImportLessonSheet: View {
                 _ = try? await store.api.learning("flashcards", [
                     "lesson_id": lessonId, "append": true,
                 ])
+            }
+            // Visuels à chaque import texte : carte mentale + schéma en mode
+            // actualisation — en arrière-plan pour ne pas bloquer la fermeture.
+            if mergedField != nil {
+                let lid = lessonId
+                Task { _ = try? await store.api.learning("chapter-visuals", [
+                    "lesson_id": lid, "update": true,
+                ]) }
             }
             await store.loadAll()
             onDone()

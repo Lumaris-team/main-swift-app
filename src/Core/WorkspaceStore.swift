@@ -186,7 +186,8 @@ final class WorkspaceStore: ObservableObject {
         if let data = raw.data(using: .utf8) { parsed = try? JSONSerialization.jsonObject(with: data) }
         if let dictionary = parsed as? [String: Any] {
             let hasDateKey = dictionary.keys.contains { isCourseDay($0) }
-            if hasDateKey || dictionary["legacy"] is String {
+            // "generated" = clé réservée au cours généré par l'IA.
+            if hasDateKey || dictionary["legacy"] is String || dictionary["generated"] is String {
                 var days = dictionary.compactMapValues { value -> String? in
                     if let text = value as? String { return text }
                     guard JSONSerialization.isValidJSONObject(value),
@@ -194,10 +195,11 @@ final class WorkspaceStore: ObservableObject {
                           let text = String(data: data, encoding: .utf8) else { return nil }
                     return text
                 }
-                days = days.filter { isCourseDay($0.key) || $0.key == "legacy" }
+                days = days.filter { isCourseDay($0.key) || $0.key == "legacy" || $0.key == "generated" }
                 return days.keys.sorted {
-                    if $0 == "legacy" { return false }
-                    if $1 == "legacy" { return true }
+                    let rank: (String) -> Int = { $0 == "generated" ? 0 : ($0 == "legacy" ? 2 : 1) }
+                    let ra = rank($0), rb = rank($1)
+                    if ra != rb { return ra < rb }
                     return $0 > $1
                 }.compactMap { key in
                     guard let content = days[key], !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
