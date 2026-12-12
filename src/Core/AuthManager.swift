@@ -19,6 +19,13 @@ final class AuthManager: ObservableObject {
     /// page's self-renewed credentials on reload).
     private(set) var seedId: String?
 
+    /// Persistent « rester connecté » session (30 days, sliding). Unlike the
+    /// single-use one-time token — shared with the web session and rotated
+    /// by whichever side renews first — this sessionId mints fresh JWT+OTT
+    /// pairs independently, so the app and the browser stop invalidating
+    /// each other's tokens.
+    private(set) var sessionId: String?
+
     init() {
         // Whatever side renews last writes both stores: the web view mirrors
         // Keychain so neither holder of the single-use token goes stale.
@@ -36,6 +43,7 @@ final class AuthManager: ObservableObject {
         username = user
         oneTimeToken = token
         seedId = Keychain.read("seedId")
+        sessionId = Keychain.read("sessionId")
         jwtExp = Date(timeIntervalSince1970: exp)
         jwt = Keychain.read("jwt")
         // JWT may be expired — APIClient will renew lazily on first call.
@@ -85,15 +93,23 @@ final class AuthManager: ObservableObject {
         self.seedId = UUID().uuidString
         persist(jwt: jwt, oneTimeToken: ott, username: username)
         await exchange() // get a fresh JWT + rotated one-time token
+        await ensurePersistentSession() // sessionId → renouvellements indépendants
         isAuthenticated = true
     }
 
     // MARK: - Exchange / renewal
 
     /// POST /api/auth/exchange { username, oneTimeToken } → fresh JWT.
+    /// La session persistante (session-resolve) est tentée en premier :
+    /// elle ne dépend pas de l'OTT, donc un renouvellement web ou un
+    /// changement d'IP ne peut plus déconnecter l'app.
     @discardableResult
     func exchange() async -> Bool {
-        guard let base = workerBase, let ott = oneTimeToken, let user = username else { return false }
+        guard let base = workerBase, let user = username else { return false }
+        if let sid = sessionId, await resolvePersistentSession(base: base, sessionId: sid) {
+            return true
+        }
+        guard let ott = oneTimeToken else { return false }
         var req = URLRequest(url: base.appendingPathComponent("api/auth/exchange"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -111,16 +127,85 @@ final class AuthManager: ObservableObject {
         jwt = newJWT
         oneTimeToken = newOTT
         persist(jwt: newJWT, oneTimeToken: newOTT, username: user)
+        // Premier échange réussi sans sessionId (compte existant) → on en
+        // crée une pour que les prochains renouvellements soient robustes.
+        await ensurePersistentSession()
+        return true
+    }
+
+    // MARK: - Persistent session (« rester connecté »)
+
+    /// POST /api/auth/remember { username, oneTimeToken } → { sessionId }.
+    /// Le one-time token prouve que les identifiants viennent d'être
+    /// vérifiés ; il n'est pas consommé par ce endpoint.
+    private func ensurePersistentSession() async {
+        guard sessionId == nil,
+              let base = workerBase,
+              let ott = oneTimeToken,
+              let user = username else { return }
+        var req = URLRequest(url: base.appendingPathComponent("api/auth/remember"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 15
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "username": user,
+            "oneTimeToken": ott,
+        ])
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["valid"] as? Bool == true,
+              let sid = json["sessionId"] as? String, !sid.isEmpty else { return }
+        sessionId = sid
+        Keychain.save("sessionId", sid)
+    }
+
+    /// POST /api/auth/session-resolve { sessionId } → fresh JWT + rotated OTT.
+    /// Fenêtre glissante de 30 jours — indépendante du flux OTT classique.
+    private func resolvePersistentSession(base: URL, sessionId sid: String) async -> Bool {
+        var req = URLRequest(url: base.appendingPathComponent("api/auth/session-resolve"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 15
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["sessionId": sid])
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["valid"] as? Bool == true,
+              let newJWT = json["jwt"] as? String,
+              let newOTT = json["oneTimeToken"] as? String,
+              let user = json["username"] as? String ?? username else {
+            // Session révoquée/expirée → on l'oublie et on retombe sur l'OTT.
+            self.sessionId = nil
+            Keychain.delete("sessionId")
+            return false
+        }
+        jwt = newJWT
+        oneTimeToken = newOTT
+        self.username = user
+        persist(jwt: newJWT, oneTimeToken: newOTT, username: user)
         return true
     }
 
     func signOut() {
+        // Révoque la session persistante côté worker (best-effort) —
+        // capturée avant l'effacement car workerBase dépend de username.
+        let base = workerBase
+        let sid = sessionId
         username = nil
         jwt = nil
         oneTimeToken = nil
         seedId = nil
+        sessionId = nil
         isAuthenticated = false
-        for key in ["jwt", "oneTimeToken", "username", "jwtExp", "seedId"] {
+        if let sid, let base {
+            var req = URLRequest(url: base.appendingPathComponent("api/auth/session-revoke"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["sessionId": sid])
+            Task { _ = try? await URLSession.shared.data(for: req) }
+        }
+        for key in ["jwt", "oneTimeToken", "username", "jwtExp", "seedId", "sessionId"] {
             Keychain.delete(key)
         }
         // The web workspace keeps its own copy of the session — wipe it too.

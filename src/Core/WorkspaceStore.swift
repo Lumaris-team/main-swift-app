@@ -34,9 +34,20 @@ final class WorkspaceStore: ObservableObject {
         if !s.isEmpty { subjects = s }
         let c = mirror.rows(database: "subjects_data", table: "chapters")
         if !c.isEmpty { chapters = c }
+        // customization est clé/valeur : une ligne par setting, `active` = valeur.
         let customization = mirror.rows(database: "settings", table: "customization")
-        if let row = customization.first, !row.isEmpty {
-            theme = AppTheme(settings: row)
+        var themeSettings: [String: Any] = [:]
+        for row in customization {
+            let key = J.str(row, "setting")
+            let value = J.str(row, "active")
+            if !key.isEmpty, !value.isEmpty { themeSettings[key] = value }
+        }
+        // Compat ancien dump wide-row (background_color_1…) : une seule ligne.
+        if themeSettings.isEmpty, let row = customization.first, !row.isEmpty {
+            themeSettings = row
+        }
+        if !themeSettings.isEmpty {
+            theme = AppTheme(settings: themeSettings)
         }
     }
 
