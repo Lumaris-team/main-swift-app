@@ -27,9 +27,32 @@ struct SnapshotProvider: TimelineProvider {
 
 // MARK: - Shared UI
 
-private let widgetBG = Color(red: 0.031, green: 0.035, blue: 0.071) // #080912
 private let accent = Color(red: 0.435, green: 0.831, blue: 0.949)  // #6fd4f2
 private let violet = Color(red: 0.486, green: 0.302, blue: 1.0)    // #7c4dff
+
+// Fond « liquid glass » des widgets : verre dépoli iOS 26, matériau frosté
+// en dessous — fini le fond sombre uni moche.
+private struct WidgetGlassBackground: View {
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(.regular, in: ContainerRelativeShape())
+        } else {
+            ContainerRelativeShape().fill(.regularMaterial)
+        }
+    }
+}
+
+// Ligne de fraîcheur (« Il y a X min ») — toujours en bas à droite du
+// widget : le bas n'est plus jamais vide et le header reste épuré.
+private struct FreshnessRow: View {
+    let snap: WidgetSnapshot?
+    var body: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Text(freshnessText(snap)).font(.caption2).foregroundStyle(.tertiary)
+        }
+    }
+}
 
 struct WidgetCard<Content: View>: View {
     let icon: String
@@ -57,9 +80,20 @@ struct BigStat: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(value).font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(color)
-            Text(label).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            Text(value)
+                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        // Partage équitable de la largeur dans un HStack — fini les stats
+        // qui se marchent dessus et coupent les mots au bord.
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -96,7 +130,7 @@ struct TodayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "TodayWidget", provider: SnapshotProvider()) { entry in
             TodayWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Aujourd'hui")
         .description("Tâches du jour, prochain test et cartes dues en un coup d'œil.")
@@ -109,13 +143,8 @@ struct TodayWidgetView: View {
     var snap: WidgetSnapshot? { entry.snapshot }
 
     var body: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("AUJOURD'HUI").font(.caption2.weight(.bold)).foregroundStyle(accent)
-                    Spacer()
-                    Text(freshnessText(snap)).font(.caption2).foregroundStyle(.tertiary)
-                }
+        VStack(alignment: .leading, spacing: 8) {
+                Text("AUJOURD'HUI").font(.caption2.weight(.bold)).foregroundStyle(accent)
                 HStack(alignment: .top, spacing: 16) {
                     BigStat(value: "\(snap?.tasksDueToday ?? 0)", label: "tâche\( (snap?.tasksDueToday ?? 0) > 1 ? "s" : "") aujourd'hui")
                     BigStat(value: "\(snap?.cardsDue ?? 0)", label: "carte\( (snap?.cardsDue ?? 0) > 1 ? "s" : "") à réviser", color: violet)
@@ -129,7 +158,7 @@ struct TodayWidgetView: View {
                           systemImage: "calendar.badge.clock")
                         .font(.caption2).foregroundStyle(.orange).lineLimit(1)
                 }
-            }
+                FreshnessRow(snap: snap)
         }
         .padding(14)
     }
@@ -141,7 +170,7 @@ struct TasksWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "TasksWidget", provider: SnapshotProvider()) { entry in
             TasksWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Tâches restantes")
         .description("Compteur et prochaines tâches à faire.")
@@ -156,11 +185,7 @@ struct TasksWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label("Tâches", systemImage: "checklist").font(.caption2.weight(.semibold)).foregroundStyle(accent)
-                Spacer()
-                Text(freshnessText(snap)).font(.caption2).foregroundStyle(.tertiary)
-            }
+            Label("Tâches", systemImage: "checklist").font(.caption2.weight(.semibold)).foregroundStyle(accent)
             BigStat(value: "\(snap?.tasksRemaining ?? 0)", label: "restante\( (snap?.tasksRemaining ?? 0) > 1 ? "s" : "")")
             if family == .systemMedium {
                 if let items = snap?.taskItems, !items.isEmpty {
@@ -170,6 +195,7 @@ struct TasksWidgetView: View {
                 }
             }
             Spacer(minLength: 0)
+            FreshnessRow(snap: snap)
         }
         .padding(14)
     }
@@ -181,7 +207,7 @@ struct GradesWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "GradesWidget", provider: SnapshotProvider()) { entry in
             GradesWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Notes & moyenne")
         .description("Dernière note et moyenne générale ÉcoleDirecte.")
@@ -195,11 +221,7 @@ struct GradesWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label("Notes", systemImage: "chart.bar.fill").font(.caption2.weight(.semibold)).foregroundStyle(accent)
-                Spacer()
-                Text(freshnessText(snap)).font(.caption2).foregroundStyle(.tertiary)
-            }
+            Label("Notes", systemImage: "chart.bar.fill").font(.caption2.weight(.semibold)).foregroundStyle(accent)
             HStack(alignment: .top, spacing: 16) {
                 if let avg = snap?.average {
                     BigStat(value: String(format: "%.2f", avg), label: snap?.averageLabel.isEmpty == false ? snap!.averageLabel : "Moyenne", color: .green)
@@ -211,13 +233,16 @@ struct GradesWidgetView: View {
                         Text(v).font(.title3.weight(.bold).monospacedDigit())
                         Text("\(snap?.lastGradeSubject ?? "") — \(snap?.lastGradeTitle ?? "")")
                             .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(snap?.lastGradeDate ?? "").font(.caption2).foregroundStyle(.tertiary)
                     } else {
                         EmptyHint(text: "Aucune note synchronisée")
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
+            FreshnessRow(snap: snap)
         }
         .padding(14)
     }
@@ -229,7 +254,7 @@ struct FlashcardsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "FlashcardsWidget", provider: SnapshotProvider()) { entry in
             FlashcardsWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Flashcards dues")
         .description("Cartes SM-2 à réviser aujourd'hui.")
@@ -248,7 +273,7 @@ struct FlashcardsWidgetView: View {
             Text("\(snap?.cardsTotal ?? 0) cartes au total")
                 .font(.caption2).foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            Text(freshnessText(snap)).font(.caption2).foregroundStyle(.tertiary)
+            FreshnessRow(snap: snap)
         }
         .padding(14)
     }
@@ -260,7 +285,7 @@ struct HomeworkWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "HomeworkWidget", provider: SnapshotProvider()) { entry in
             HomeworkWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Devoirs à rendre")
         .description("Devoirs ÉcoleDirecte non faits et prochaine échéance.")
@@ -275,15 +300,11 @@ struct HomeworkWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label("Devoirs", systemImage: "book.fill").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
-                Spacer()
-                Text(freshnessText(snap)).font(.caption2).foregroundStyle(.tertiary)
-            }
+            Label("Devoirs", systemImage: "book.fill").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
             BigStat(value: "\(snap?.homeworkOpen ?? 0)", label: "à rendre", color: .orange)
             if family == .systemMedium {
                 if let items = snap?.homeworkItems, !items.isEmpty {
-                    ForEach(items, id: \.title) { ItemRow(item: $0) }
+                    ForEach(items.prefix(4), id: \.title) { ItemRow(item: $0) }
                 } else {
                     EmptyHint(text: "Aucun devoir en attente.")
                 }
@@ -291,6 +312,7 @@ struct HomeworkWidgetView: View {
                 ItemRow(item: first)
             }
             Spacer(minLength: 0)
+            FreshnessRow(snap: snap)
         }
         .padding(14)
     }
@@ -302,7 +324,7 @@ struct NextTestWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NextTestWidget", provider: SnapshotProvider()) { entry in
             NextTestWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Prochain test")
         .description("Le chapitre dont le prochain contrôle arrive le plus tôt.")
@@ -332,7 +354,7 @@ struct NextTestWidgetView: View {
                 EmptyHint(text: "Aucun test planifié")
                 Spacer(minLength: 0)
             }
-            Text(freshnessText(snap)).font(.caption2).foregroundStyle(.tertiary)
+            FreshnessRow(snap: snap)
         }
         .padding(14)
     }
@@ -416,7 +438,7 @@ struct ScheduleWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "ScheduleWidget", provider: SnapshotProvider()) { entry in
             ScheduleWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Emploi du temps")
         .description("Les cours d'aujourd'hui, le cours en cours mis en avant.")
@@ -433,11 +455,7 @@ struct ScheduleWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label("Emploi du temps", systemImage: "calendar").font(.caption2.weight(.semibold)).foregroundStyle(accent)
-                Spacer()
-                Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
-            }
+            Label("Emploi du temps", systemImage: "calendar").font(.caption2.weight(.semibold)).foregroundStyle(accent)
             if let next = WP.nextCourse(courses, now: now) {
                 HStack(spacing: 6) {
                     Circle().fill(next.state == "En cours" ? .green : accent).frame(width: 7, height: 7)
@@ -455,7 +473,7 @@ struct ScheduleWidgetView: View {
                     Text(WP.str(c, "subject")).font(.caption.weight(.medium)).lineLimit(1)
                     Spacer(minLength: 0)
                     let room = WP.str(c, "room")
-                    if !room.isEmpty { Text(room).font(.caption2).foregroundStyle(.tertiary).lineLimit(1) }
+                    if !room.isEmpty { Text(room).font(.caption2).foregroundStyle(.tertiary).lineLimit(1).fixedSize(horizontal: true, vertical: false) }
                 }
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(ongoing ? Color.green.opacity(0.15) : Color.clear)
@@ -465,6 +483,7 @@ struct ScheduleWidgetView: View {
                 EmptyHint(text: "Aucun cours aujourd'hui")
             }
             Spacer(minLength: 0)
+            FreshnessRow(snap: entry.snapshot)
         }
         .padding(14)
     }
@@ -476,7 +495,7 @@ struct NextCourseWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NextCourseWidget", provider: SnapshotProvider()) { entry in
             NextCourseWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Prochain cours")
         .description("Le prochain cours d'aujourd'hui avec compte à rebours.")
@@ -504,7 +523,7 @@ struct NextCourseWidgetView: View {
                     .font(.headline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
+            FreshnessRow(snap: entry.snapshot)
         }
         .padding(14)
     }
@@ -516,7 +535,7 @@ struct CancelledWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "CancelledWidget", provider: SnapshotProvider()) { entry in
             CancelledWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Cours annulés")
         .description("Les cours annulés des semaines A et B.")
@@ -532,20 +551,16 @@ struct CancelledWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label("Annulés", systemImage: "xmark.circle.fill").font(.caption2.weight(.semibold)).foregroundStyle(.red)
-                Spacer()
-                Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
-            }
+            Label("Annulés", systemImage: "xmark.circle.fill").font(.caption2.weight(.semibold)).foregroundStyle(.red)
             BigStat(value: "\(courses.count)", label: "cours annulé\(courses.count > 1 ? "s" : "")", color: .red)
             if family == .systemMedium {
                 ForEach(Array(courses.prefix(3).enumerated()), id: \.offset) { _, c in
                     HStack(spacing: 6) {
                         Text("\(WP.str(c, "week"))·\(WP.str(c, "day").capitalized)")
-                            .font(.caption2.weight(.bold)).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
+                            .font(.caption2.weight(.bold)).foregroundStyle(.secondary).frame(width: 74, alignment: .leading).lineLimit(1)
                         Text(WP.str(c, "subject")).font(.caption.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 0)
-                        Text("\(WP.str(c, "start"))–\(WP.str(c, "end"))").font(.caption2).foregroundStyle(.tertiary)
+                        Text("\(WP.str(c, "start"))–\(WP.str(c, "end"))").font(.caption2).foregroundStyle(.tertiary).fixedSize(horizontal: true, vertical: false)
                     }
                 }
             } else if let first = courses.first {
@@ -553,6 +568,7 @@ struct CancelledWidgetView: View {
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
+            FreshnessRow(snap: entry.snapshot)
         }
         .padding(14)
     }
@@ -564,7 +580,7 @@ struct NewGradesWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NewGradesWidget", provider: SnapshotProvider()) { entry in
             NewGradesWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Nouvelles notes")
         .description("Les notes apparues depuis la dernière synchronisation.")
@@ -580,18 +596,14 @@ struct NewGradesWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label("Nouvelles notes", systemImage: "star.fill").font(.caption2.weight(.semibold)).foregroundStyle(.yellow)
-                Spacer()
-                Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
-            }
+            Label("Nouvelles notes", systemImage: "star.fill").font(.caption2.weight(.semibold)).foregroundStyle(.yellow)
             BigStat(value: "\(grades.count)", label: "nouvelle\(grades.count > 1 ? "s" : "")", color: .yellow)
             if family == .systemMedium {
                 ForEach(Array(grades.prefix(3).enumerated()), id: \.offset) { _, g in
                     HStack(spacing: 6) {
                         Text(WP.str(g, "subject")).font(.caption.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 0)
-                        Text(WP.str(g, "value20")).font(.caption.weight(.bold).monospacedDigit())
+                        Text(WP.str(g, "value20")).font(.caption.weight(.bold).monospacedDigit()).fixedSize(horizontal: true, vertical: false)
                     }
                 }
             } else if let g = grades.first {
@@ -599,6 +611,7 @@ struct NewGradesWidgetView: View {
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
+            FreshnessRow(snap: entry.snapshot)
         }
         .padding(14)
     }
@@ -610,7 +623,7 @@ struct AveragesWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "AveragesWidget", provider: SnapshotProvider()) { entry in
             AveragesWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Moyennes")
         .description("Moyennes par période : trimestres, examen blanc, année.")
@@ -626,11 +639,7 @@ struct AveragesWidgetView: View {
     var body: some View {
         let avgs = WP.averages()
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label("Moyennes", systemImage: "chart.bar.fill").font(.caption2.weight(.semibold)).foregroundStyle(.green)
-                Spacer()
-                Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
-            }
+            Label("Moyennes", systemImage: "chart.bar.fill").font(.caption2.weight(.semibold)).foregroundStyle(.green)
             let shown = order.filter { (avgs[$0] ?? 0) > 0 }
             if shown.isEmpty {
                 EmptyHint(text: "Aucune moyenne")
@@ -655,6 +664,7 @@ struct AveragesWidgetView: View {
                 }
             }
             Spacer(minLength: 0)
+            FreshnessRow(snap: entry.snapshot)
         }
         .padding(14)
     }
@@ -666,7 +676,7 @@ struct OverdueWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "OverdueWidget", provider: SnapshotProvider()) { entry in
             OverdueWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Tâches en retard")
         .description("Les tâches dont l'échéance est dépassée.")
@@ -688,16 +698,12 @@ struct OverdueWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label("En retard", systemImage: "exclamationmark.triangle.fill").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
-                Spacer()
-                Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
-            }
+            Label("En retard", systemImage: "exclamationmark.triangle.fill").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
             BigStat(value: "\(overdue.count)", label: "tâche\(overdue.count > 1 ? "s" : "") en retard", color: .orange)
             if family == .systemMedium {
                 ForEach(Array(overdue.prefix(3).enumerated()), id: \.offset) { _, t in
                     HStack(spacing: 6) {
-                        Text(WP.str(t, "date")).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
+                        Text(WP.str(t, "date")).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 60, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                         Text(WP.str(t, "title")).font(.caption.weight(.medium)).lineLimit(1)
                     }
                 }
@@ -705,6 +711,7 @@ struct OverdueWidgetView: View {
                 Text(WP.str(t, "title")).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
+            FreshnessRow(snap: entry.snapshot)
         }
         .padding(14)
     }
@@ -716,7 +723,7 @@ struct DashboardWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "DashboardWidget", provider: SnapshotProvider()) { entry in
             DashboardWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .containerBackground(for: .widget) { WidgetGlassBackground() }
         }
         .configurationDisplayName("Tableau de bord")
         .description("Vue d'ensemble : tâches, cours, notes, devoirs et prochain test.")
@@ -734,11 +741,7 @@ struct DashboardWidgetView: View {
     var body: some View {
         let now = WP.nowMinutes(entry.date)
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Tableau de bord", systemImage: "square.grid.2x2.fill").font(.caption2.weight(.bold)).foregroundStyle(accent)
-                Spacer()
-                Text(freshnessText(snap)).font(.caption2).foregroundStyle(.tertiary)
-            }
+            Label("Tableau de bord", systemImage: "square.grid.2x2.fill").font(.caption2.weight(.bold)).foregroundStyle(accent)
             HStack(alignment: .top, spacing: 18) {
                 BigStat(value: "\(snap?.tasksDueToday ?? 0)", label: "tâches aujourd'hui")
                 BigStat(value: "\(courses.count)", label: "cours aujourd'hui", color: .orange)
@@ -761,6 +764,7 @@ struct DashboardWidgetView: View {
                 ForEach(items.prefix(4), id: \.title) { ItemRow(item: $0) }
             }
             Spacer(minLength: 0)
+            FreshnessRow(snap: snap)
         }
         .padding(16)
     }
