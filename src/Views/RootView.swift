@@ -51,8 +51,9 @@ struct WorkspaceTabs: View {
                     Task { await LocalSync.maybeSyncFiles(api: store.api) }
                     // Keep the BG refresh request alive + schedule next slot.
                     LocalSync.schedule()
-                    // Register the APNs token so the cron can push new grades.
-                    PushManager.shared.bind(api: store.api)
+                    // APNs push requires the paid Apple Developer Program
+                    // (aps-environment). Disabled until the account is enrolled —
+                    // re-enable PushManager.shared.bind(api:) in PushManager.swift.
                 }
             } else {
                 ProgressView()
