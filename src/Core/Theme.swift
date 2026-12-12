@@ -19,9 +19,9 @@ struct AppTheme {
     var fontWeightName = "500"
     var fontSize: CGFloat = 16
 
-    private var c1 = Color(red: 0.043, green: 0.247, blue: 0.569)   // #0b3f91
-    private var c2 = Color(red: 0.110, green: 0.549, blue: 1.0)     // #1c8cff
-    private var c3 = Color(red: 0.545, green: 0.361, blue: 0.965)   // #8b5cf6
+    private var c1 = Color(red: 0.110, green: 0.278, blue: 0.753)   // #1C1C20
+    private var c2 = Color(red: 0.145, green: 0.282, blue: 0.847)   // #2548D8
+    private var c3 = Color(red: 1.0, green: 0.541, blue: 0.122)     // #FF8A1F
     private var solidColor: Color?
     private var gradientStyle = "linear"
     private var gradientOrientation = "135deg"
@@ -30,21 +30,37 @@ struct AppTheme {
 
     init() {}
 
+    /// Lit une valeur de préférence : nouvelle API {clé: {value, …}} ou
+    /// ancien format {clé: "valeur"} / clés legacy background_*.
+    private static func settingValue(_ settings: [String: Any], _ key: String) -> String {
+        if let entry = settings[key] as? [String: Any] {
+            return J.str(entry, "value")
+        }
+        return J.str(settings, key)
+    }
+
     init(settings: [String: Any]) {
-        if let c = Self.hex(J.str(settings, "background_color_1")) { c1 = c }
-        if let c = Self.hex(J.str(settings, "background_color_2")) { c2 = c }
-        if let c = Self.hex(J.str(settings, "background_color_3")) { c3 = c }
-        if J.str(settings, "background_type") == "solid",
-           let c = Self.hex(J.str(settings, "background_solid_color")) {
+        // Nouvelles clés (table customization clé/valeur) puis legacy.
+        if let c = Self.hex(Self.settingValue(settings, "color1").isEmpty ? J.str(settings, "background_color_1") : Self.settingValue(settings, "color1")) { c1 = c }
+        if let c = Self.hex(Self.settingValue(settings, "color2").isEmpty ? J.str(settings, "background_color_2") : Self.settingValue(settings, "color2")) { c2 = c }
+        if let c = Self.hex(Self.settingValue(settings, "color3").isEmpty ? J.str(settings, "background_color_3") : Self.settingValue(settings, "color3")) { c3 = c }
+        let bgType = Self.settingValue(settings, "background_type")
+        let solidRaw = Self.settingValue(settings, "solid_color").isEmpty
+            ? J.str(settings, "background_solid_color") : Self.settingValue(settings, "solid_color")
+        if bgType == "solid", let c = Self.hex(solidRaw) {
             solidColor = c
         }
-        let style = J.str(settings, "background_gradient_style")
+        let style = Self.settingValue(settings, "gradient_style").isEmpty
+            ? J.str(settings, "background_gradient_style") : Self.settingValue(settings, "gradient_style")
         if style == "radial" || style == "linear" { gradientStyle = style }
-        let orient = J.str(settings, "background_gradient_orientation")
+        let orient = Self.settingValue(settings, "gradient_orientation").isEmpty
+            ? J.str(settings, "background_gradient_orientation") : Self.settingValue(settings, "gradient_orientation")
         if !orient.isEmpty { gradientOrientation = orient }
-        fontWeightName = J.str(settings, "background_font_weight")
-        let rawSize = settings["background_font_size"]
-        let size = (rawSize as? Double) ?? (rawSize as? Int).map(Double.init) ?? (rawSize as? String).flatMap(Double.init) ?? 0
+        fontWeightName = Self.settingValue(settings, "font_weight").isEmpty
+            ? J.str(settings, "background_font_weight") : Self.settingValue(settings, "font_weight")
+        let sizeStr = Self.settingValue(settings, "font_size").isEmpty
+            ? J.str(settings, "background_font_size") : Self.settingValue(settings, "font_size")
+        let size = Double(sizeStr) ?? 0
         if size >= 14 && size <= 28 { fontSize = CGFloat(size) }
     }
 

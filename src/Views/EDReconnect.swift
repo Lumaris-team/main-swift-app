@@ -146,7 +146,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     }
 
     private func gtkCookie() -> String? {
-        for host in ["https://www.ecoledirecte.com", "https://api.ecoledirecte.com"] {
+        for host in ["https://www.ecoledirecte.com", "https://api.ecoledirecte.com", "https://ecoledirecte.com"] {
             guard let url = URL(string: host),
                   let cookies = edCookieStore.cookies(for: url) else { continue }
             if let gtk = cookies.first(where: { $0.name == "GTK" })?.value, !gtk.isEmpty { return gtk }
@@ -156,7 +156,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
 
     private func allEDCookies() -> [String] {
         var seen = Set<String>(); var out: [String] = []
-        for host in ["https://www.ecoledirecte.com", "https://api.ecoledirecte.com"] {
+        for host in ["https://www.ecoledirecte.com", "https://api.ecoledirecte.com", "https://ecoledirecte.com"] {
             guard let url = URL(string: host),
                   let cookies = edCookieStore.cookies(for: url) else { continue }
             for c in cookies {
@@ -264,11 +264,16 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     }
 
     private func injectCookie(name: String, value: String, from setCookie: String) {
+        // Le domaine doit commencer par « . » : sans lui, HTTPCookie le
+        // traite comme host-only et cookies(for: api.ecoledirecte.com) ne
+        // le retrouve jamais — GTK « absent du jar » alors qu'il est là.
+        var domain = cookieAttr("Domain", in: setCookie) ?? ".ecoledirecte.com"
+        if !domain.hasPrefix(".") { domain = "." + domain }
         var props: [HTTPCookiePropertyKey: Any] = [
             .name: name,
             .value: value,
             .path: cookieAttr("Path", in: setCookie) ?? "/",
-            .domain: cookieAttr("Domain", in: setCookie) ?? ".ecoledirecte.com",
+            .domain: domain,
         ]
         if let exp = cookieAttr("Expires", in: setCookie) {
             let f = DateFormatter()
@@ -525,10 +530,26 @@ struct EDReconnectSheet: View {
                         }
                     }
                     if let err = model.error {
-                        Text(err).font(.subheadline).foregroundStyle(.red)
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                            Text(err).font(.footnote).multilineTextAlignment(.leading)
+                        }
+                        .foregroundStyle(AppTheme.uiDanger)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AppTheme.uiDanger.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     if model.phase == .done {
-                        Button("Fermer") { dismiss() }.buttonStyle(.borderedProminent)
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                            Text("Connecté — les données ont été synchronisées.")
+                                .font(.subheadline)
+                        }
+                        Button("Fermer") { dismiss() }
+                            .buttonStyle(.borderedProminent)
+                            .frame(maxWidth: .infinity)
                     }
                 }
                 .padding()
@@ -545,56 +566,129 @@ struct EDReconnectSheet: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("ÉcoleDirecte bloque nos serveurs")
-                .font(.headline)
-            Text("ÉcoleDirecte bloque nos serveurs. L'app peut faire toute la connexion elle-même depuis ton iPhone — entre juste tes identifiants ÉcoleDirecte.")
-                .font(.subheadline).foregroundStyle(.secondary)
+        HStack(alignment: .top, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(
+                        LinearGradient(colors: [AppTheme.uiAccent, AppTheme.uiAccentStrong],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                    )
+                    .frame(width: 52, height: 52)
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("ÉcoleDirecte bloque nos serveurs")
+                    .font(.headline)
+                Text("L'app peut faire toute la connexion elle-même depuis ton iPhone — entre juste tes identifiants ÉcoleDirecte, l'app gère le reste (GTK, 2FA, données).")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
         }
     }
 
     private var fullPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("L'app se connecte directement à ÉcoleDirecte depuis ton iPhone — identifiants ED + QCM gérés ici. Rien ne transite par nos serveurs.")
-                .font(.caption).foregroundStyle(.secondary)
-            TextField("Identifiant ÉcoleDirecte", text: $model.username)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .padding(10).background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 10))
-            SecureField("Mot de passe", text: $model.password)
-                .padding(10).background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+        VStack(alignment: .leading, spacing: 12) {
+            edField(icon: "person.fill") {
+                TextField("Identifiant ÉcoleDirecte", text: $model.username)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            edField(icon: "lock.fill") {
+                SecureField("Mot de passe", text: $model.password)
+            }
             Button {
                 model.startFull()
             } label: {
-                if model.phase == .running { ProgressView().frame(maxWidth: .infinity) }
-                else { Text("Tout connecter").frame(maxWidth: .infinity) }
+                ZStack {
+                    if model.phase == .running {
+                        ProgressView().tint(.white)
+                    } else {
+                        Label("Tout connecter", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(
+                    LinearGradient(colors: [AppTheme.uiAccent, AppTheme.uiAccentStrong],
+                                   startPoint: .leading, endPoint: .trailing)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .buttonStyle(.borderedProminent)
             .disabled(model.phase == .running || model.username.isEmpty || model.password.isEmpty)
+            .opacity(model.phase == .running || model.username.isEmpty || model.password.isEmpty ? 0.55 : 1)
         }
+        .padding(16)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(AppTheme.uiLine, lineWidth: 1)
+        )
+    }
+
+    private func edField<Content: View>(icon: String,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AppTheme.uiAccent)
+                .frame(width: 20)
+            content()
+                .font(.body)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 48)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(AppTheme.uiLine, lineWidth: 1)
+        )
     }
 
     private var qcmPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(model.qcmQuestion).font(.headline)
+            Text(model.qcmQuestion)
+                .font(.headline)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(AppTheme.uiLine, lineWidth: 1)
+                )
             ForEach(model.qcmOptions.indices, id: \.self) { i in
                 Button {
                     model.chooseQCM(i)
                 } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         Text(String(UnicodeScalar(65 + i)!))
                             .font(.caption.weight(.bold))
-                            .frame(width: 24, height: 24)
-                            .background(.quaternary, in: Circle())
-                        Text(model.qcmOptions[i]).font(.body)
+                            .foregroundStyle(AppTheme.uiAccent)
+                            .frame(width: 28, height: 28)
+                            .background(AppTheme.uiAccent.opacity(0.15), in: Circle())
+                        Text(model.qcmOptions[i])
+                            .font(.body)
+                            .foregroundStyle(AppTheme.uiText)
+                            .multilineTextAlignment(.leading)
                         Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.uiMuted)
                     }
-                    .padding(10)
-                    .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(AppTheme.uiLine, lineWidth: 1)
+                    )
                 }
                 .buttonStyle(.plain)
             }
             Button("Annuler") { model.cancelQCM() }
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(AppTheme.uiMuted)
+                .frame(maxWidth: .infinity)
         }
     }
 }
