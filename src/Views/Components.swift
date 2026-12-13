@@ -82,7 +82,7 @@ struct NavSearchField: View {
             Image(systemName: "magnifyingglass")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            TextField(prompt, text: text)
+            TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
                 .font(.subheadline)
                 .autocorrectionDisabled()
