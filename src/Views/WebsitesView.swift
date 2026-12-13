@@ -11,19 +11,29 @@ struct WebsitesView: View {
     @State private var error: String?
     @State private var showAdd = false
     @State private var editing: [String: Any]?
+    @State private var query = ""
+
+    /// Sites filtrés par la recherche de la barre du haut.
+    private var visibleWebsites: [[String: Any]] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return websites }
+        return websites.filter {
+            J.str($0, "name").lowercased().contains(q) || J.str($0, "url").lowercased().contains(q)
+        }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                if websites.isEmpty && !loading {
+                if visibleWebsites.isEmpty && !loading {
                     ContentUnavailableView("Aucun website",
                                            systemImage: "globe",
-                                           description: Text("Ajoute tes sites préférés."))
+                                           description: Text(query.isEmpty ? "Ajoute tes sites préférés." : "Aucun résultat pour « \(query) »."))
                         .padding(.top, 60)
                 } else {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
-                        ForEach(websites.indices, id: \.self) { i in
-                            let w = websites[i]
+                        ForEach(visibleWebsites.indices, id: \.self) { i in
+                            let w = visibleWebsites[i]
                             let name = J.str(w, "name")
                             let url = J.str(w, "url")
                             Button {
@@ -63,8 +73,9 @@ struct WebsitesView: View {
             .navigationTitle("Websites")
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { showAdd = true } label: { Image(systemName: "plus") }
+                    NavSearchField(text: $query)
                 }
             }
             .refreshable { await load() }

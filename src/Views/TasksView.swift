@@ -143,7 +143,11 @@ struct TasksView: View {
         let cal = Calendar.current
         let startToday = cal.startOfDay(for: Date())
         let startTomorrow = cal.date(byAdding: .day, value: 1, to: startToday)!
-        let startWeek = cal.date(byAdding: .day, value: 7, to: startToday)!
+        // « Cette semaine » = lundi → dimanche : borne = lundi prochain.
+        // weekday : 1 = dimanche … 7 = samedi.
+        let weekday = cal.component(.weekday, from: startToday)
+        let toMonday = (9 - weekday) % 7
+        let startWeek = cal.date(byAdding: .day, value: toMonday == 0 ? 7 : toMonday, to: startToday)!
         if d < startToday { return "overdue" }
         if d < startTomorrow { return "today" }
         if d < startWeek { return "week" }
@@ -298,25 +302,6 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    TextField("Rechercher", text: $query)
-                        .textFieldStyle(.plain)
-                        .font(.subheadline)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .padding(4)
-                .liquidGlass()
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal)
-                .padding(.top, 4)
-                .padding(.bottom, 6)
-
                 GlassPicker(
                     items: pickerEntries.map { (icon: $0.icon as String?, title: $0.title) },
                     selection: filterSelection,
@@ -397,11 +382,11 @@ struct TasksView: View {
             }
             .background { store.theme.backgroundView() }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     let tpls = store.templatesOfKind("task")
                     if tpls.isEmpty {
                         Button { newTemplatePayload = nil; editingNew = true } label: {
-                            plusGlyph
+                            Image(systemName: "plus")
                         }
                         .accessibilityLabel("Ajouter une tâche")
                     } else {
@@ -422,8 +407,9 @@ struct TasksView: View {
                                     Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
                                 }
                             }
-                        } label: { plusGlyph }
+                        } label: { Image(systemName: "plus") }
                     }
+                    NavSearchField(text: $query)
                 }
             }
             .refreshable { await store.loadAll() }
@@ -442,16 +428,6 @@ struct TasksView: View {
                 }
             }
         }
-    }
-
-    /// "+" glyph inside a liquid-glass circle — same toolbar slot as the
-    /// Subjects button, with the glass chrome kept around it.
-    private var plusGlyph: some View {
-        Image(systemName: "plus")
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(store.theme.accent)
-            .frame(width: 36, height: 36)
-            .liquidGlass()
     }
 
     /// template.payload may come back as a dict or a JSON string.

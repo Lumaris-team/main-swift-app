@@ -146,8 +146,8 @@ struct TodayWidgetView: View {
         VStack(alignment: .leading, spacing: 8) {
                 Text("AUJOURD'HUI").font(.caption2.weight(.bold)).foregroundStyle(accent)
                 HStack(alignment: .top, spacing: 16) {
-                    BigStat(value: "\(snap?.tasksDueToday ?? 0)", label: "tâche\( (snap?.tasksDueToday ?? 0) > 1 ? "s" : "") aujourd'hui")
-                    BigStat(value: "\(snap?.cardsDue ?? 0)", label: "carte\( (snap?.cardsDue ?? 0) > 1 ? "s" : "") à réviser", color: violet)
+                    BigStat(value: "\(snap?.tasksDueToday ?? 0)", label: "tâches")
+                    BigStat(value: "\(snap?.cardsDue ?? 0)", label: "cartes dues", color: violet)
                     if let avg = snap?.average {
                         BigStat(value: String(format: "%.1f", avg), label: "moyenne", color: .green)
                     }
@@ -174,7 +174,7 @@ struct TasksWidget: Widget {
         }
         .configurationDisplayName("Tâches restantes")
         .description("Compteur et prochaines tâches à faire.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
@@ -186,10 +186,11 @@ struct TasksWidgetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Tâches", systemImage: "checklist").font(.caption2.weight(.semibold)).foregroundStyle(accent)
-            BigStat(value: "\(snap?.tasksRemaining ?? 0)", label: "restante\( (snap?.tasksRemaining ?? 0) > 1 ? "s" : "")")
-            if family == .systemMedium {
+            BigStat(value: "\(snap?.tasksRemaining ?? 0)", label: "restantes")
+            if family != .systemSmall {
+                let maxRows = family == .systemLarge ? 7 : 3
                 if let items = snap?.taskItems, !items.isEmpty {
-                    ForEach(items.prefix(3), id: \.title) { ItemRow(item: $0) }
+                    ForEach(items.prefix(maxRows), id: \.title) { ItemRow(item: $0) }
                 } else {
                     EmptyHint(text: "Aucune tâche en cours — bravo.")
                 }
@@ -211,13 +212,14 @@ struct GradesWidget: Widget {
         }
         .configurationDisplayName("Notes & moyenne")
         .description("Dernière note et moyenne générale ÉcoleDirecte.")
-        .supportedFamilies([.systemMedium])
+        .supportedFamilies([.systemMedium, .systemLarge])
     }
 }
 
 struct GradesWidgetView: View {
     let entry: SnapshotEntry
     var snap: WidgetSnapshot? { entry.snapshot }
+    @Environment(\.widgetFamily) var family
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -240,6 +242,21 @@ struct GradesWidgetView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            // Grand format : les notes récentes en détail.
+            if family == .systemLarge {
+                let recent = Array(WP.allGrades().prefix(6))
+                if !recent.isEmpty {
+                    ForEach(Array(recent.enumerated()), id: \.offset) { _, g in
+                        HStack(spacing: 6) {
+                            Text(WP.str(g, "subject")).font(.caption.weight(.medium)).lineLimit(1)
+                            Text(WP.str(g, "title")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Text(WP.str(g, "value20")).font(.caption.weight(.bold).monospacedDigit()).fixedSize(horizontal: true, vertical: false)
+                            Text(WP.str(g, "date")).font(.caption2).foregroundStyle(.tertiary).fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                }
             }
             Spacer(minLength: 0)
             FreshnessRow(snap: snap)
@@ -270,7 +287,7 @@ struct FlashcardsWidgetView: View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Flashcards", systemImage: "rectangle.on.rectangle.angled").font(.caption2.weight(.semibold)).foregroundStyle(violet)
             BigStat(value: "\(snap?.cardsDue ?? 0)", label: "à réviser", color: violet)
-            Text("\(snap?.cardsTotal ?? 0) cartes au total")
+            Text("\(snap?.cardsTotal ?? 0) au total")
                 .font(.caption2).foregroundStyle(.secondary)
             Spacer(minLength: 0)
             FreshnessRow(snap: snap)
@@ -289,7 +306,7 @@ struct HomeworkWidget: Widget {
         }
         .configurationDisplayName("Devoirs à rendre")
         .description("Devoirs ÉcoleDirecte non faits et prochaine échéance.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
@@ -302,9 +319,10 @@ struct HomeworkWidgetView: View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Devoirs", systemImage: "book.fill").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
             BigStat(value: "\(snap?.homeworkOpen ?? 0)", label: "à rendre", color: .orange)
-            if family == .systemMedium {
+            if family != .systemSmall {
+                let maxRows = family == .systemLarge ? 8 : 4
                 if let items = snap?.homeworkItems, !items.isEmpty {
-                    ForEach(items.prefix(4), id: \.title) { ItemRow(item: $0) }
+                    ForEach(items.prefix(maxRows), id: \.title) { ItemRow(item: $0) }
                 } else {
                     EmptyHint(text: "Aucun devoir en attente.")
                 }
@@ -442,7 +460,7 @@ struct ScheduleWidget: Widget {
         }
         .configurationDisplayName("Emploi du temps")
         .description("Les cours d'aujourd'hui, le cours en cours mis en avant.")
-        .supportedFamilies([.systemMedium, .systemLarge])
+        .supportedFamilies([.systemMedium, .systemLarge, .systemExtraLarge])
     }
 }
 
@@ -456,7 +474,8 @@ struct ScheduleWidgetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Emploi du temps", systemImage: "calendar").font(.caption2.weight(.semibold)).foregroundStyle(accent)
-            if let next = WP.nextCourse(courses, now: now) {
+            let featured = WP.nextCourse(courses, now: now)
+            if let next = featured {
                 HStack(spacing: 6) {
                     Circle().fill(next.state == "En cours" ? .green : accent).frame(width: 7, height: 7)
                     Text(next.state == "En cours" ? "EN COURS" : "PROCHAIN")
@@ -464,7 +483,13 @@ struct ScheduleWidgetView: View {
                     Text(courseLine(next.course)).font(.subheadline.weight(.semibold)).lineLimit(1)
                 }
             }
-            let list = courses.prefix(family == .systemLarge ? 8 : 4)
+            // Le cours mis en avant n'est pas répété dans la liste en dessous.
+            let featuredKey = featured.map {
+                "\(WP.str($0.course, "start"))|\(WP.str($0.course, "subject"))|\(WP.str($0.course, "end"))"
+            } ?? ""
+            let list = courses.filter {
+                "\(WP.str($0, "start"))|\(WP.str($0, "subject"))|\(WP.str($0, "end"))" != featuredKey
+            }.prefix(family == .systemExtraLarge ? 12 : (family == .systemLarge ? 8 : 4))
             ForEach(Array(list.enumerated()), id: \.offset) { _, c in
                 let s = WP.minutes(WP.str(c, "start")) ?? 0
                 let ongoing = now >= s && now < (WP.minutes(WP.str(c, "end")) ?? 0)
@@ -539,7 +564,7 @@ struct CancelledWidget: Widget {
         }
         .configurationDisplayName("Cours annulés")
         .description("Les cours annulés des semaines A et B.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
@@ -552,9 +577,10 @@ struct CancelledWidgetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Annulés", systemImage: "xmark.circle.fill").font(.caption2.weight(.semibold)).foregroundStyle(.red)
-            BigStat(value: "\(courses.count)", label: "cours annulé\(courses.count > 1 ? "s" : "")", color: .red)
-            if family == .systemMedium {
-                ForEach(Array(courses.prefix(3).enumerated()), id: \.offset) { _, c in
+            BigStat(value: "\(courses.count)", label: "au total", color: .red)
+            if family != .systemSmall {
+                let maxRows = family == .systemLarge ? 6 : 3
+                ForEach(Array(courses.prefix(maxRows).enumerated()), id: \.offset) { _, c in
                     HStack(spacing: 6) {
                         Text("\(WP.str(c, "week"))·\(WP.str(c, "day").capitalized)")
                             .font(.caption2.weight(.bold)).foregroundStyle(.secondary).frame(width: 74, alignment: .leading).lineLimit(1)
@@ -584,7 +610,7 @@ struct NewGradesWidget: Widget {
         }
         .configurationDisplayName("Nouvelles notes")
         .description("Les notes apparues depuis la dernière synchronisation.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
@@ -597,9 +623,10 @@ struct NewGradesWidgetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Nouvelles notes", systemImage: "star.fill").font(.caption2.weight(.semibold)).foregroundStyle(.yellow)
-            BigStat(value: "\(grades.count)", label: "nouvelle\(grades.count > 1 ? "s" : "")", color: .yellow)
-            if family == .systemMedium {
-                ForEach(Array(grades.prefix(3).enumerated()), id: \.offset) { _, g in
+            BigStat(value: "\(grades.count)", label: "récentes", color: .yellow)
+            if family != .systemSmall {
+                let maxRows = family == .systemLarge ? 6 : 3
+                ForEach(Array(grades.prefix(maxRows).enumerated()), id: \.offset) { _, g in
                     HStack(spacing: 6) {
                         Text(WP.str(g, "subject")).font(.caption.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 0)
@@ -680,7 +707,7 @@ struct OverdueWidget: Widget {
         }
         .configurationDisplayName("Tâches en retard")
         .description("Les tâches dont l'échéance est dépassée.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
@@ -699,9 +726,10 @@ struct OverdueWidgetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label("En retard", systemImage: "exclamationmark.triangle.fill").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
-            BigStat(value: "\(overdue.count)", label: "tâche\(overdue.count > 1 ? "s" : "") en retard", color: .orange)
-            if family == .systemMedium {
-                ForEach(Array(overdue.prefix(3).enumerated()), id: \.offset) { _, t in
+            BigStat(value: "\(overdue.count)", label: "à faire", color: .orange)
+            if family != .systemSmall {
+                let maxRows = family == .systemLarge ? 6 : 3
+                ForEach(Array(overdue.prefix(maxRows).enumerated()), id: \.offset) { _, t in
                     HStack(spacing: 6) {
                         Text(WP.str(t, "date")).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 60, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                         Text(WP.str(t, "title")).font(.caption.weight(.medium)).lineLimit(1)
@@ -734,6 +762,7 @@ struct DashboardWidget: Widget {
 struct DashboardWidgetView: View {
     let entry: SnapshotEntry
     var snap: WidgetSnapshot? { entry.snapshot }
+    @Environment(\.widgetFamily) var family
 
     private var courses: [[String: Any]] { WP.todayCourses() }
     private var newGrades: [[String: Any]] { WP.newGrades() }
@@ -749,6 +778,10 @@ struct DashboardWidgetView: View {
                 BigStat(value: "\(snap?.cardsDue ?? 0)", label: "cartes dues", color: violet)
                 if let avg = snap?.average {
                     BigStat(value: String(format: "%.1f", avg), label: "moyenne", color: .green)
+                }
+                // Extra-large seulement : les 5 stats remplissent déjà le large.
+                if family == .systemExtraLarge {
+                    BigStat(value: "\(snap?.homeworkOpen ?? 0)", label: "devoirs", color: .orange)
                 }
             }
             if let next = WP.nextCourse(courses, now: now) {
