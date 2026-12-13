@@ -8,6 +8,16 @@ struct SubjectsView: View {
     @State private var newSubject = false
     @State private var newSubjectTemplate: [String: Any]?
     @State private var showGlobalSynthesis = false
+    @State private var query = ""
+
+    /// Matières filtrées par la recherche de la barre du haut.
+    private var visibleSubjects: [[String: Any]] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return store.subjects }
+        return store.subjects.filter {
+            J.str($0, "subject_name").lowercased().contains(q)
+        }
+    }
 
     /// template.payload may come back as dict or JSON string.
     private func templatePayloadDict(_ t: [String: Any]) -> [String: Any] {
@@ -45,13 +55,13 @@ struct SubjectsView: View {
                     }
                     .buttonStyle(.plain)
 
-                    if store.subjects.isEmpty && !store.isLoading {
+                    if visibleSubjects.isEmpty && !store.isLoading {
                         ContentUnavailableView("Aucune matière", systemImage: "book.closed",
-                                               description: Text("Créez votre première matière avec +."))
+                                               description: Text(query.isEmpty ? "Créez votre première matière avec +." : "Aucun résultat pour « \(query) »."))
                             .padding(.top, 60)
                     } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 12)], spacing: 12) {
-                            ForEach(store.subjects, id: \.self.subjectRowId) { subj in
+                            ForEach(visibleSubjects, id: \.self.subjectRowId) { subj in
                                 subjectCard(subj)
                             }
                         }
@@ -63,7 +73,7 @@ struct SubjectsView: View {
             .navigationTitle("Matières")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     let tpls = store.templatesOfKind("subject")
                     if tpls.isEmpty {
                         Button { newSubjectTemplate = nil; newSubject = true } label: {
@@ -90,6 +100,7 @@ struct SubjectsView: View {
                             }
                         } label: { Image(systemName: "plus") }
                     }
+                    NavSearchField(text: $query)
                 }
             }
             .refreshable { await store.loadAll() }
@@ -184,17 +195,59 @@ struct SubjectDetailView: View {
     @State private var newChapterTemplate: [String: Any]? = nil
     @State private var confirmDelete = false
     @State private var showSynthesis = false
+    @State private var query = ""
 
     private var chapters: [[String: Any]] {
         store.chaptersOf(J.int(subject, "subject_id"))
     }
 
+    /// Chapitres filtrés par la recherche de la barre du haut.
+    private var visibleChapters: [[String: Any]] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return chapters }
+        return chapters.filter {
+            J.str($0, "lesson_name").lowercased().contains(q)
+        }
+    }
+
     /// Leçons globales (méthode permanente à l'année) — affichées à part.
     private var globalChapters: [[String: Any]] {
-        chapters.filter { J.str($0, "lesson_scope") == "global" }
+        visibleChapters.filter { J.str($0, "lesson_scope") == "global" }
     }
     private var datedChapters: [[String: Any]] {
-        chapters.filter { J.str($0, "lesson_scope") != "global" }
+        visibleChapters.filter { J.str($0, "lesson_scope") != "global" }
+    }
+
+    /// Bouton "+" nouveau chapitre — même apparence que celui des Matières.
+    private var chapterAddControl: some View {
+        let tpls = store.templatesOfKind("chapter")
+        return Group {
+            if tpls.isEmpty {
+                Button { newChapterTemplate = nil; newChapter = true } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Ajouter un chapitre")
+            } else {
+                Menu {
+                    Button { newChapterTemplate = nil; newChapter = true } label: {
+                        Label("Nouveau chapitre", systemImage: "plus")
+                    }
+                    Divider()
+                    ForEach(tpls, id: \.self.templateRowId) { t in
+                        Button(J.str(t, "name")) {
+                            newChapterTemplate = templatePayload(t)
+                            newChapter = true
+                        }
+                    }
+                    Divider()
+                    ForEach(tpls, id: \.self.templateRowId) { t in
+                        Button(J.str(t, "name"), role: .destructive) {
+                            Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
+                        }
+                    }
+                } label: { Image(systemName: "plus") }
+            }
+        }
     }
 
     private func templatePayload(_ t: [String: Any]) -> [String: Any] {
@@ -285,32 +338,9 @@ struct SubjectDetailView: View {
                         HStack {
                             Text("CHAPITRES").eyebrowStyle
                             Spacer()
-                            let tpls = store.templatesOfKind("chapter")
-                            Menu {
-                                Button { newChapterTemplate = nil; newChapter = true } label: {
-                                    Label("Nouveau chapitre", systemImage: "plus")
-                                }
-                                if !tpls.isEmpty {
-                                    Divider()
-                                    ForEach(tpls, id: \.self.templateRowId) { t in
-                                        Button(J.str(t, "name")) {
-                                            newChapterTemplate = templatePayload(t)
-                                            newChapter = true
-                                        }
-                                    }
-                                    Divider()
-                                    ForEach(tpls, id: \.self.templateRowId) { t in
-                                        Button(J.str(t, "name"), role: .destructive) {
-                                            Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
-                                        }
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "plus.circle.fill").foregroundStyle(AppTheme.uiAccent)
-                            }
                         }
-                        if chapters.isEmpty {
-                            Text("Aucun chapitre — ajoute le premier avec +.")
+                        if visibleChapters.isEmpty {
+                            Text(query.isEmpty ? "Aucun chapitre — ajoute le premier avec +." : "Aucun résultat pour « \(query) ».")
                                 .font(.callout).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity).padding(.vertical, 20)
                         }
@@ -342,6 +372,10 @@ struct SubjectDetailView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Fermer") { onPickChapter(nil) }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    chapterAddControl
+                    NavSearchField(text: $query)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -475,6 +509,7 @@ struct ChapterDetailView: View {
     @State private var pointsTotal = 0
     @State private var attFiles: [String: [String: Any]] = [:] // nodeId -> {name,size,path,source,remote_path}
     @State private var attShareURL: URL? = nil
+    @State private var restorableJobId: Int? = nil
 
     private var courseDaysEmpty: Bool {
         WorkspaceStore.courseDays(of: chapter).isEmpty
@@ -500,24 +535,39 @@ struct ChapterDetailView: View {
 
     private func chapterId() -> Int { J.int(chapter, "lesson_id") }
 
-    /// course-plan → course-section × N (sequential, resumable via job_id).
+    /// Même flux que runCourseGeneration() web : reprise de job, with_diagram
+    /// selon le flag matière, regenerate si un cours généré existe, puis
+    /// proposition de restauration de la version archivée.
     private func generateCourse() async {
-        aiBusy = "course"; aiStatus = "Planification…"; aiError = nil
+        aiBusy = "course"; aiError = nil
         defer { aiBusy = nil }
         do {
-            let plan = try await store.api.learning("course-plan", ["lesson_id": chapterId()])
-            let jobId = J.int(plan, "job_id")
-            let outline = J.array(plan["outline"])
-            guard jobId > 0, !outline.isEmpty else { throw NSError(domain: "ai", code: 1, userInfo: [NSLocalizedDescriptionKey: "Plan invalide retourné par l'IA"]) }
-            for i in 0..<outline.count {
-                aiStatus = "Section \(i + 1)/\(outline.count)…"
-                _ = try await store.api.learning("course-section", ["job_id": jobId, "index": i])
-            }
+            let subjectId = J.int(chapter, "subject_id")
+            let result = try await store.generateCourse(
+                lessonId: chapterId(),
+                withDiagram: store.subjectDiagramAllowed(subjectId),
+                regenerate: WorkspaceStore.hasGeneratedCourse(chapter),
+                onStatus: { aiStatus = $0 }
+            )
             aiStatus = ""
+            if result.canRestore { restorableJobId = result.jobId }
             await store.loadAll()
         } catch {
             aiError = error.localizedDescription
             aiStatus = ""
+        }
+    }
+
+    /// « Restaurer la version précédente » — proposé après une régénération
+    /// qui a archivé l'ancien cours (course-restore, comme sur le web).
+    private func restorePreviousCourse() async {
+        guard let jobId = restorableJobId else { return }
+        do {
+            try await store.restoreCourse(jobId: jobId)
+            restorableJobId = nil
+            await store.loadAll()
+        } catch {
+            aiError = error.localizedDescription
         }
     }
 
@@ -538,7 +588,7 @@ struct ChapterDetailView: View {
         aiBusy = "activities"; aiStatus = "Génération des activités…"; aiError = nil
         defer { aiBusy = nil }
         do {
-            _ = try await store.api.learning("activities", ["lesson_id": chapterId(), "count": 8])
+            _ = try await store.api.learning("activities", ["lesson_id": chapterId(), "count": 10])
             aiStatus = ""
             await store.loadAll()
         } catch {
@@ -1021,6 +1071,16 @@ struct ChapterDetailView: View {
                         Text(aiStatus.isEmpty ? "Génération en cours…" : aiStatus)
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                }
+                if restorableJobId != nil {
+                    Button {
+                        Task { await restorePreviousCourse() }
+                    } label: {
+                        Label("Restaurer la version précédente", systemImage: "arrow.uturn.backward")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.orange)
                 }
             }
         }

@@ -435,8 +435,8 @@ struct CourseReaderView: View {
     @ObservedObject var store: WorkspaceStore
     let chapter: [String: Any]
     @Environment(\.dismiss) private var dismiss
-    @State private var showSources = false
     @State private var visualsTab: Int? = nil
+    @State private var courseTab = 0 // 0 = Cours généré, 1 = Importé / notes
 
     private func visualSpec(_ key: String) -> [String: Any]? {
         let raw = J.str(chapter, key)
@@ -449,21 +449,55 @@ struct CourseReaderView: View {
     private var entries: [(day: String, content: String)] {
         WorkspaceStore.courseDays(of: chapter)
     }
-    private var sources: [(label: String, content: String)] {
+
+    /// Cours généré par l'IA — clé "generated" uniquement (miroir web).
+    private var generatedEntry: (day: String, content: String)? {
+        entries.first { $0.day == "generated" }
+    }
+
+    /// Contenu importé / rédigé — jours datés (récent → ancien) + sans date +
+    /// sources brutes. Miroir de chapterImportedEntries() web.
+    private var importedEntries: [(label: String, content: String)] {
         var out: [(String, String)] = []
+        for e in entries where e.day != "generated" && e.day != "legacy" {
+            out.append((courseDayLabel(e.day), e.content))
+        }
+        if let legacy = entries.first(where: { $0.day == "legacy" }) {
+            out.append(("Date de cours inconnue", legacy.content))
+        }
         let raw = J.str(chapter, "raw_lessons")
+        if !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            out.append(("Notes de cours importées", raw))
+        }
         let rec = J.str(chapter, "raw_recorded_lessons")
-        if !raw.isEmpty { out.append(("Notes de cours importées", raw)) }
-        if !rec.isEmpty { out.append(("Leçons enregistrées", rec)) }
+        if !rec.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            out.append(("Transcription du cours", rec))
+        }
         return out
     }
+
+    private var hasGen: Bool { generatedEntry != nil }
+    private var hasImp: Bool { !importedEntries.isEmpty }
+    private var showCourseTabs: Bool { hasGen && hasImp }
+    private var showGenerated: Bool { showCourseTabs ? courseTab == 0 : hasGen }
+
+    /// « lundi 12 janvier 2026 » — même format que le web (fr-FR long).
+    private func courseDayLabel(_ day: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "fr_FR")
+        f.dateFormat = "EEEE d MMMM yyyy"
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        guard let d = f.date(from: day) else { return day }
+        return f.string(from: d)
+    }
+
     private var subjectName: String { store.subjectName(J.int(chapter, "subject_id")) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
-                    if entries.isEmpty {
+                    if !hasGen && !hasImp {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Aucun cours généré").font(.headline)
                             Text("Le cours affiché ici est celui construit par l'IA à partir de tes notes importées.")
@@ -471,12 +505,26 @@ struct CourseReaderView: View {
                         }
                         .padding(.top, 30)
                     } else {
-                        ForEach(Array(entries.enumerated()), id: \.offset) { _, e in
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(e.day == "legacy" ? "Date inconnue" : (e.day == "generated" ? "Cours généré" : e.day))
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(AppTheme.uiAccent)
-                                MarkdownText(text: e.content, accent: AppTheme.uiAccent, font: .callout)
+                        // Switcher « Cours généré / Importé·notes » — un seul
+                        // affiché à la fois, comme sur le web.
+                        if showCourseTabs {
+                            GlassPicker(
+                                items: [
+                                    (icon: "sparkles", title: "Cours généré"),
+                                    (icon: "doc.text", title: "Importé / notes"),
+                                ],
+                                selection: $courseTab,
+                                accent: AppTheme.uiAccent
+                            )
+                        }
+                        if showGenerated, let gen = generatedEntry {
+                            MarkdownText(text: gen.content, accent: AppTheme.uiAccent, font: .callout)
+                        } else {
+                            ForEach(Array(importedEntries.enumerated()), id: \.offset) { _, e in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(e.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                    MarkdownText(text: e.content, accent: AppTheme.uiAccent, font: .callout)
+                                }
                             }
                         }
                     }
@@ -512,24 +560,6 @@ struct CourseReaderView: View {
                         }
                     }
 
-                    if !sources.isEmpty {
-                        Button { withAnimation { showSources.toggle() } } label: {
-                            Label("Notes sources importées — ce ne sont pas le cours",
-                                  systemImage: showSources ? "chevron.up" : "chevron.down")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        if showSources {
-                            ForEach(Array(sources.enumerated()), id: \.offset) { _, s in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(s.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                    MarkdownText(text: s.content, accent: AppTheme.uiAccent, font: .callout)
-                                }
-                                .padding(12)
-                                .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 12))
-                            }
-                        }
-                    }
                 }
                 .padding(16)
             }
@@ -846,6 +876,8 @@ struct ImportLessonSheet: View {
                     "text": text,
                     "instructions": "",
                     "source": "import",
+                    "lesson_id": lessonId,
+                    "subject_id": J.int(chapter, "subject_id"),
                 ]), let cleanedText = cleaned["text"] as? String, !cleanedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     outText = cleanedText
                 }
@@ -919,14 +951,15 @@ struct ImportLessonSheet: View {
         return (job["status"] as? String) == "done"
     }
 
-    /// course-plan → course-section × N en arrière-plan (même flux que le
-    /// bouton « Générer le cours » de la fiche chapitre, sans UI de suivi).
+    /// Même flux que le bouton « Générer le cours » : reprise de job,
+    /// with_diagram selon le flag matière — sans UI de suivi.
     private func generateCourseInBackground(lessonId: Int) async {
-        guard let plan = try? await store.api.learning("course-plan", ["lesson_id": lessonId]),
-              let jobId = J.int(plan, "job_id"), jobId > 0 else { return }
-        for i in 0..<J.array(plan["outline"]).count {
-            _ = try? await store.api.learning("course-section", ["job_id": jobId, "index": i])
-        }
+        let subjectId = J.int(chapter, "subject_id")
+        _ = try? await store.generateCourse(
+            lessonId: lessonId,
+            withDiagram: store.subjectDiagramAllowed(subjectId),
+            regenerate: false
+        )
     }
 
     /// `linked_files` stores a JSON array of MEGA node IDs (strings or {id}).

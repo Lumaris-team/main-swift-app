@@ -39,6 +39,20 @@ struct FilesView: View {
     @State private var error: String?
     @State private var downloading: String?
     @State private var shareURL: URL?
+    @State private var query = ""
+
+    /// Filtre de la recherche en barre du haut — insensible à la casse.
+    private var q: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
+    private func match(_ name: String) -> Bool {
+        q.isEmpty || name.lowercased().contains(q)
+    }
+    private var visibleFolders: [APIClient.FileItem] { folders.filter { match($0.name) } }
+    private var visibleFiles: [APIClient.FileItem] { files.filter { match($0.name) } }
+    private var visibleEdFolders: [APIClient.EDFileItem] { edFolders.filter { match($0.name) } }
+    private var visibleEdFiles: [APIClient.EDFileItem] { edFiles.filter { match($0.name) } }
+    private var visibleWorkspaces: [[String: Any]] {
+        edWorkspaces.filter { match(J.str($0, "titre").isEmpty ? "Espace de travail" : J.str($0, "titre")) }
+    }
 
     // ED mutations (student cloud only)
     @State private var showNewFolder = false
@@ -72,13 +86,14 @@ struct FilesView: View {
             .navigationTitle("Fichiers")
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
-                if source == .edCloud && !edReadonly {
-                    ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if source == .edCloud && !edReadonly {
                         Menu {
                             Button { showNewFolder = true } label: { Label("Nouveau dossier", systemImage: "folder.badge.plus") }
                             Button { showFileImporter = true } label: { Label("Importer un fichier", systemImage: "square.and.arrow.up") }
                         } label: { Image(systemName: "plus") }
                     }
+                    NavSearchField(text: $query)
                 }
             }
             .task { await reload() }
@@ -157,19 +172,19 @@ struct FilesView: View {
     @ViewBuilder private var megaList: some View {
         if loading && folders.isEmpty && files.isEmpty {
             Spacer(); ProgressView(); Spacer()
-        } else if folders.isEmpty && files.isEmpty {
+        } else if visibleFolders.isEmpty && visibleFiles.isEmpty {
             ContentUnavailableView("Dossier vide", systemImage: "folder",
-                                   description: Text(error ?? "Aucun fichier ici."))
+                                   description: Text(q.isEmpty ? (error ?? "Aucun fichier ici.") : "Aucun résultat pour « \(query) »."))
         } else {
             List {
-                ForEach(folders) { f in
+                ForEach(visibleFolders) { f in
                     Button { path.append(f.name); Task { await load() } } label: {
                         row(name: f.name, icon: "folder.fill", tint: store.theme.accent,
                             meta: f.modified, isFolder: true)
                     }
                     .buttonStyle(.plain)
                 }
-                ForEach(files) { f in
+                ForEach(visibleFiles) { f in
                     Button { Task { await openMega(f) } } label: {
                         row(name: f.name, icon: iconFor(f.name), tint: .secondary,
                             meta: "\(ByteCountFormatter.string(fromByteCount: Int64(f.size), countStyle: .file))\(f.modified.isEmpty ? "" : " · \(f.modified)")",
@@ -226,12 +241,12 @@ struct FilesView: View {
         if loading && edFolders.isEmpty && edFiles.isEmpty && edWorkspaces.isEmpty {
             Spacer(); ProgressView(); Spacer()
         } else if source == .edWorkspaces {
-            if edWorkspaces.isEmpty {
+            if visibleWorkspaces.isEmpty {
                 ContentUnavailableView("Aucun espace de travail", systemImage: "person.3",
-                                       description: Text(error ?? "Tes classes et groupes apparaîtront ici."))
+                                       description: Text(q.isEmpty ? (error ?? "Tes classes et groupes apparaîtront ici.") : "Aucun résultat pour « \(query) »."))
             } else {
                 List {
-                    ForEach(Array(edWorkspaces.enumerated()), id: \.offset) { _, ws in
+                    ForEach(Array(visibleWorkspaces.enumerated()), id: \.offset) { _, ws in
                         let wid = J.int(ws, "id")
                         let titre = J.str(ws, "titre").isEmpty ? "Espace de travail" : J.str(ws, "titre")
                         let hasCloud = (ws["cloud"] as? Bool) ?? false
@@ -253,13 +268,13 @@ struct FilesView: View {
                 .scrollContentBackground(.hidden)
                 .refreshable { await loadEd() }
             }
-        } else if edFolders.isEmpty && edFiles.isEmpty {
+        } else if visibleEdFolders.isEmpty && visibleEdFiles.isEmpty {
             ContentUnavailableView(edReadonly ? "Dossier vide (lecture seule)" : "Dossier vide",
                                    systemImage: "folder",
-                                   description: Text(error ?? (edReadonly ? "Espace de travail ÉcoleDirecte — lecture seule." : "Aucun fichier ici.")))
+                                   description: Text(q.isEmpty ? (error ?? (edReadonly ? "Espace de travail ÉcoleDirecte — lecture seule." : "Aucun fichier ici.")) : "Aucun résultat pour « \(query) »."))
         } else {
             List {
-                ForEach(edFolders) { f in
+                ForEach(visibleEdFolders) { f in
                     Button {
                         edTrail.append(EDCrumb(label: f.name, scope: edScope, idfolder: f.id))
                         Task { await loadEd() }
@@ -275,7 +290,7 @@ struct FilesView: View {
                         }
                     }
                 }
-                ForEach(edFiles) { f in
+                ForEach(visibleEdFiles) { f in
                     Button { Task { await openEd(f) } } label: {
                         row(name: f.name, icon: iconFor(f.name), tint: .secondary,
                             meta: "\(ByteCountFormatter.string(fromByteCount: Int64(f.size), countStyle: .file))\(f.readonly ? " · lecture seule" : "")",

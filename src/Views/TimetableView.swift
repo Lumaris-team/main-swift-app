@@ -15,8 +15,8 @@ struct TimetableView: View {
     @State private var reconnect: EDReconnectModel?
     @State private var staleAt: String?
 
-    private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"]
-    private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam"]
+    private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+    private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
     private let weekKeys = ["semaineA", "semaineB"]
 
     private var weekData: [String: Any]? {
@@ -28,7 +28,7 @@ struct TimetableView: View {
         // default: today for the current week, Monday otherwise
         if week == 0 {
             let wd = Calendar.current.component(.weekday, from: Date()) // 1 = dimanche
-            return [2: 0, 3: 1, 4: 2, 5: 3, 6: 4, 7: 5][wd] ?? 0
+            return [1: 6, 2: 0, 3: 1, 4: 2, 5: 3, 6: 4, 7: 5][wd] ?? 0
         }
         return 0
     }
@@ -197,7 +197,7 @@ struct TimetableView: View {
         }
         guard !courses.isEmpty else { return nil }
 
-        let dayNames = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"]
+        let dayNames = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
         var weeks: [String: [String: [[String: Any]]]] = ["semaineA": [:], "semaineB": [:]]
         for w in weeks.keys {
             for d in dayNames { weeks[w]?[d] = [] }
@@ -218,7 +218,7 @@ struct TimetableView: View {
             guard let date = d else { continue }
             // weekday: 1=dimanche…7=samedi → map to day name
             let wd = cal.component(.weekday, from: date)
-            guard let dayName = [2: "lundi", 3: "mardi", 4: "mercredi", 5: "jeudi", 6: "vendredi", 7: "samedi"][wd] else { continue }
+            guard let dayName = [1: "dimanche", 2: "lundi", 3: "mardi", 4: "mercredi", 5: "jeudi", 6: "vendredi", 7: "samedi"][wd] else { continue }
             let weekKey = date >= nextMonday ? "semaineB" : (date >= monday ? "semaineA" : nil)
             guard let weekKey else { continue }
             weeks[weekKey]?[dayName]?.append(c)
@@ -248,7 +248,6 @@ struct TimetableView: View {
     /// fait alors fondre « Aujourd'hui » en « Après-cours ».
     private func updateAdjacentState() {
         let wd = Calendar.current.component(.weekday, from: Date()) // 1 = dimanche
-        guard wd >= 2 && wd <= 7 else { return } // pas de cours le dimanche
         let names = ["", "dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"]
         let day = J.array(J.dict(data?["semaineA"])?[names[wd]])
             .filter { !J.bool($0, "isAnnule") }

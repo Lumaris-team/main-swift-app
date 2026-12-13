@@ -56,11 +56,13 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     private struct EDCredentials { var user: String; var pass: String }
 
     // Même User-Agent que le worker ED (edUserAgent() dans informations.ts).
-    private let edUA = "Lumaris-Dashboard/1.0 (+https://lumaris.fr)"
+    private let edUA = "Lumaris-Dashboard/1.0"
 
     private struct EDHTTPResult {
         var json: [String: Any]
         var xToken: String
+        var twoFaToken: String
+        var xGtk: String
     }
 
     // Jar de cookies maison — équivalent du tableau `cookies[]` que le
@@ -173,7 +175,11 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         let xToken = http?.value(forHTTPHeaderField: "x-token") ?? ""
-        return EDHTTPResult(json: json, xToken: xToken)
+        // X-Token tourne à chaque réponse ; le 2FA-Token du login 250 est
+        // exigé sur doubleauth.awp — capturés pour la suite du flow.
+        let twoFa = http?.value(forHTTPHeaderField: "2fa-token") ?? ""
+        let xGtk = http?.value(forHTTPHeaderField: "x-gtk") ?? ""
+        return EDHTTPResult(json: json, xToken: xToken, twoFaToken: twoFa, xGtk: xGtk)
     }
 
     private func gtkCookie() -> String? {
@@ -265,13 +271,16 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     // Miroir de edLogin() : POST login.awp avec data={identifiant,motdepasse,
     // isRelogin:false,uuid[,fa]} + X-Gtk + Cookie explicites ; token = header
     // « x-token » sinon json.token (comme tokenFromHeader côté worker).
-    private func edLoginAttempt(ED: String, V: String, gtk: String, user: String, pass: String, fa: [[String: String]]?) async throws -> (json: [String: Any], token: String) {
+    private func edLoginAttempt(ED: String, V: String, gtk: String, user: String, pass: String, fa: [[String: Any]]?, cn: String? = nil, cv: String? = nil) async throws -> (json: [String: Any], token: String, twoFaToken: String) {
         var data: [String: Any] = [
             "identifiant": user,
             "motdepasse": pass,
-            "isRelogin": false,
+            "isReLogin": false,
             "uuid": "",
         ]
+        // cn/cv au niveau racine EN PLUS de fa[] — comme le client web ED.
+        if let cn { data["cn"] = cn }
+        if let cv { data["cv"] = cv }
         if let fa { data["fa"] = fa }
         let jsonData = try JSONSerialization.data(withJSONObject: data)
         let jsonStr = String(data: jsonData, encoding: .utf8) ?? "{}"
@@ -283,14 +292,16 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         let jsonToken = J.str(res.json, "token")
         let dataToken = J.str(J.dict(res.json["data"]) ?? [:], "token")
         let token = !res.xToken.isEmpty ? res.xToken : (!jsonToken.isEmpty ? jsonToken : dataToken)
-        return (res.json, token)
+        return (res.json, token, res.twoFaToken)
     }
 
     // MARK: - Flow
 
     private func fullFlow(user: String, pass: String) async {
         let ED = "https://api.ecoledirecte.com/v3"
-        let V = "4.75.0"
+        // Version de l'app mobile ED — doit être récente : doubleauth refuse
+        // les tokens émis sous une version trop ancienne (code 520).
+        let V = "4.101.4"
         do {
             // Jar propre à chaque tentative — comme le worker qui repart
             // d'un fetchGtk frais (pas de cookies d'un essai précédent).
@@ -302,18 +313,32 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             var login = try await edLoginAttempt(ED: ED, V: V, gtk: gtkRes.gtk, user: user, pass: pass, fa: nil)
             var loginJSON = login.json
             var token = login.token
+            var twoFaToken = login.twoFaToken
             var gtk = gtkRes.gtk
             var cookies = gtkRes.cookies
 
             if J.int(loginJSON, "code") == 250 {
-                guard !token.isEmpty else {
+                let pendingToken = !token.isEmpty ? token
+                    : (J.str(J.dict(loginJSON["data"]) ?? [:], "token"))
+                guard !pendingToken.isEmpty else {
                     throw APIClient.APIError.workerError("Token absent sur le login 250: \(String(data: (try? JSONSerialization.data(withJSONObject: loginJSON)) ?? Data(), encoding: .utf8) ?? "{}")")
                 }
+                // data.totp=true → 2FA par application (code à 6 chiffres), pas
+                // le questionnaire à choix — doubleauth.awp répondrait 520.
+                if J.dict(loginJSON["data"])?["totp"] as? Bool == true {
+                    throw APIClient.APIError.workerError("ÉcoleDirecte exige une vérification par application (TOTP) — désactive-la dans les réglages ED ou reconnecte-toi sur ecoledirecte.com")
+                }
                 status = "Vérification demandée…"
-                // verbe=get — mêmes headers que EDinformations (X-Token + Cookie).
-                let qRes = try await edPost("\(ED)/connexion/doubleauth.awp?verbe=get",
-                                            token: token.isEmpty ? nil : token,
-                                            formFields: [("data", "{}")])
+                // verbe=get — X-Token + 2FA-Token exigés ; X-Token tourne à
+                // chaque réponse et est recapturé pour la suite.
+                var qHeaders: [String: String] = [:]
+                if !twoFaToken.isEmpty { qHeaders["2FA-Token"] = twoFaToken }
+                let qRes = try await edPost("\(ED)/connexion/doubleauth.awp?verbe=get&v=\(V)",
+                                            token: pendingToken.isEmpty ? nil : pendingToken,
+                                            formFields: [("data", "{}")],
+                                            extraHeaders: qHeaders)
+                if !qRes.xToken.isEmpty { token = qRes.xToken }
+                if !qRes.twoFaToken.isEmpty { twoFaToken = qRes.twoFaToken }
                 let q = qRes.json
                 if J.int(q, "code") == 520 {
                     throw APIClient.APIError.workerError("Token invalide pendant l'accès au QCM")
@@ -368,13 +393,17 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                     phase = .idle; return
                 }
                 let sel = props[idx]
-                // verbe=post — miroir de completeQCMLogin : headers minimaux
-                // (Content-Type + X-Token + Cookie + UA, pas de Referer/Origin).
+                // verbe=post — cn/cv reviennent pour le relogin final.
                 status = "Validation 2FA…"
-                let paRes = try await edPost("\(ED)/connexion/doubleauth.awp?verbe=post",
+                var paHeaders: [String: String] = [:]
+                if !twoFaToken.isEmpty { paHeaders["2FA-Token"] = twoFaToken }
+                let paRes = try await edPost("\(ED)/connexion/doubleauth.awp?verbe=post&v=\(V)",
                                              token: token.isEmpty ? nil : token,
                                              formFields: [("data", edDataJSON(["choix": b64encode(sel)]))],
+                                             extraHeaders: paHeaders,
                                              browserHeaders: false)
+                if !paRes.xToken.isEmpty { token = paRes.xToken }
+                if !paRes.twoFaToken.isEmpty { twoFaToken = paRes.twoFaToken }
                 let pa = paRes.json
                 guard J.int(pa, "code") == 200,
                       let paData = J.dict(pa["data"]),
@@ -384,23 +413,25 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                 }
                 let cn = J.str(paData, "cn"), cv = J.str(paData, "cv")
 
-                // Re-login avec les facteurs fa — getGtk refait un gtk=1 frais
-                // comme côté worker (fallback GTK précédent si échec).
+                // Re-login avec les facteurs — cn/cv au niveau racine ET dans
+                // fa[] (comme le client web ED), getGtk refait un gtk=1 frais.
                 status = "Connexion (2e étape)…"
                 if let fresh = try? await fetchGtk(ED: ED, V: V) {
                     gtkRes = fresh
                 }
                 gtk = gtkRes.gtk; cookies = gtkRes.cookies
                 let relogin = try await edLoginAttempt(ED: ED, V: V, gtk: gtk, user: user, pass: pass,
-                                                       fa: [["cn": cn, "cv": cv]])
+                                                       fa: [["cn": cn, "cv": cv, "uniq": false]],
+                                                       cn: cn, cv: cv)
                 loginJSON = relogin.json
                 token = relogin.token
+                twoFaToken = relogin.twoFaToken
             }
 
             guard J.int(loginJSON, "code") == 200 else {
                 throw APIClient.APIError.workerError("Login failed with code \(J.int(loginJSON, "code")) — \(J.str(loginJSON, "message"))")
             }
-            if token.isEmpty { token = J.str(loginJSON, "token") }
+            if token.isEmpty { token = J.str(J.dict(loginJSON["data"]) ?? [:], "token") }
             let accounts = J.array(J.dict(loginJSON["data"]) ?? [:]["accounts"])
             let eleveId = J.int(accounts.first ?? [:], "id")
             guard !token.isEmpty, eleveId > 0 else {
@@ -413,15 +444,15 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                 ? Calendar.current.component(.year, from: now)
                 : Calendar.current.component(.year, from: now) - 1
             var payloads: [String: Any] = [:]
-            payloads["timetable"] = try await edFormPOST("\(ED)/eleves/\(eleveId)/emploidutemps.awp?verbe=get",
+            payloads["timetable"] = try await edFormPOST("\(ED)/eleves/\(eleveId)/emploidutemps.awp?verbe=get&v=\(V)",
                 token: token, formFields: [("data", edDataJSON(["dateDebut": "\(year)-09-01", "dateFin": "\(year + 1)-08-31", "avecTrous": true]))])
-            payloads["homeworks"] = try await edFormPOST("\(ED)/Eleves/\(eleveId)/cahierdetexte.awp?verbe=get",
+            payloads["homeworks"] = try await edFormPOST("\(ED)/Eleves/\(eleveId)/cahierdetexte.awp?verbe=get&v=\(V)",
                 token: token, formFields: [("data", edDataJSON(["anneeScolaire": ""]))])
-            let notes = try await edFormPOST("\(ED)/eleves/\(eleveId)/notes.awp?verbe=get",
+            let notes = try await edFormPOST("\(ED)/eleves/\(eleveId)/notes.awp?verbe=get&v=\(V)",
                 token: token, formFields: [("data", edDataJSON(["anneeScolaire": ""]))])
             // timeline.awp is a GET with a JSON `data` body on the web — emulate
             // with a POST form call which ED also accepts for verbe=get.
-            let timeline = try await edFormPOST("\(ED)/eleves/\(eleveId)/timeline.awp?verbe=get",
+            let timeline = try await edFormPOST("\(ED)/eleves/\(eleveId)/timeline.awp?verbe=get&v=\(V)",
                 token: token, formFields: [("data", "{}")])
             payloads["grades"] = ["notes": notes, "timeline": timeline]
 

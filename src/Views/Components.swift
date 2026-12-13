@@ -70,6 +70,31 @@ struct GlassPicker: View {
     }
 }
 
+/// Champ de recherche compact pour la barre de navigation — toujours
+/// placé à droite du bouton "+" (ToolbarItemGroup .topBarTrailing),
+/// comme la recherche à côté des onglets sur le web.
+struct NavSearchField: View {
+    @Binding var text: String
+    var prompt: String = "Rechercher"
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            TextField(prompt, text: text)
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(width: 120)
+        .liquidGlass()
+    }
+}
+
 extension View {
     func frostedSheet() -> some View {
         presentationBackground(.thickMaterial)

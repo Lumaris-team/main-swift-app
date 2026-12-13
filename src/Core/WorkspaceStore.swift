@@ -175,6 +175,39 @@ final class WorkspaceStore: ObservableObject {
         subjects.first { J.int($0, "subject_id") == id }.map { J.str($0, "subject_name") } ?? ""
     }
 
+    func subjectOf(_ id: Int) -> [String: Any]? {
+        subjects.first { J.int($0, "subject_id") == id }
+    }
+
+    /// Même sémantique que flagOn() du web : true, 1, "1", "true".
+    static func flagOn(_ v: Any?) -> Bool {
+        // NSNumber d'abord : en JSON, true/false et 1/0 arrivent en NSNumber
+        // et `as? Bool` sur NSNumber(2) renverrait aussi true.
+        if let n = v as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue }
+            return n.intValue == 1
+        }
+        if let b = v as? Bool { return b }
+        let s = (v as? String)?.lowercased()
+        return s == "1" || s == "true"
+    }
+
+    /// Le flag matière « Schéma dans les chapitres » — comme flagOn(subj.chapters_diagram) web.
+    func subjectDiagramAllowed(_ subjectId: Int) -> Bool {
+        Self.flagOn(subjectOf(subjectId)?["chapters_diagram"])
+    }
+
+    /// Le cours généré par l'IA existe-t-il ? = clé "generated" du body JSON
+    /// (miroir de chapterGeneratedText() web — les jours datés/importés ne comptent pas).
+    static func hasGeneratedCourse(_ chapter: [String: Any]) -> Bool {
+        let raw = J.str(chapter, "body")
+        guard !raw.isEmpty,
+              let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let gen = obj["generated"] as? String else { return false }
+        return !gen.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     func chapterName(_ id: Int) -> String {
         chapters.first { J.int($0, "lesson_id") == id }.map { J.str($0, "lesson_name") } ?? ""
     }
@@ -227,6 +260,70 @@ final class WorkspaceStore: ObservableObject {
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         guard let date = formatter.date(from: value) else { return false }
         return formatter.string(from: date) == value
+    }
+
+    // MARK: - Génération de cours (miroir de runCourseGeneration web)
+
+    /// Flux complet : course-status (reprise d'un job inachevé) → course-plan →
+    /// course-section × N → course-status (can_restore). Retourne le job_id —
+    /// l'appelant peut ensuite proposer « Restaurer la version précédente ».
+    @discardableResult
+    func generateCourse(lessonId: Int, withDiagram: Bool, regenerate: Bool,
+                        onStatus: ((String) -> Void)? = nil) async throws -> (jobId: Int, canRestore: Bool) {
+        var jobId = 0
+        var outline: [[String: Any]] = []
+        var done: [Bool] = []
+
+        // Reprise d'un job inachevé — mais une régénération ne reprend jamais
+        // un job « append » (payload.regenerate != true), comme sur le web.
+        if let st = try? await api.learning("course-status", ["lesson_id": lessonId]),
+           let job = st["job"] as? [String: Any],
+           (job["status"] as? String) != "done",
+           let payload = job["payload"] as? [String: Any],
+           let ol = payload["outline"] as? [Any], !ol.isEmpty,
+           (!regenerate || payload["regenerate"] as? Bool == true) {
+            jobId = J.int(job, "job_id")
+            outline = ol.compactMap { $0 as? [String: Any] }
+            let rawDone = payload["done"] as? [Any] ?? []
+            done = outline.indices.map { i in
+                guard i < rawDone.count else { return false }
+                return (rawDone[i] as? Bool) ?? ((rawDone[i] as? NSNumber)?.boolValue ?? false)
+            }
+            onStatus?("Reprise de la génération précédente…")
+        } else {
+            onStatus?(regenerate ? "Planification de la nouvelle version…" : "Planification du plan du cours…")
+            let plan = try await api.learning("course-plan", [
+                "lesson_id": lessonId,
+                "with_diagram": withDiagram,
+                "regenerate": regenerate,
+            ])
+            jobId = J.int(plan, "job_id")
+            outline = J.array(plan["outline"])
+            guard jobId > 0, !outline.isEmpty else {
+                throw APIClient.APIError.workerError("Plan invalide retourné par l'IA")
+            }
+            done = outline.map { _ in false }
+        }
+
+        for i in 0..<outline.count {
+            if i < done.count && done[i] { continue }
+            onStatus?("Section \(i + 1)/\(outline.count)…")
+            let r = try await api.learning("course-section", ["job_id": jobId, "index": i])
+            if i < done.count { done[i] = true }
+            if (r["status"] as? String) == "done" { break }
+        }
+
+        var canRestore = false
+        if let fin = try? await api.learning("course-status", ["job_id": jobId]) {
+            canRestore = fin["can_restore"] as? Bool == true
+        }
+        onStatus?("")
+        return (jobId, canRestore)
+    }
+
+    /// Restaure le body archivé par un job de régénération (course-restore web).
+    func restoreCourse(jobId: Int) async throws {
+        _ = try await api.learning("course-restore", ["job_id": jobId])
     }
 
     // MARK: - Mutations
