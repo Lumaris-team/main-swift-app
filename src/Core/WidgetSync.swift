@@ -17,6 +17,10 @@ enum WidgetSync {
     private static let dayOrder = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 
     static func refresh(store: WorkspaceStore, force: Bool = false) async {
+        // Live Activity « prochain cours » : évaluée à chaque passage, même
+        // quand la sync data est throttlée — la fenêtre T-20min/T+5min peut
+        // s'ouvrir ou se fermer entre deux refreshs.
+        await LiveActivityManager.refresh()
         if !force, Date().timeIntervalSince(lastRun) < minInterval { return }
         lastRun = Date()
 
@@ -95,6 +99,8 @@ enum WidgetSync {
 
         WidgetSnapshotStore.save(snap)
         WidgetCenter.shared.reloadAllTimelines()
+        // todayCourses vient d'être réécrit — l'activity voit les données fraîches.
+        await LiveActivityManager.refresh()
     }
 
     // MARK: - ÉcoleDirecte: snapshot fields + JSON payloads

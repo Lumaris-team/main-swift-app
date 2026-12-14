@@ -1,3 +1,4 @@
+import FamilyControls
 import SwiftUI
 import UIKit
 
@@ -6,6 +7,9 @@ import UIKit
 struct SettingsView: View {
     @ObservedObject var store: WorkspaceStore
     @EnvironmentObject var auth: AuthManager
+    @ObservedObject private var screenTime = ScreenTimeManager.shared
+    @ObservedObject private var calendarSync = CalendarSyncManager.shared
+    @State private var confirmClearCalendar = false
 
     @State private var backgroundType = "gradient"
     @State private var gradientStyle = "linear"
@@ -109,6 +113,21 @@ struct SettingsView: View {
                     }
                 }
 
+                Section {
+                    Toggle("Prochain cours sur l'écran verrouillé", isOn: Binding(
+                        get: { LiveActivityManager.isEnabled },
+                        set: { LiveActivityManager.setEnabled($0) }
+                    ))
+                } header: {
+                    Text("Écran verrouillé")
+                } footer: {
+                    Text("Affiche la salle du prochain cours en direct sur l'écran verrouillé, de 20 min avant le début à 5 min après — comme un enregistrement en cours, l'app décide seule de l'afficher.")
+                }
+
+                screenTimeSection
+
+                calendarSection
+
                 Section("Sécurité") {
                     LabeledContent("Compte", value: auth.username ?? "inconnu")
                     LabeledContent("Expiration JWT", value: auth.jwtExp > .distantPast
@@ -160,6 +179,98 @@ struct SettingsView: View {
     // MARK: - Stockage
 
     @ViewBuilder
+    private var screenTimeSection: some View {
+        Section {
+            if !screenTime.authorized {
+                Button {
+                    Task { await screenTime.requestAuthorization() }
+                } label: {
+                    Label("Autoriser le temps d'écran", systemImage: "hourglass")
+                }
+                Text("L'autorisation « Temps d'écran » d'iOS est nécessaire pour lire l'usage des apps et les bloquer.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                ForEach($screenTime.rules) { $rule in
+                    ScreenTimeRuleRow(rule: $rule) {
+                        screenTime.rules.removeAll { $0.id == rule.id }
+                    }
+                }
+                .onDelete { screenTime.rules.remove(atOffsets: $0) }
+                Button {
+                    screenTime.rules.append(ScreenTimeRule())
+                } label: {
+                    Label("Ajouter une règle de blocage", systemImage: "plus.circle")
+                }
+            }
+            if let err = screenTime.lastError {
+                Text(err).foregroundStyle(AppTheme.uiDanger).font(.footnote)
+            }
+        } header: {
+            Text("Temps d'écran")
+        } footer: {
+            Text("Chaque règle masque les apps, catégories ou sites choisis tant qu'il reste au moins le nombre de tâches indiqué — le bouclier se lève dès qu'il n'en reste plus assez. Le blocage utilise l'autorisation Family Controls d'Apple (disponible en développement ; une approbation Apple est requise pour la distribution).")
+        }
+    }
+
+    private var calendarSection: some View {
+        Section {
+            if !calendarSync.authorized {
+                Button {
+                    Task {
+                        if await calendarSync.requestAccess() {
+                            calendarSync.refreshAuthorization()
+                        }
+                    }
+                } label: {
+                    Label("Autoriser l'accès au calendrier", systemImage: "calendar.badge.plus")
+                }
+                Text("L'accès au calendrier permet de mirer les cours ED et tes tâches dans un calendrier « Lumaris » dédié.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Toggle("Synchroniser vers Apple Calendrier", isOn: Binding(
+                    get: { calendarSync.enabled },
+                    set: { on in
+                        calendarSync.enabled = on
+                        if on {
+                            Task { await calendarSync.syncFromStore(store) }
+                        }
+                    }
+                ))
+                if calendarSync.enabled {
+                    LabeledContent("Dernière synchro", value: calendarSync.lastSync.map { J.fmtDateTime($0) } ?? "—")
+                    if !calendarSync.status.isEmpty {
+                        Text(calendarSync.status).font(.caption).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Button {
+                            Task { await calendarSync.syncFromStore(store) }
+                        } label: {
+                            Label(calendarSync.syncing ? "Synchro…" : "Synchroniser maintenant",
+                                  systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .disabled(calendarSync.syncing)
+                        Spacer()
+                        Button("Vider le calendrier", role: .destructive) {
+                            confirmClearCalendar = true
+                        }
+                        .font(.footnote)
+                    }
+                }
+            }
+        } header: {
+            Text("Calendrier Apple")
+        } footer: {
+            Text("Reflète les 14 prochains jours : cours ÉcoleDirecte + tes tâches et événements planifiés (créneau précis → horaire, moment de la journée → plage, sinon journée entière). Tout vit dans un calendrier « Lumaris » dédié — « Vider le calendrier » le retire entièrement, et les événements obsolètes sont supprimés à chaque synchro.")
+        }
+        .confirmationDialog("Vider le calendrier « Lumaris » ?",
+                            isPresented: $confirmClearCalendar, titleVisibility: .visible) {
+            Button("Tout retirer", role: .destructive) { calendarSync.removeAll() }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("Tous les événements synchronisés seront supprimés du calendrier Apple. Le calendrier lui-même est conservé.")
+        }
+    }
+
     private var storageSection: some View {
         Section("Stockage") {
             if statsLoading && stats == nil {
@@ -660,5 +771,31 @@ private struct LookupEditorView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+// MARK: - Règle de blocage temps d'écran
+
+private struct ScreenTimeRuleRow: View {
+    @Binding var rule: ScreenTimeRule
+    let onDelete: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                TextField("Nom de la règle", text: $rule.label)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Toggle("Active", isOn: $rule.enabled).labelsHidden()
+            }
+            FamilyActivityPicker(selection: $rule.selection)
+            Stepper(value: $rule.minTasks, in: 1...50) {
+                Text("Blocage si ≥ \(rule.minTasks) tâche(s) restante(s)")
+                    .font(.subheadline)
+            }
+            Button("Supprimer la règle", role: .destructive) { onDelete() }
+                .font(.footnote)
+        }
+        .padding(.vertical, 4)
     }
 }

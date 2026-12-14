@@ -606,6 +606,9 @@ struct ImportLessonSheet: View {
     @State private var text = ""
     @State private var sessionDate = Date()
     @State private var genFlashcards = false
+    @State private var webSearch = ""
+    @State private var analyzePhotosWithAI = false
+    @State private var photoAnalysisStatus: String?
     @State private var busy = false
     @State private var error: String?
 
@@ -635,6 +638,13 @@ struct ImportLessonSheet: View {
                         Text("Leçons enregistrées").tag("raw_recorded_lessons")
                     }
                     Toggle("Générer des flashcards après import", isOn: $genFlashcards)
+                    Picker("Recherche web", selection: $webSearch) {
+                        Text("Désactivée").tag("")
+                        Text("Vérifier l'orthographe").tag("spelling")
+                        Text("Vérifier (superficiel)").tag("quick")
+                        Text("Vérifier en profondeur").tag("deep")
+                        Text("Ajouter les informations manquantes").tag("enrich")
+                    }
                 }
                 Section("Date de séance") {
                     DatePicker("", selection: $sessionDate, displayedComponents: .date)
@@ -660,6 +670,10 @@ struct ImportLessonSheet: View {
                         }
                     }
                     .font(.subheadline)
+                    Toggle("Analyser les photos avec l'IA", isOn: $analyzePhotosWithAI)
+                    if let photoAnalysisStatus {
+                        Text(photoAnalysisStatus).font(.caption).foregroundStyle(.secondary)
+                    }
                     if isRecording {
                         Label {
                             TimelineView(.periodic(from: .now, by: 1)) { ctx in
@@ -759,12 +773,42 @@ struct ImportLessonSheet: View {
     private func loadPhotos(_ items: [PhotosPickerItem]) async {
         photoItems = []
         for item in items {
-            if let data = try? await item.loadTransferable(type: Data.self) {
-                let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
-                let mime = item.supportedContentTypes.first?.preferredMIMEType ?? "image/jpeg"
-                pending.append(PendingFile(name: "Photo \(pending.count + 1).\(ext)", mime: mime, source: .data(data)))
+            guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+            if analyzePhotosWithAI {
+                // Vision import — the AI worker picks each provider's native
+                // image format (Gemini inline_data, Groq image_url, Workers AI
+                // vision). Convert to JPEG first: providers don't read HEIC.
+                photoAnalysisStatus = "Analyse IA de la photo…"
+                guard let ui = UIImage(data: data),
+                      let jpeg = ui.jpegData(compressionQuality: 0.85) else {
+                    photoAnalysisStatus = "Photo illisible — ignorée."
+                    continue
+                }
+                do {
+                    let res = try await store.api.learning("import-image", [
+                        "image": jpeg.base64EncodedString(),
+                        "mime": "image/jpeg",
+                        "source": "import",
+                        "web_search": webSearch,
+                    ])
+                    if let t = res["text"] as? String,
+                       !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        text = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? t : "\(text)\n\n\(t)"
+                        photoAnalysisStatus = "Texte de la photo ajouté ci-dessus."
+                    } else {
+                        photoAnalysisStatus = "L'IA n'a rien reconnu sur cette photo."
+                    }
+                } catch {
+                    photoAnalysisStatus = "Analyse IA impossible : \(error.localizedDescription)"
+                }
+                continue
             }
+            let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
+            let mime = item.supportedContentTypes.first?.preferredMIMEType ?? "image/jpeg"
+            pending.append(PendingFile(name: "Photo \(pending.count + 1).\(ext)", mime: mime, source: .data(data)))
         }
+        if !analyzePhotosWithAI { photoAnalysisStatus = nil }
     }
 
     private func toggleRecording() {
@@ -878,6 +922,7 @@ struct ImportLessonSheet: View {
                     "source": "import",
                     "lesson_id": lessonId,
                     "subject_id": J.int(chapter, "subject_id"),
+                    "web_search": webSearch,
                 ]), let cleanedText = cleaned["text"] as? String, !cleanedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     outText = cleanedText
                 }

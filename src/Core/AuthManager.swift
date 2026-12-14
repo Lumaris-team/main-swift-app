@@ -99,17 +99,28 @@ final class AuthManager: ObservableObject {
 
     // MARK: - Exchange / renewal
 
+    /// Issue d'un renouvellement :
+    /// - .renewed     : nouveau JWT + OTT en poche ;
+    /// - .rejected    : le serveur a définitivement refusé (jeton/session
+    ///   mort — reason token_invalid / session_expired) → déconnexion juste ;
+    /// - .unreachable : panne réseau ou worker — la session est probablement
+    ///   encore bonne, on la CONSERVE et on réessaie au prochain appel.
+    enum RenewResult { case renewed, rejected, unreachable }
+
     /// POST /api/auth/exchange { username, oneTimeToken } → fresh JWT.
     /// La session persistante (session-resolve) est tentée en premier :
     /// elle ne dépend pas de l'OTT, donc un renouvellement web ou un
     /// changement d'IP ne peut plus déconnecter l'app.
     @discardableResult
-    func exchange() async -> Bool {
-        guard let base = workerBase, let user = username else { return false }
-        if let sid = sessionId, await resolvePersistentSession(base: base, sessionId: sid) {
-            return true
+    func exchange() async -> RenewResult {
+        guard let base = workerBase, let user = username else { return .unreachable }
+        if let sid = sessionId {
+            let r = await resolvePersistentSession(base: base, sessionId: sid)
+            if r == .renewed { return .renewed }
+            // .rejected → sessionId déjà oublié, on retombe sur l'OTT ;
+            // .unreachable → l'OTT peut quand même aboutir.
         }
-        guard let ott = oneTimeToken else { return false }
+        guard let ott = oneTimeToken else { return .unreachable }
         var req = URLRequest(url: base.appendingPathComponent("api/auth/exchange"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -118,19 +129,25 @@ final class AuthManager: ObservableObject {
             "username": user,
             "oneTimeToken": ott,
         ])
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse, http.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              json["valid"] as? Bool == true,
-              let newJWT = json["jwt"] as? String,
-              let newOTT = json["oneTimeToken"] as? String else { return false }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return .unreachable }
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              json?["valid"] as? Bool == true,
+              let newJWT = json?["jwt"] as? String,
+              let newOTT = json?["oneTimeToken"] as? String else {
+            // reason=token_invalid → le serveur a statué : session morte.
+            // Tout le reste (panne worker, 500, JSON inattendu) → on garde
+            // la session et on réessaiera — jamais de déconnexion sur une
+            // simple panne réseau.
+            return J.str(json ?? [:], "reason") == "token_invalid" ? .rejected : .unreachable
+        }
         jwt = newJWT
         oneTimeToken = newOTT
         persist(jwt: newJWT, oneTimeToken: newOTT, username: user)
         // Premier échange réussi sans sessionId (compte existant) → on en
         // crée une pour que les prochains renouvellements soient robustes.
         await ensurePersistentSession()
-        return true
+        return .renewed
     }
 
     // MARK: - Persistent session (« rester connecté »)
@@ -162,29 +179,36 @@ final class AuthManager: ObservableObject {
 
     /// POST /api/auth/session-resolve { sessionId } → fresh JWT + rotated OTT.
     /// Fenêtre glissante de 30 jours — indépendante du flux OTT classique.
-    private func resolvePersistentSession(base: URL, sessionId sid: String) async -> Bool {
+    /// Le sessionId n'est effacé QUE sur refus définitif (reason
+    /// session_expired) : une panne réseau ne doit jamais déconnecter.
+    private func resolvePersistentSession(base: URL, sessionId sid: String) async -> RenewResult {
         var req = URLRequest(url: base.appendingPathComponent("api/auth/session-resolve"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 15
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["sessionId": sid])
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse, http.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              json["valid"] as? Bool == true,
-              let newJWT = json["jwt"] as? String,
-              let newOTT = json["oneTimeToken"] as? String,
-              let user = json["username"] as? String ?? username else {
-            // Session révoquée/expirée → on l'oublie et on retombe sur l'OTT.
-            self.sessionId = nil
-            Keychain.delete("sessionId")
-            return false
+              let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+            return .unreachable
+        }
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard json?["valid"] as? Bool == true,
+              let newJWT = json?["jwt"] as? String,
+              let newOTT = json?["oneTimeToken"] as? String,
+              let user = json?["username"] as? String ?? username else {
+            if J.str(json ?? [:], "reason") == "session_expired" {
+                // Session révoquée/expirée → on l'oublie et on retombe sur l'OTT.
+                self.sessionId = nil
+                Keychain.delete("sessionId")
+                return .rejected
+            }
+            return .unreachable
         }
         jwt = newJWT
         oneTimeToken = newOTT
         self.username = user
         persist(jwt: newJWT, oneTimeToken: newOTT, username: user)
-        return true
+        return .renewed
     }
 
     func signOut() {

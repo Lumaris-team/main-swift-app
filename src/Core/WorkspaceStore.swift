@@ -1,3 +1,4 @@
+import FamilyControls
 import Foundation
 
 /// Workspace data store — mirrors `loadAll()` in workspace/script.js:
@@ -22,20 +23,27 @@ final class WorkspaceStore: ObservableObject {
 
     /// Populate the store from the on-disk mirror so the app works fully
     /// offline; the network refresh in loadAll() overwrites it.
-    private func hydrateFromMirror() {
+    /// Lecture miroir hors MainActor — parser toutes les tables en JSON
+    /// synchrone sur le main gelait le lancement sur les gros comptes.
+    private func hydrateFromMirror() async {
         let mirror = LocalMirror.shared
-        var t: [String: [[String: Any]]] = [:]
-        for table in Self.tableOrder {
-            let rows = mirror.rows(database: "timetable", table: table)
-            if !rows.isEmpty { t[table] = rows }
-        }
+        let tableOrder = Self.tableOrder
+        let snapshot = await Task.detached(priority: .userInitiated) {
+            var t: [String: [[String: Any]]] = [:]
+            for table in tableOrder {
+                let rows = mirror.rows(database: "timetable", table: table)
+                if !rows.isEmpty { t[table] = rows }
+            }
+            let s = mirror.rows(database: "subjects_data", table: "subjects")
+            let c = mirror.rows(database: "subjects_data", table: "chapters")
+            let customization = mirror.rows(database: "settings", table: "customization")
+            return (t, s, c, customization)
+        }.value
+        let (t, s, c, customization) = snapshot
         if !t.isEmpty { tables = t }
-        let s = mirror.rows(database: "subjects_data", table: "subjects")
         if !s.isEmpty { subjects = s }
-        let c = mirror.rows(database: "subjects_data", table: "chapters")
         if !c.isEmpty { chapters = c }
         // customization est clé/valeur : une ligne par setting, `active` = valeur.
-        let customization = mirror.rows(database: "settings", table: "customization")
         var themeSettings: [String: Any] = [:]
         for row in customization {
             let key = J.str(row, "setting")
@@ -57,11 +65,19 @@ final class WorkspaceStore: ObservableObject {
                                 subjectsRows: [[String: Any]],
                                 chapterRows: [[String: Any]]) {
         let mirror = LocalMirror.shared
-        for (table, rows) in tasksTables { mirror.save(database: "timetable", table: table, rows: rows) }
-        mirror.save(database: "subjects_data", table: "subjects", rows: subjectsRows)
-        mirror.save(database: "subjects_data", table: "chapters", rows: chapterRows)
-        Task {
-            guard let dump = try? await api.dump(),
+        let tasksTablesCopy = tasksTables
+        let subjectsRowsCopy = subjectsRows
+        let chapterRowsCopy = chapterRows
+        // Écriture miroir hors MainActor — prettyPrinted sur toutes les
+        // tables est trop lourd pour le thread UI.
+        Task.detached(priority: .utility) {
+            for (table, rows) in tasksTablesCopy { mirror.save(database: "timetable", table: table, rows: rows) }
+            mirror.save(database: "subjects_data", table: "subjects", rows: subjectsRowsCopy)
+            mirror.save(database: "subjects_data", table: "chapters", rows: chapterRowsCopy)
+        }
+        let apiClient = api
+        Task.detached(priority: .utility) {
+            guard let dump = try? await apiClient.dump(),
                   let dbs = J.dict(dump["databases"]) else { return }
             for (db, tables) in dbs {
                 guard let tableMap = tables as? [String: Any] else { continue }
@@ -73,7 +89,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func loadAll() async {
-        hydrateFromMirror()
+        await hydrateFromMirror()
         isLoading = true
         lastError = nil
         taskLoadError = nil
@@ -119,6 +135,85 @@ final class WorkspaceStore: ObservableObject {
         persistAndDump(tasksTables: tables, subjectsRows: subjects, chapterRows: chapters)
         // Refresh home-screen widgets with the fresh data (throttled).
         Task { await WidgetSync.refresh(store: self) }
+        await applyScreenTime()
+        Task { await CalendarSyncManager.shared.syncIfNeeded(self) }
+    }
+
+    // MARK: - Temps d'écran (FamilyControls / DeviceActivity)
+
+    /// Après chaque chargement : consomme les hits d'usage (→ coche les
+    /// tâches liées), (re)enregistre les moniteurs DeviceActivity et applique
+    /// les boucliers « N tâches restantes ».
+    private func applyScreenTime() async {
+        let st = ScreenTimeManager.shared
+        st.refreshAuthorization()
+
+        // 1) Hits d'usage → cocher l'occurrence du jour correspondante.
+        let hits = st.consumeHits()
+        if !hits.isEmpty {
+            var toggles: [(table: String, id: Int, date: String?)] = []
+            for hit in hits {
+                let parts = hit.activity.split(separator: ".")
+                guard parts.count == 4, parts[0] == "lumaris", parts[1] == "task",
+                      let taskId = Int(parts[3]) else { continue }
+                let table = String(parts[2])
+                guard let rows = tables[table],
+                      let row = rows.first(where: { J.int($0, "task_id") == taskId }) else { continue }
+                if table.hasPrefix("repeat") {
+                    if !TimetableView.doneDates(row).contains(hit.date) {
+                        toggles.append((table, taskId, hit.date))
+                    }
+                } else if !J.bool(row, "is_done") {
+                    toggles.append((table, taskId, nil))
+                }
+            }
+            for t in toggles {
+                var payload: [String: Any] = ["table": t.table, "task_id": t.id, "today": J.todayKey()]
+                if let d = t.date { payload["date"] = d }
+                _ = try? await api.tasks("toggle", payload)
+            }
+            if !toggles.isEmpty { await loadAll(); return }
+        }
+
+        // 2) Moniteurs DeviceActivity depuis les liens additional_data.screen_time.
+        var links: [(key: String, selection: FamilyActivitySelection, minutes: Int)] = []
+        for table in ["tasks", "repeat_tasks", "events", "repeat_events"] {
+            for row in tables[table] ?? [] {
+                guard let link = Self.screenTimeLink(row) else { continue }
+                links.append((key: "\(table).\(J.int(row, "task_id"))", selection: link.0, minutes: link.1))
+            }
+        }
+        st.syncTaskMonitoring(links)
+
+        // 3) Boucliers selon le nombre de tâches restantes.
+        st.reevaluate(pendingCount: pendingTaskCount)
+    }
+
+    /// Lien « temps d'écran » d'une ligne : additional_data.screen_time =
+    /// {enabled, minutes, selection(<FamilyActivitySelection JSON>)}.
+    private static func screenTimeLink(_ row: [String: Any]) -> (FamilyActivitySelection, Int)? {
+        let raw = J.str(row, "additional_data")
+        guard !raw.isEmpty, let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let st = obj["screen_time"] as? [String: Any] else { return nil }
+        let enabled = st["enabled"] as? Bool == true || (st["enabled"] as? NSNumber)?.intValue == 1
+        guard enabled,
+              let sel = ScreenTimeManager.selectionFromJSON(st["selection"]) else { return nil }
+        let minutes = max(1, (st["minutes"] as? NSNumber)?.intValue ?? 15)
+        return (sel, minutes)
+    }
+
+    /// Tâches « à faire » : non terminées (one-shot) + récurrentes ayant une
+    /// prochaine occurrence — alimente les règles de blocage.
+    private var pendingTaskCount: Int {
+        var n = 0
+        for table in ["tasks", "events"] {
+            for row in tables[table] ?? [] where !J.bool(row, "is_done") { n += 1 }
+        }
+        for table in ["repeat_tasks", "repeat_events"] {
+            for row in tables[table] ?? [] where !J.str(row, "next_date").isEmpty { n += 1 }
+        }
+        return n
     }
 
     // MARK: - Row helpers
@@ -329,7 +424,15 @@ final class WorkspaceStore: ObservableObject {
     // MARK: - Mutations
 
     func toggleDone(table: String, taskId: Int) async {
-        _ = try? await api.tasks("toggle", ["table": table, "task_id": taskId, "today": J.todayKey()])
+        await toggleDone(table: table, taskId: taskId, date: nil)
+    }
+
+    /// `date` = "YYYY-MM-DD" de l'occurrence pour les tables repeat_* —
+    /// permet de cocher une occurrence précise depuis l'emploi du temps.
+    func toggleDone(table: String, taskId: Int, date: String?) async {
+        var payload: [String: Any] = ["table": table, "task_id": taskId, "today": J.todayKey()]
+        if let date, !date.isEmpty { payload["date"] = date }
+        _ = try? await api.tasks("toggle", payload)
         await loadAll()
     }
 

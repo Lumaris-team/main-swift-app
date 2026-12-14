@@ -821,5 +821,6 @@ struct LumarisWidgetBundle: WidgetBundle {
         AveragesWidget()
         OverdueWidget()
         DashboardWidget()
+        CourseLiveActivity()
     }
 }

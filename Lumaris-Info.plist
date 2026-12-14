@@ -10,6 +10,12 @@
 	<array>
 		<string>fetch</string>
 	</array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Lumaris synchronise ton emploi du temps et tes tâches dans un calendrier « Lumaris » dédié, que tu peux retirer à tout moment.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Lumaris synchronise ton emploi du temps et tes tâches dans un calendrier « Lumaris » dédié.</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.danielersen.lumaris.bgrefresh</string>
