@@ -14,6 +14,11 @@ struct TimetableView: View {
     @State private var dayIndex = -1 // -1 = aujourd'hui si possible
     @State private var reconnect: EDReconnectModel?
     @State private var staleAt: String?
+    @State private var userItems: [String: [[String: Any]]] = [:]
+    @State private var showSlotEditor = false
+    @State private var editorPreset: (start: String, end: String)? = nil
+    @State private var detailItem: TTDetailItem? = nil
+    @State private var showWakeUps = false
 
     private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
     private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
@@ -37,6 +42,106 @@ struct TimetableView: View {
         guard let wd = weekData else { return [] }
         return J.array(wd[days[selectedDay]])
             .sorted { J.str($0, "horaireDebut") < J.str($1, "horaireDebut") }
+    }
+
+    /// Date réelle du jour affiché (semaine courante ou suivante).
+    private var selectedDate: Date {
+        let cal = Calendar.current
+        let now = Date()
+        let weekday = cal.component(.weekday, from: now) // 1 = dimanche
+        let monday = cal.date(byAdding: .day, value: -(weekday == 1 ? 6 : weekday - 2), to: cal.startOfDay(for: now))!
+        return cal.date(byAdding: .day, value: week * 7 + selectedDay, to: monday)!
+    }
+
+    // MARK: - Items utilisateur (tâches/événements) sur la grille
+
+    /// Une ligne de la liste du jour : cours ED, item planifié ou créneau libre.
+    private enum TTKind {
+        case course([String: Any])
+        case item(table: String, row: [String: Any], dayKey: String, done: Bool)
+        case free(startMin: Int, endMin: Int)
+    }
+    private struct TTEntry: Identifiable {
+        let id: String
+        let kind: TTKind
+        let sortMin: Int
+    }
+
+    private var dayEntries: [TTEntry] {
+        let dayKey = Self.dayKey(selectedDate)
+        let items = itemsOn(dayKey)
+        var timedItems: [(TTEntry, Int)] = []
+        var untimed: [TTEntry] = []
+        for it in items {
+            let sp = Self.slotParts(J.str(it.row, "slot"))
+            if let s = sp.startMin {
+                timedItems.append((TTEntry(id: "i-\(it.table)-\(J.int(it.row, "task_id"))", kind: .item(table: it.table, row: it.row, dayKey: dayKey, done: it.done), sortMin: s), s))
+            } else {
+                untimed.append(TTEntry(id: "i-\(it.table)-\(J.int(it.row, "task_id"))", kind: .item(table: it.table, row: it.row, dayKey: dayKey, done: it.done), sortMin: 9999))
+            }
+        }
+        // Intervalles occupés = cours non annulés + items à créneau précis.
+        var busy: [(Int, Int)] = []
+        for c in courses where !J.bool(c, "isAnnule") {
+            let startStr = J.str(c, "horaireDebut").isEmpty ? J.str(c, "start") : J.str(c, "horaireDebut")
+            let endStr = J.str(c, "horaireFin").isEmpty ? J.str(c, "end") : J.str(c, "horaireFin")
+            if let s = Self.hmToMin(startStr) {
+                busy.append((s, Self.hmToMin(endStr) ?? s + 55))
+            }
+        }
+        for (entry, s) in timedItems {
+            if case .item(_, let row, _, _) = entry.kind {
+                let sp = Self.slotParts(J.str(row, "slot"))
+                busy.append((s, sp.endMin ?? s + 60))
+            }
+        }
+        busy.sort { $0.0 < $1.0 }
+        var merged: [(Int, Int)] = []
+        for (s, e) in busy {
+            if let last = merged.last, s <= last.1 { merged[merged.count - 1].1 = max(last.1, e) }
+            else { merged.append((s, e)) }
+        }
+        // Créneaux libres 08:00–19:00, >= 45 min.
+        var free: [(Int, Int)] = []
+        var cursor = 8 * 60
+        for (s, e) in merged {
+            let gs = max(cursor, 8 * 60), ge = min(s, 19 * 60)
+            if ge - gs >= 45 { free.append((gs, ge)) }
+            cursor = max(cursor, e)
+        }
+        if 19 * 60 - max(cursor, 8 * 60) >= 45 { free.append((max(cursor, 8 * 60), 19 * 60)) }
+
+        var entries: [TTEntry] = courses.map { c in
+            TTEntry(id: "c-\(J.int(c, "id"))", kind: .course(c), sortMin: Self.hmToMin(J.str(c, "horaireDebut")) ?? 9999)
+        }
+        entries += timedItems.map { $0.0 }
+        entries += free.map { TTEntry(id: "f-\($0.0)", kind: .free(startMin: $0.0, endMin: $0.1), sortMin: $0.0) }
+        entries += untimed
+        return entries.sorted { $0.sortMin < $1.sortMin }
+    }
+
+    private struct DayItem { let table: String; let row: [String: Any]; let done: Bool }
+
+    /// Occurrences du jour pour toutes les tables de tâches/événements.
+    private func itemsOn(_ dayKey: String) -> [DayItem] {
+        let cal = Calendar.current
+        guard let day = Self.dayDate(dayKey) else { return [] }
+        var out: [DayItem] = []
+        for (table, rows) in userItems {
+            for row in rows {
+                if table.contains("repeat") {
+                    guard let anchor = J.date(row, "remind_date") else { continue }
+                    let parts = Self.recurrenceParts(row)
+                    guard Self.occursOn(rec: parts.rec, freq: parts.freq, anchor: anchor, day: day, cal: cal) else { continue }
+                    let done = Self.doneDates(row).contains(dayKey)
+                    out.append(DayItem(table: table, row: row, done: done))
+                } else {
+                    guard String(J.str(row, "remind_date").prefix(10)) == dayKey else { continue }
+                    out.append(DayItem(table: table, row: row, done: J.bool(row, "is_done")))
+                }
+            }
+        }
+        return out
     }
 
     var body: some View {
@@ -89,26 +194,68 @@ struct TimetableView: View {
                             .buttonStyle(.borderedProminent)
                     }
                 } else {
-                    List(courses, id: \.self.courseId) { c in
-                        CourseCard(course: c, accent: store.theme.accent)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                    List(dayEntries) { entry in
+                        switch entry.kind {
+                        case .course(let c):
+                            CourseCard(course: c, accent: store.theme.accent)
+                        case .item(let table, let row, let dayKey, let done):
+                            TTItemCard(table: table, row: row, dayKey: dayKey, done: done, accent: store.theme.accent) {
+                                Task { await toggleItem(DayItem(table: table, row: row, done: done), dayKey: dayKey) }
+                            } onOpen: {
+                                detailItem = TTDetailItem(table: table, row: row)
+                            }
+                        case .free(let s, let e):
+                            FreeSlotRow(startMin: s, endMin: e, accent: store.theme.accent) {
+                                editorPreset = (String(format: "%02d:%02d", s / 60, s % 60), String(format: "%02d:%02d", e / 60, e % 60))
+                                showSlotEditor = true
+                            }
+                        }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .overlay {
-                        if courses.isEmpty {
-                            ContentUnavailableView("Aucun cours", systemImage: "calendar",
-                                                   description: Text("Pas de cours ce jour-là."))
+                        if dayEntries.isEmpty {
+                            ContentUnavailableView("Journée libre", systemImage: "calendar",
+                                                   description: Text("Aucun cours ni tâche — ajoute quelque chose avec ＋."))
                         }
                     }
                 }
             }
             .background { store.theme.backgroundView() }
             .toolbarBackground(.hidden, for: .navigationBar)
-            .refreshable { await load() }
-            .task { if data == nil { await load() } }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 12) {
+                        Button {
+                            showWakeUps = true
+                        } label: {
+                            Image(systemName: "alarm")
+                        }
+                        .accessibilityLabel("Réveils")
+                        Button {
+                            editorPreset = nil
+                            showSlotEditor = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("Ajouter une tâche ou un événement")
+                    }
+                }
+            }
+            .refreshable { await load(); await loadItems() }
+            .task { if data == nil { await load() }; await loadItems() }
+            .sheet(isPresented: $showSlotEditor) {
+                SlotEditorView(store: store, day: selectedDate, preset: editorPreset) {
+                    editorPreset = nil
+                    Task { await loadItems() }
+                }
+            }
+            .sheet(item: $detailItem) { item in
+                TaskDetailView(store: store, table: item.table, row: item.row) {
+                    detailItem = nil
+                    Task { await loadItems() }
+                }
+            }
             .sheet(item: Binding(
                 get: { qcm.map { QCMItem(id: UUID(), question: $0.question, propositions: $0.propositions) } },
                 set: { if $0 == nil { qcm = nil } }
@@ -120,6 +267,16 @@ struct TimetableView: View {
             }
             .sheet(item: $reconnect) { model in
                 EDReconnectSheet(model: model)
+            }
+            .sheet(isPresented: $showWakeUps) {
+                WakeUpsView(store: store)
+                    .onDisappear {
+                        // Resynchronise le calendrier même si la synchro
+                        // automatique est encore dans sa fenêtre de throttle.
+                        if CalendarSyncManager.shared.enabled {
+                            Task { await CalendarSyncManager.shared.syncFromStore(store) }
+                        }
+                    }
             }
         }
     }
@@ -266,6 +423,171 @@ struct TimetableView: View {
         d.set(hasAdjacent, forKey: "edHadAdjacentCourses")
     }
 
+    // MARK: - Helpers statiques (miroir web timetable.js)
+
+    struct SlotInfo {
+        let kind: String // "none" | "daypart" | "time"
+        let label: String
+        let startMin: Int?
+        let endMin: Int?
+    }
+    private static let slotLabels = ["morning": "Matin", "afternoon": "Après-midi", "evening": "Soir", "allday": "Journée"]
+
+    static func slotParts(_ s: String) -> SlotInfo {
+        let v = s.trimmingCharacters(in: .whitespaces)
+        if v.isEmpty { return SlotInfo(kind: "none", label: "", startMin: nil, endMin: nil) }
+        if let label = slotLabels[v] { return SlotInfo(kind: "daypart", label: label, startMin: nil, endMin: nil) }
+        // "HH:MM" ou "HH:MM-HH:MM"
+        let parts = v.split(separator: "-").map { $0.trimmingCharacters(in: .whitespaces) }
+        func parseHM(_ str: String) -> (Int, Int)? {
+            let bits = str.split(separator: ":")
+            guard bits.count == 2, let h = Int(bits[0]), let m = Int(bits[1]), h < 24, m < 60 else { return nil }
+            return (h, m)
+        }
+        if let (h, m) = parseHM(parts[0]) {
+            let startMin = h * 60 + m
+            var endMin: Int? = nil
+            var label = String(format: "%02d:%02d", h, m)
+            if parts.count > 1, let (h2, m2) = parseHM(parts[1]) {
+                endMin = h2 * 60 + m2
+                label += String(format: "–%02d:%02d", h2, m2)
+            }
+            return SlotInfo(kind: "time", label: label, startMin: startMin, endMin: endMin)
+        }
+        return SlotInfo(kind: "none", label: "", startMin: nil, endMin: nil)
+    }
+
+    static func hmToMin(_ s: String) -> Int? {
+        let bits = s.prefix(5).split(separator: ":")
+        guard bits.count == 2, let h = Int(bits[0]), let m = Int(bits[1]) else { return nil }
+        return h * 60 + m
+    }
+
+    static func dayKey(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f.string(from: d)
+    }
+
+    static func dayDate(_ key: String) -> Date? {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f.date(from: key)
+    }
+
+    // MARK: - Récurrence (miroir occursOnDate du web)
+
+    private static func adDict(_ row: [String: Any]) -> [String: Any] {
+        if let d = J.dict(row["additional_data"]) { return d }
+        guard let s = row["additional_data"] as? String,
+              let data = s.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) else { return [:] }
+        return J.dict(obj) ?? [:]
+    }
+
+    static func recurrenceParts(_ row: [String: Any]) -> (rec: [String: Any], freq: String) {
+        let ad = adDict(row)
+        let rec = J.dict(ad["recurrence"]) ?? [:]
+        let freq = J.optStr(rec, "freq") ?? J.optStr(row, "frequency") ?? "custom"
+        return (rec, freq)
+    }
+
+    private static func intList(_ v: Any?) -> [Int] {
+        (v as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue ?? Int("\($0)") } ?? []
+    }
+
+    // Jours fériés français — calculés (miroir web/cron).
+    private static func easterSunday(_ y: Int) -> (month: Int, day: Int) {
+        let a = y % 19, b = y / 100, c = y % 100
+        let d = b / 4, e = b % 4, f = (b + 8) / 25, g = (b - f + 1) / 3
+        let h = (19 * a + b - d - g + 15) % 30
+        let i = c / 4, k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7
+        let m = (a + 11 * h + 22 * l) / 451
+        let month = (h + l - 7 * m + 114) / 31
+        let day = (h + l - 7 * m + 114) % 31 + 1
+        return (month, day)
+    }
+    private static let frHolidayFixed: Set<String> = ["1-1", "5-1", "8-5", "14-7", "15-8", "1-11", "11-11", "25-12"]
+    static func isFrenchHoliday(_ date: Date, cal: Calendar) -> Bool {
+        let y = cal.component(.year, from: date)
+        let m = cal.component(.month, from: date)
+        let d = cal.component(.day, from: date)
+        if frHolidayFixed.contains("\(m)-\(d)") { return true }
+        let e = easterSunday(y)
+        var comps = DateComponents(); comps.year = y; comps.month = e.month; comps.day = e.day
+        guard let easter = cal.date(from: comps) else { return false }
+        for off in [0, 1, 39, 50] { // Pâques, Lundi de Pâques, Ascension, Lundi de Pentecôte
+            guard let t = cal.date(byAdding: .day, value: off, to: easter) else { continue }
+            if cal.component(.month, from: t) == m && cal.component(.day, from: t) == d { return true }
+        }
+        return false
+    }
+
+    // Exclusions additional_data.recurrence.skip — week-end / fériés /
+    // course_days (weekdays « JS » 0=dim…6=sam).
+    static func recurrenceExcluded(rec: [String: Any], day: Date, cal: Calendar) -> Bool {
+        guard let skip = J.dict(rec["skip"]) else { return false }
+        let jsDay = cal.component(.weekday, from: day) - 1 // Calendar 1=dim…7=sam → JS 0=dim…6=sam
+        if J.bool(skip, "weekend") && (jsDay == 0 || jsDay == 6) { return true }
+        if J.bool(skip, "holidays") && isFrenchHoliday(day, cal: cal) { return true }
+        let cd = (skip["course_days"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue ?? Int("\($0)") } ?? []
+        return cd.contains(jsDay)
+    }
+
+    static func occursOn(rec: [String: Any], freq: String, anchor: Date, day: Date, cal: Calendar) -> Bool {
+        let dayKey = Self.dayKey(day), anchorKey = Self.dayKey(anchor)
+        if dayKey < anchorKey { return false }
+        let match: Bool
+        switch freq {
+        case "daily": match = true
+        case "weekly":
+            let days = intList(rec["days"])
+            // rec.days contient des jours « JS » (0=dimanche…6=samedi) ;
+            // Calendar.weekday 1=dimanche…7=samedi → weekday-1 = jour JS.
+            let list = days.isEmpty ? [cal.component(.weekday, from: anchor) - 1] : days
+            match = list.contains(cal.component(.weekday, from: day) - 1)
+        case "monthly":
+            let doms = intList(rec["doms"])
+            let dom: [Int] = doms.isEmpty ? [intList([rec["dom"]]).first ?? cal.component(.day, from: anchor)] : doms
+            let dim = cal.range(of: .day, in: .month, for: day)!.count
+            match = dom.contains { min($0, dim) == cal.component(.day, from: day) }
+        case "yearly":
+            let mo = intList([rec["month"]]).first ?? cal.component(.month, from: anchor)
+            let dy = intList([rec["day"]]).first ?? cal.component(.day, from: anchor)
+            let dim = cal.range(of: .day, in: .month, for: day)!.count
+            match = cal.component(.month, from: day) == mo && min(dy, dim) == cal.component(.day, from: day)
+        default:
+            match = dayKey == anchorKey
+        }
+        return match && !recurrenceExcluded(rec: rec, day: day, cal: cal)
+    }
+
+    static func doneDates(_ row: [String: Any]) -> Set<String> {
+        guard let s = row["done_dates"] as? String,
+              let data = s.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return [] }
+        return Set(arr.map { "\($0)" })
+    }
+
+    // MARK: - Chargement des items
+
+    private func loadItems() async {
+        do {
+            let resp = try await store.api.tasks("list", ["tables": ["tasks", "events", "repeat_tasks", "repeat_events"]])
+            let tables = J.dict(resp["tables"]) ?? [:]
+            var out: [String: [[String: Any]]] = [:]
+            for (k, v) in tables { out[k] = J.array(v) }
+            userItems = out
+        } catch { /* snapshot précédent conservé */ }
+    }
+
+    private func toggleItem(_ it: DayItem, dayKey: String) async {
+        await store.toggleDone(table: it.table, taskId: J.int(it.row, "task_id"), date: it.table.contains("repeat") ? dayKey : nil)
+        await loadItems()
+    }
+
     private func answerQCM(_ choice: Int) async {
         do {
             _ = try await store.api.edPost("qcm", ["choice": choice])
@@ -314,6 +636,262 @@ private struct CourseCard: View {
 
 private extension Dictionary where Key == String, Value == Any {
     var courseId: Int { J.int(self, "id") }
+}
+
+private struct TTDetailItem: Identifiable {
+    let table: String
+    let row: [String: Any]
+    var id: String { "\(table)-\(J.int(row, "task_id"))" }
+}
+
+/// Item utilisateur (tâche/événement) affiché dans la journée.
+private struct TTItemCard: View {
+    let table: String
+    let row: [String: Any]
+    let dayKey: String
+    let done: Bool
+    let accent: Color
+    let onToggle: () -> Void
+    let onOpen: () -> Void
+
+    private var isEvent: Bool { table.contains("event") }
+    private var isRepeat: Bool { table.contains("repeat") }
+    private var slot: TimetableView.SlotInfo { TimetableView.slotParts(J.str(row, "slot")) }
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(alignment: .top, spacing: 10) {
+                Button(action: onToggle) {
+                    Image(systemName: done ? "checkmark.square.fill" : "square")
+                        .foregroundStyle(done ? accent : .secondary)
+                }
+                .buttonStyle(.plain)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        if !slot.label.isEmpty {
+                            Text(slot.label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                        Text(isRepeat ? (isEvent ? "Récurrent" : "Tâche récurrente") : (isEvent ? "Événement" : "Tâche"))
+                            .font(.caption2).foregroundStyle(.tertiary)
+                    }
+                    Text(J.str(row, "title").isEmpty ? "Sans titre" : J.str(row, "title"))
+                        .font(.subheadline.weight(.medium))
+                        .strikethrough(done)
+                }
+                Spacer()
+            }
+            .themeCard()
+            .opacity(done ? 0.55 : 1)
+            .overlay(alignment: .leading) {
+                Rectangle().fill(isEvent ? Color.purple.opacity(0.7) : Color.blue.opacity(0.7))
+                    .frame(width: 3).clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12))
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// « Créneau libre » cliquable entre deux cours.
+private struct FreeSlotRow: View {
+    let startMin: Int
+    let endMin: Int
+    let accent: Color
+    let onTap: () -> Void
+    private var label: String {
+        String(format: "%02d:%02d–%02d:%02d", startMin / 60, startMin % 60, endMin / 60, endMin % 60)
+    }
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus").font(.caption.weight(.bold))
+                Text(label).font(.caption.weight(.semibold))
+                Text("créneau libre").font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+            }
+            .foregroundStyle(accent)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(accent.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(accent.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Éditeur « ajouter au créneau »
+
+private struct SlotEditorView: View {
+    @ObservedObject var store: WorkspaceStore
+    let day: Date
+    let preset: (start: String, end: String)?
+    let onDone: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var title = ""
+    @State private var isEvent = false
+    @State private var freq = "none" // none | daily | weekly | monthly
+    @State private var slotKind = "allday" // allday | morning | afternoon | evening | time | range
+    @State private var timeStart = Date()
+    @State private var rangeStart = Date()
+    @State private var rangeEnd = Date()
+    @State private var daysSel: Set<Int> = []
+    @State private var dom = 1
+    @State private var busy = false
+    @State private var error: String?
+
+    private static let slotDaypartStart: [String: Int] = ["morning": 9 * 60, "afternoon": 14 * 60, "evening": 20 * 60, "allday": 12 * 60]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Détails") {
+                    TextField("Titre", text: $title)
+                    Picker("Type", selection: $isEvent) {
+                        Text("Tâche").tag(false)
+                        Text("Événement").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section("Récurrence") {
+                    Picker("Fréquence", selection: $freq) {
+                        Text("Une fois").tag("none")
+                        Text("Tous les jours").tag("daily")
+                        Text("Toutes les semaines").tag("weekly")
+                        Text("Tous les mois").tag("monthly")
+                    }
+                    if freq == "weekly" {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach([("L", 1), ("M", 2), ("M", 3), ("J", 4), ("V", 5), ("S", 6), ("D", 0)], id: \.1) { label, wd in
+                                    let sel = daysSel.contains(wd)
+                                    Button(label) {
+                                        if sel { if daysSel.count > 1 { daysSel.remove(wd) } }
+                                        else { daysSel.insert(wd) }
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .frame(width: 34, height: 30)
+                                    .background(sel ? store.theme.accent.opacity(0.18) : Color(.secondarySystemFill))
+                                    .foregroundStyle(sel ? store.theme.accent : .secondary)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                    if freq == "monthly" {
+                        Stepper("Jour du mois : \(dom)", value: $dom, in: 1...31)
+                    }
+                }
+                Section("Créneau") {
+                    Picker("Moment", selection: $slotKind) {
+                        Text("Journée").tag("allday")
+                        Text("Matin").tag("morning")
+                        Text("Après-midi").tag("afternoon")
+                        Text("Soir").tag("evening")
+                        Text("Heure").tag("time")
+                        Text("Créneau").tag("range")
+                    }
+                    .pickerStyle(.segmented)
+                    if slotKind == "time" {
+                        DatePicker("Heure", selection: $timeStart, displayedComponents: .hourAndMinute)
+                    }
+                    if slotKind == "range" {
+                        DatePicker("Début", selection: $rangeStart, displayedComponents: .hourAndMinute)
+                        DatePicker("Fin", selection: $rangeEnd, displayedComponents: .hourAndMinute)
+                    }
+                }
+                if let error {
+                    Section { Text(error).font(.caption).foregroundStyle(.red) }
+                }
+            }
+            .navigationTitle("Ajouter — \(TimetableView.dayKey(day))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Ajouter") { Task { await save() } }.disabled(busy || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .onAppear {
+                let cal = Calendar.current
+                let wd = cal.component(.weekday, from: day) - 1 // JS getDay : 0=dimanche
+                daysSel = [wd]
+                dom = cal.component(.day, from: day)
+                if let preset {
+                    slotKind = "range"
+                    if let d = Self.hmDate(preset.start, on: day) { rangeStart = d }
+                    if let d = Self.hmDate(preset.end, on: day) { rangeEnd = d }
+                }
+            }
+        }
+    }
+
+    private static func hmDate(_ hm: String, on day: Date) -> Date? {
+        let parts = hm.split(separator: ":")
+        guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]) else { return nil }
+        var comps = Calendar.current.dateComponents([.year, .month, .day], from: day)
+        comps.hour = h; comps.minute = m
+        return Calendar.current.date(from: comps)
+    }
+
+    private func hmString(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: d)
+    }
+
+    private func save() async {
+        busy = true
+        defer { busy = false }
+        let cal = Calendar.current
+        let isRep = freq != "none"
+        let table = isRep ? (isEvent ? "repeat_events" : "repeat_tasks") : (isEvent ? "events" : "tasks")
+
+        var slotVal: String? = nil
+        var startHM: String? = nil
+        switch slotKind {
+        case "time":
+            startHM = hmString(timeStart); slotVal = startHM
+        case "range":
+            let s = hmString(rangeStart), e = hmString(rangeEnd)
+            slotVal = "\(s)-\(e)"; startHM = s
+        case "allday": slotVal = "allday"
+        default: slotVal = slotKind // morning | afternoon | evening
+        }
+        let effStart = startHM ?? {
+            if let mins = Self.slotDaypartStart[slotKind] {
+                return String(format: "%02d:%02d", mins / 60, mins % 60)
+            }
+            return "12:00"
+        }()
+        let parts = effStart.split(separator: ":").compactMap { Int($0) }
+        var comps = cal.dateComponents([.year, .month, .day], from: day)
+        comps.hour = parts.count > 0 ? parts[0] : 12
+        comps.minute = parts.count > 1 ? parts[1] : 0
+        let remindDate = cal.date(from: comps) ?? day
+
+        var fields: [String: Any] = [
+            "title": title.trimmingCharacters(in: .whitespaces),
+            "remind_date": ISO8601DateFormatter().string(from: remindDate),
+            "slot": slotVal as Any,
+        ]
+        if ["morning", "afternoon", "allday"].contains(slotKind) { fields["daypart"] = slotKind }
+        if isRep {
+            fields["frequency"] = freq
+            var rec: [String: Any] = ["freq": freq]
+            if freq == "weekly" { rec["days"] = daysSel.sorted() }
+            if freq == "monthly" { rec["dom"] = dom }
+            if let startHM { rec["time"] = startHM }
+            fields["additional_data"] = (try? JSONSerialization.data(withJSONObject: ["recurrence": rec])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        }
+        do {
+            try await store.createTask(table: table, fields: fields)
+            onDone()
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
 }
 
 // MARK: - QCM sheet

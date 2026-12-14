@@ -17,19 +17,12 @@ struct LoginView: View {
                 VStack(spacing: 28) {
                     Spacer(minLength: 32)
 
-                    // Logo — tuile dégradée accent avec icône
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .fill(
-                                LinearGradient(colors: [accent, accentStrong],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                            )
-                            .frame(width: 96, height: 96)
-                            .shadow(color: accent.opacity(0.45), radius: 24, y: 8)
-                        Image(systemName: "moon.stars.fill")
-                            .font(.system(size: 44, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
+                    // Logo officiel Lumaris
+                    Image("LumarisLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 110, height: 110)
+                        .shadow(color: accent.opacity(0.5), radius: 28, y: 10)
 
                     VStack(spacing: 6) {
                         Text("Lumaris")
@@ -108,9 +101,42 @@ struct LoginView: View {
                 }
                 .padding(.vertical, 24)
             }
-            .background { AppTheme.fallback.backgroundView() }
+            .background { brandBackground() }
             .scrollDismissesKeyboard(.interactively)
         }
+    }
+
+    /// Fond signature Lumaris : nuit profonde traversée de halos cyan/bleu,
+    /// dans les tons du logo (cyan #8cecff, bleu #6aa8ff sur fond nuit/violet).
+    private func brandBackground() -> some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.024, green: 0.024, blue: 0.086),  // nuit profonde
+                    Color(red: 0.075, green: 0.043, blue: 0.180),  // violet central
+                    Color(red: 0.016, green: 0.031, blue: 0.110)   // bleu nuit
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+
+            // Halo cyan en haut à gauche (couleur dominante du logo)
+            RadialGradient(
+                colors: [accent.opacity(0.20), .clear],
+                center: .init(x: 0.12, y: 0.18),
+                startRadius: 0, endRadius: 320
+            )
+
+            // Halo bleu en bas à droite
+            RadialGradient(
+                colors: [accentStrong.opacity(0.22), .clear],
+                center: .init(x: 0.88, y: 0.82),
+                startRadius: 0, endRadius: 340
+            )
+
+            // Voile subtil pour garder la lisibilité de la carte
+            Color.black.opacity(0.18)
+        }
+        .ignoresSafeArea()
     }
 
     /// Champ de saisie avec icône — style grouped des Réglages iOS.

@@ -51,73 +51,245 @@ enum VisualStyle {
     }
 }
 
-// MARK: - Mind map (recursive tree, links as chips)
+// MARK: - Mind map (layout radial « cercle de rayon »)
 
-struct MindMapView: View {
-    let spec: [String: Any]
+/// Nœud positionné par le layout radial.
+private struct MMNode {
+    var node: [String: Any]
+    var path: String
+    var parent: String?
+    var children: [String] = []
+    var links: [(from: String, to: String, label: String, arrow: String)] = []
+    var x: CGFloat = 0, y: CGFloat = 0
+    var angle: CGFloat = 0
+    var depth: Int = 0
+    var rho: CGFloat = 0
+    var ringR: CGFloat = 0
+}
 
-    var body: some View {
-        ScrollView([.horizontal, .vertical]) {
-            MindMapNodeView(node: spec)
-                .padding(24)
+/// Layout radial : chaque bloc est le centre de son cercle — ses annexes
+/// sont toutes à la même distance (rayon r) et également espacées. r est
+/// calculé pour que les disques « rayons invisibles » ρ des sous-arbres
+/// ne se superposent jamais (miroir de mmRadialPositions côté web).
+private struct MindMapLayout {
+    static let nodeW: CGFloat = 190
+    static let nodeGap: CGFloat = 34
+
+    var nodes: [String: MMNode] = [:]
+    var order: [String] = []
+    var treeEdges: [(String, String)] = []
+    var linkEdges: [(String, String, String)] = [] // from, to, label
+    var size: CGFloat = 0
+    var center: CGFloat = 0
+    private let measured: [String: CGSize]
+
+    init(spec: [String: Any], measured: [String: CGSize] = [:]) {
+        self.measured = measured
+        buildTree(spec, path: "0", parent: nil, depth: 0)
+        measure("0")
+        place("0", x: 0, y: 0, angle: -.pi / 2)
+        var maxExtent: CGFloat = 0
+        for n in nodes.values {
+            maxExtent = max(maxExtent, (n.x * n.x + n.y * n.y).squareRoot() + n.rho)
+        }
+        size = (2 * (maxExtent + 60)).rounded(.up)
+        center = size / 2
+        for path in nodes.keys {
+            nodes[path]?.x += center
+            nodes[path]?.y += center
+        }
+    }
+
+    private func kids(_ n: [String: Any]) -> [[String: Any]] { J.array(n["children"] as Any) }
+
+    private mutating func buildTree(_ n: [String: Any], path: String, parent: String?, depth: Int) {
+        var node = MMNode(node: n, path: path, parent: parent, depth: depth)
+        let children = kids(n)
+        node.children = children.indices.map { "\(path).\($0)" }
+        // Liens internes : from/to = index d'un enfant du même nœud.
+        for l in J.array(n["links"] as Any) {
+            let fi = J.int(l, "from"), ti = J.int(l, "to")
+            guard children.indices.contains(fi), children.indices.contains(ti) else { continue }
+            let f = "\(path).\(fi)", t = "\(path).\(ti)"
+            node.links.append((f, t, J.str(l, "label"), J.str(l, "arrow")))
+            linkEdges.append((f, t, J.str(l, "label")))
+        }
+        nodes[path] = node
+        order.append(path)
+        for (i, c) in children.enumerated() {
+            let cp = "\(path).\(i)"
+            buildTree(c, path: cp, parent: path, depth: depth + 1)
+            treeEdges.append((path, cp))
+        }
+    }
+
+    // MARK: estimations de taille (miroir web mmEstHeight/mmEstWidth)
+
+    static func estHeight(_ n: [String: Any]) -> CGFloat {
+        let title = J.str(n, "title")
+        let text = J.str(n, "text").replacingOccurrences(of: "[#*`>_~\\[\\]()|:-]", with: " ", options: .regularExpression)
+        let links = J.array(n["links"] as Any)
+        var h: CGFloat = 18
+        if !title.trimmingCharacters(in: .whitespaces).isEmpty {
+            h += CGFloat(min(3, Int(ceil(Double(title.trimmingCharacters(in: .whitespaces).count) / 26.0)))) * 15 + 3
+        }
+        if !text.trimmingCharacters(in: .whitespaces).isEmpty {
+            h += CGFloat(min(16, Int(ceil(Double(text.trimmingCharacters(in: .whitespaces).count) / 30.0)))) * 15.5 + 6
+        }
+        if !links.isEmpty {
+            h += CGFloat(min(4, Int(ceil(Double(links.count) / 2.0)))) * 19 + 8
+        }
+        return min(h, 260)
+    }
+
+    static func estWidth(_ n: [String: Any]) -> CGFloat {
+        if J.str(n, "type") != "leaf" { return nodeW }
+        let text = J.str(n, "text")
+        let chars = max(J.str(n, "title").count, text.count)
+        return min(280, max(90, 30 + CGFloat(chars) * 6))
+    }
+
+    static func footprint(_ n: [String: Any], measured: CGSize? = nil) -> CGFloat {
+        // Tailles réelles mesurées prioritaires : une carte plus grande que
+        // l'estimation ne doit jamais chevaucher sa voisine (texte caché).
+        if let m = measured, m.width > 0, m.height > 0 {
+            return max(m.width, m.height) / 2 + 6
+        }
+        return max(estWidth(n), estHeight(n)) / 2
+    }
+
+    // MARK: mesure ρ + rayon du cercle (post-ordre)
+
+    @discardableResult
+    private mutating func measure(_ path: String) -> CGFloat {
+        guard let node = nodes[path] else { return 0 }
+        let selfFp = Self.footprint(node.node, measured: measured[path])
+        if node.children.isEmpty {
+            nodes[path]?.rho = selfFp
+            nodes[path]?.ringR = 0
+            return selfFp
+        }
+        let childRho = node.children.map { measure($0) }
+        let n = childRho.count
+        let maxChildRho = childRho.max() ?? 0
+        var r = selfFp + maxChildRho + Self.nodeGap
+        if n > 1 {
+            for i in 0..<n {
+                for j in (i + 1)..<n {
+                    let dth = 2 * .pi * CGFloat(j - i) / CGFloat(n)
+                    let sinHalf = sin(dth / 2)
+                    if sinHalf < 1e-4 { continue }
+                    r = max(r, (childRho[i] + childRho[j] + Self.nodeGap) / (2 * sinHalf))
+                }
+            }
+        }
+        nodes[path]?.ringR = r
+        let total = max(selfFp, r + maxChildRho)
+        nodes[path]?.rho = total
+        return total
+    }
+
+    // MARK: placement (pré-ordre)
+
+    private mutating func place(_ path: String, x: CGFloat, y: CGFloat, angle: CGFloat) {
+        guard let node = nodes[path] else { return }
+        nodes[path]?.x = x
+        nodes[path]?.y = y
+        nodes[path]?.angle = angle
+        let kids = node.children
+        guard !kids.isEmpty else { return }
+        let r = node.ringR
+        let n = kids.count
+        for (i, cp) in kids.enumerated() {
+            let a = n == 1 ? angle : angle + 2 * .pi * CGFloat(i) / CGFloat(n)
+            place(cp, x: x + r * cos(a), y: y + r * sin(a), angle: a)
         }
     }
 }
 
-private struct MindMapNodeView: View {
+/// Preference-key rapportant la taille réelle de chaque carte — le layout
+/// l'utilise pour recalculer les rayons invisibles sans jamais superposer.
+private struct MMNodeSizeKey: PreferenceKey {
+    static var defaultValue: [String: CGSize] = [:]
+    static func reduce(value: inout [String: CGSize], nextValue: () -> [String: CGSize]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+struct MindMapView: View {
+    let spec: [String: Any]
+    @State private var measured: [String: CGSize] = [:]
+
+    private var layout: MindMapLayout { MindMapLayout(spec: spec, measured: measured) }
+
+    var body: some View {
+        let lay = layout
+        ScrollView([.horizontal, .vertical]) {
+            ZStack {
+                // Arêtes sous les nœuds — les cartes les masquent au centre.
+                Canvas { ctx, _ in
+                    for (from, to) in lay.treeEdges {
+                        guard let a = lay.nodes[from], let b = lay.nodes[to] else { continue }
+                        var p = Path()
+                        p.move(to: CGPoint(x: a.x, y: a.y))
+                        let mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2
+                        p.addQuadCurve(to: CGPoint(x: b.x, y: b.y),
+                                       control: CGPoint(x: mx, y: my))
+                        ctx.stroke(p, with: .color(edgeColor(a.node)), lineWidth: 1.6)
+                    }
+                    for (from, to, _) in lay.linkEdges {
+                        guard let a = lay.nodes[from], let b = lay.nodes[to] else { continue }
+                        var p = Path()
+                        p.move(to: CGPoint(x: a.x, y: a.y))
+                        p.addLine(to: CGPoint(x: b.x, y: b.y))
+                        ctx.stroke(p, with: .color(Color.orange.opacity(0.6)),
+                                   style: StrokeStyle(lineWidth: 1.4, dash: [5, 4]))
+                    }
+                }
+                ForEach(lay.order, id: \.self) { path in
+                    if let n = lay.nodes[path] {
+                        MindMapCard(node: n.node)
+                            .background(
+                                GeometryReader { geo in
+                                    Color.clear.preference(key: MMNodeSizeKey.self, value: [path: geo.size])
+                                }
+                            )
+                            .position(x: n.x, y: n.y)
+                    }
+                }
+            }
+            .frame(width: lay.size, height: lay.size)
+        }
+        .onPreferenceChange(MMNodeSizeKey.self) { new in
+            if new != measured { measured = new }
+        }
+    }
+
+    private func edgeColor(_ n: [String: Any]) -> Color {
+        VisualStyle.color(J.str(n, "color"), fallback: J.str(n, "type") == "root"
+            ? VisualStyle.palette["cyan"]! : VisualStyle.palette["violet"]!).opacity(0.55)
+    }
+}
+
+/// Carte d'un nœud de la carte mentale (même style que l'ancien arbre).
+private struct MindMapCard: View {
     let node: [String: Any]
 
     private func kids(_ n: [String: Any]) -> [[String: Any]] { J.array(n["children"] as Any) }
 
-    var body: some View { nodeView(node, depth: 0) }
-
-    @ViewBuilder
-    private func nodeView(_ n: [String: Any], depth: Int) -> some View {
-        let children = kids(n)
-        let color = VisualStyle.color(J.str(n, "color"), fallback: J.str(n, "type") == "root" ? VisualStyle.palette["cyan"]! : VisualStyle.palette["violet"]!)
-        let border = VisualStyle.borderStyle(J.str(n, "border"))
-        let links = J.array(n["links"] as Any)
-        let type = J.str(n, "type")
-
-        VStack(spacing: 0) {
-            nodeCard(n, color: color, border: border, type: type)
-            if !children.isEmpty {
-                // connector stub
-                Rectangle()
-                    .fill(color.opacity(0.45))
-                    .frame(width: 1.5, height: 14)
-                if children.count == 1 {
-                    MindMapNodeView(node: children[0])
-                } else {
-                    HStack(alignment: .top, spacing: 18) {
-                        ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-                            VStack(spacing: 0) {
-                                Rectangle()
-                                    .fill(color.opacity(0.45))
-                                    .frame(width: 1.5, height: 10)
-                                MindMapNodeView(node: child)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .overlay(alignment: .top) {
-            if !links.isEmpty {
-                linkChips(links, children: children)
-                    .offset(y: -10)
-            }
-        }
-    }
-
-    private func nodeCard(_ n: [String: Any], color: Color, border: (isDashed: Bool, isDotted: Bool, none: Bool), type: String) -> some View {
-        let title = J.str(n, "title")
-        let text = J.str(n, "text")
-        let fill = VisualStyle.fillAlpha(J.str(n, "fill"))
+    var body: some View {
+        let children = kids(node)
+        let color = VisualStyle.color(J.str(node, "color"), fallback: J.str(node, "type") == "root" ? VisualStyle.palette["cyan"]! : VisualStyle.palette["violet"]!)
+        let border = VisualStyle.borderStyle(J.str(node, "border"))
+        let links = J.array(node["links"] as Any)
+        let type = J.str(node, "type")
+        let title = J.str(node, "title")
+        let text = J.str(node, "text")
+        let fill = VisualStyle.fillAlpha(J.str(node, "fill"))
         let isRoot = type == "root"
         let isLeaf = type == "leaf"
 
-        return VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 3) {
             if !title.isEmpty {
                 Text(title)
                     .font(isRoot ? .headline : (isLeaf ? .subheadline.weight(.semibold) : .subheadline.weight(.bold)))
@@ -127,8 +299,11 @@ private struct MindMapNodeView: View {
                 MarkdownText(text: text, accent: color, font: .caption)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if !links.isEmpty {
+                linkChips(links, children: children)
+            }
         }
-        .padding(.horizontal, isLeaf ? 12 : 12)
+        .padding(.horizontal, 12)
         .padding(.vertical, isLeaf ? 5 : 8)
         .frame(minWidth: isLeaf ? 90 : 150, maxWidth: 260, alignment: .leading)
         .background(
@@ -169,9 +344,51 @@ struct ChapterDiagramView: View {
     let spec: [String: Any]
     @State private var appeared = false
 
-    private func nodes() -> [[String: Any]] { J.array(spec["nodes"] as Any) }
+    // Alignement léger (miroir web) : grille ~2 % + fusion des bords
+    // quasi-alignés (<1,4 %) pour des rangées/colonnes nettes.
+    private func nodes() -> [[String: Any]] {
+        var ns = J.array(spec["nodes"] as Any)
+        guard !ns.isEmpty else { return ns }
+        func unit(_ n: [String: Any], _ k: String) -> Double {
+            var v = Double(J.str(n, k)) ?? 0
+            if v > 1.5 { v /= 100 }
+            return min(1, max(0, v))
+        }
+        func snap(_ v: Double, _ s: Double) -> Double { (v / s).rounded() * s }
+        for i in ns.indices {
+            let x = snap(unit(ns[i], "x"), 0.02), y = snap(unit(ns[i], "y"), 0.02)
+            let w = max(0.04, snap(unit(ns[i], "w"), 0.04)), h = max(0.04, snap(unit(ns[i], "h"), 0.04))
+            ns[i]["x"] = x; ns[i]["y"] = y
+            ns[i]["w"] = min(w, 1 - x); ns[i]["h"] = min(h, 1 - y)
+        }
+        func mergeAxis(_ key: String, tol: Double = 0.014) {
+            let order = ns.indices.sorted { unit(ns[$0], key) < unit(ns[$1], key) }
+            var i = 0
+            while i < order.count {
+                var j = i + 1, sum = unit(ns[order[i]], key), cnt = 1
+                while j < order.count {
+                    let prev = unit(ns[order[j - 1]], key), v = unit(ns[order[j]], key)
+                    if v - prev <= tol { sum += v; cnt += 1; j += 1 } else { break }
+                }
+                if cnt > 1 {
+                    let avg = sum / Double(cnt)
+                    for k in i..<j { ns[order[k]][key] = avg }
+                }
+                i = j
+            }
+        }
+        mergeAxis("y"); mergeAxis("x")
+        return ns
+    }
     private func edges() -> [[String: Any]] { J.array(spec["edges"] as Any) }
     private func labels() -> [[String: Any]] { J.array(spec["labels"] as Any) }
+
+    private func unitCoord(_ raw: String) -> CGFloat {
+        var v = Double(raw) ?? 0
+        if v > 1.5 { v /= 100 }
+        v = min(1, max(0, v))
+        return CGFloat((v / 0.02).rounded() * 0.02)
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -206,8 +423,8 @@ struct ChapterDiagramView: View {
                 // floating labels
                 ForEach(Array(labels().enumerated()), id: \.offset) { _, l in
                     floatingLabel(l)
-                        .position(x: CGFloat(Double(J.str(l, "x")) ?? 0) * W,
-                                  y: CGFloat(Double(J.str(l, "y")) ?? 0) * H)
+                        .position(x: unitCoord(J.str(l, "x")) * W,
+                                  y: unitCoord(J.str(l, "y")) * H)
                         .opacity(appeared ? 1 : 0)
                 }
             }

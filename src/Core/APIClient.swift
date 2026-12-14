@@ -42,15 +42,42 @@ final class APIClient {
         var (data, response) = try await URLSession.shared.data(for: request)
 
         if let http = response as? HTTPURLResponse, http.statusCode == 401 {
-            // JWT rejected — rotate and retry once.
-            let fresh: String? = viaWeb
-                ? await SessionBridge.shared.forceRenew(workerBase: base)
-                : (await auth.exchange() ? auth.jwt : nil)
-            if let fresh {
+            // JWT rejected — renew and retry, up to 2 channels: the web
+            // workspace first (it owns renewals when alive), then the native
+            // sessionId as fallback — a refused web JWT must not log out a
+            // still-valid native session. RenewResult distingue refus
+            // définitif (.rejected → déconnexion) et panne (.unreachable →
+            // on RESTE connecté, l'erreur remonte et le prochain appel
+            // réessaie).
+            var outcome: AuthManager.RenewResult = .unreachable
+            var usedNative = false
+            for _ in 0..<2 {
+                var fresh: String? = nil
+                if viaWeb && !usedNative,
+                   let t = await SessionBridge.shared.forceRenew(workerBase: base) {
+                    fresh = t
+                    outcome = .renewed
+                }
+                if fresh == nil {
+                    outcome = await auth.exchange()
+                    usedNative = true
+                    if outcome == .renewed { fresh = auth.jwt }
+                }
+                guard let fresh else { break }
                 request = try makeRequest(base: base, path: path, method: method, body: body, token: fresh, extraHeaders: extraHeaders)
                 (data, response) = try await URLSession.shared.data(for: request)
+                if let r = response as? HTTPURLResponse, r.statusCode != 401 { break }
+                // Toujours 401 : .rejected = session morte (stop), .renewed =
+                // on retente via l'autre canal, .unreachable = inutile.
+                if outcome != .renewed { break }
             }
             if let retryResponse = response as? HTTPURLResponse, retryResponse.statusCode == 401 {
+                if outcome == .unreachable {
+                    // Panne réseau/worker pendant le renouvellement : la
+                    // session est probablement encore valide — on ne
+                    // déconnecte PAS, l'appel échoue et sera retenté.
+                    throw APIError.http(401, "renouvellement de session impossible — réessayez dans un instant")
+                }
                 auth.signOut()
                 throw APIError.notAuthenticated
             }
@@ -235,9 +262,8 @@ final class APIClient {
 
         var (respData, response) = try await URLSession.shared.data(for: makeReq(token))
         if let http = response as? HTTPURLResponse, http.statusCode == 401 {
-            let fresh: String? = viaWeb
-                ? await SessionBridge.shared.forceRenew(workerBase: base)
-                : (await auth.exchange() ? auth.jwt : nil)
+            let outcome = await auth.exchange()
+            let fresh = outcome == .renewed ? auth.jwt : nil
             if let fresh {
                 (respData, response) = try await URLSession.shared.data(for: makeReq(fresh))
             }

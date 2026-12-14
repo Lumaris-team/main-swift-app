@@ -1,5 +1,42 @@
 import SwiftUI
 
+/// Mémoire persistante des réponses au QCM 2FA ÉcoleDirecte — stockée dans
+/// le Keychain (qui survit à la réinstallation de l'app), pas en mémoire
+/// vive : une question déjà résolue est auto-répondue aux prochaines
+/// connexions. JSON {question_normalisée: proposition}.
+enum QCMMemory {
+    private static let account = "ed_qcm_answers"
+
+    private static func norm(_ s: String) -> String {
+        s.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+    }
+
+    private static func load() -> [String: String] {
+        guard let raw = Keychain.read(account),
+              let data = raw.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String]
+        else { return [:] }
+        return dict
+    }
+
+    /// Index de la proposition correspondant à la réponse mémorisée — nil si
+    /// la question est inconnue ou si la réponse n'est plus proposée.
+    static func answerIndex(for question: String, in props: [String]) -> Int? {
+        guard let stored = load()[norm(question)] else { return nil }
+        let target = norm(stored)
+        return props.firstIndex { norm($0) == target }
+    }
+
+    static func record(question: String, answer: String) {
+        var map = load()
+        map[norm(question)] = answer
+        guard let data = try? JSONSerialization.data(withJSONObject: map),
+              let raw = String(data: data, encoding: .utf8) else { return }
+        Keychain.save(account, raw)
+    }
+}
+
 /// Native ÉcoleDirecte recovery — the iOS equivalent of the web "mode complet"
 /// console script. URLSession is not CORS-bound and egresses via the user's
 /// residential IP, so the whole flow (GTK → login.awp → 2FA QCM → data
@@ -200,6 +237,14 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         return String(data: d, encoding: .utf8) ?? s
     }
 
+    /// `data` ED arrive en dict ou en string JSON selon les endpoints.
+    private func edObject(_ value: Any?) -> [String: Any] {
+        if let d = value as? [String: Any] { return d }
+        if let s = value as? String, let raw = s.data(using: .utf8),
+           let d = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] { return d }
+        return [:]
+    }
+
     private func edDataJSON(_ obj: [String: Any]) -> String {
         (try? JSONSerialization.data(withJSONObject: obj)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     }
@@ -316,6 +361,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             var twoFaToken = login.twoFaToken
             var gtk = gtkRes.gtk
             var cookies = gtkRes.cookies
+            var answeredQCM: [String: String]? = nil
 
             if J.int(loginJSON, "code") == 250 {
                 let pendingToken = !token.isEmpty ? token
@@ -385,14 +431,27 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                     let raw = String(data: (try? JSONSerialization.data(withJSONObject: q)) ?? Data(), encoding: .utf8) ?? "{}"
                     throw APIClient.APIError.workerError("QCM 2FA introuvable : \(raw.prefix(300))")
                 }
-                qcmQuestion = question
-                qcmOptions = props
-                phase = .qcm
-                let idx = await waitQCMChoice()
-                guard idx >= 0, idx < props.count else {
-                    phase = .idle; return
+                // Réponse mémorisée sur l'appareil → auto-sélection sans
+                // afficher le panneau ; sinon le QCM est posé à l'utilisateur
+                // et la réponse est enregistrée dans le Keychain (persistant,
+                // même après réinstallation) puis remontée au worker via
+                // session/full pour la mémoire partagée ed_qcm_answers.
+                var sel: String
+                if let known = QCMMemory.answerIndex(for: question, in: props) {
+                    sel = props[known]
+                    status = "Réponse 2FA connue — validation…"
+                } else {
+                    qcmQuestion = question
+                    qcmOptions = props
+                    phase = .qcm
+                    let idx = await waitQCMChoice()
+                    guard idx >= 0, idx < props.count else {
+                        phase = .idle; return
+                    }
+                    sel = props[idx]
+                    QCMMemory.record(question: question, answer: sel)
                 }
-                let sel = props[idx]
+                answeredQCM = ["question": question, "answer": sel]
                 // verbe=post — cn/cv reviennent pour le relogin final.
                 status = "Validation 2FA…"
                 var paHeaders: [String: String] = [:]
@@ -431,11 +490,19 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             guard J.int(loginJSON, "code") == 200 else {
                 throw APIClient.APIError.workerError("Login failed with code \(J.int(loginJSON, "code")) — \(J.str(loginJSON, "message"))")
             }
-            if token.isEmpty { token = J.str(J.dict(loginJSON["data"]) ?? [:], "token") }
-            let accounts = J.array(J.dict(loginJSON["data"]) ?? [:]["accounts"])
+            // ED renvoie parfois `data` en string JSON — J.dict échouerait
+            // dessus et eleveId resterait 0 (« Session ED incomplète »).
+            let loginData = edObject(loginJSON["data"])
+            if token.isEmpty {
+                token = J.str(loginJSON, "token")
+                if token.isEmpty { token = J.str(loginData, "token") }
+            }
+            let accounts = J.array(loginData["accounts"])
             let eleveId = J.int(accounts.first ?? [:], "id")
             guard !token.isEmpty, eleveId > 0 else {
-                throw APIClient.APIError.workerError("Session ED incomplète.")
+                let keys = loginData.keys.sorted().joined(separator: ",")
+                throw APIClient.APIError.workerError(
+                    "Session ED incomplète (code 200 mais token=\(token.isEmpty ? "absent" : "ok"), eleveId=\(eleveId), clés data: \(keys.isEmpty ? "aucune" : keys))")
             }
 
             status = "Récupération des données…"
@@ -459,7 +526,9 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             status = "Envoi au serveur Lumaris…"
             // Même shape de session que le worker : {json, gtk, cookies, token}
             // + eleveId — EDimportSession lit body.json (pas informations).
-            let res = try await api.edSessionFull([
+            // `qcm` remonte la réponse 2FA au worker (ed_qcm_answers) pour que
+            // les prochaines sessions froides l'auto-répondent.
+            var fullPayload: [String: Any] = [
                 "token": token,
                 "cookies": cookies.isEmpty ? allEDCookies() : cookies,
                 "gtk": gtk,
@@ -467,7 +536,9 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                 "json": loginJSON,
                 "informations": loginJSON,
                 "payloads": payloads,
-            ])
+            ]
+            if let qcm = answeredQCM { fullPayload["qcm"] = qcm }
+            let res = try await api.edSessionFull(fullPayload)
             if J.bool(res, "ok") == false, let err = J.optStr(res, "error"), !err.isEmpty {
                 throw APIClient.APIError.workerError(err)
             }
@@ -490,11 +561,17 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     func chooseQCM(_ index: Int) {
         qcmContinuation?.resume(returning: index)
         qcmContinuation = nil
+        // Le panneau disparaît aussitôt — la suite du flow affiche son propre statut.
+        qcmQuestion = ""
+        qcmOptions = []
+        phase = .running
     }
 
     func cancelQCM() {
         qcmContinuation?.resume(returning: -1)
         qcmContinuation = nil
+        qcmQuestion = ""
+        qcmOptions = []
         phase = .idle
     }
 }

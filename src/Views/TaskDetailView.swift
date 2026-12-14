@@ -1,3 +1,4 @@
+import FamilyControls
 import SwiftUI
 
 // MARK: - Detail (read view with quick actions)
@@ -170,6 +171,9 @@ struct TaskDetailView: View {
         if !hw.isEmpty {
             facts.append(TaskDetailFact(label: "Réf. devoir", value: hw))
         }
+        if let st = J.dict(additionalData(currentRow)["screen_time"]), J.bool(st, "enabled") {
+            facts.append(TaskDetailFact(label: "Temps d'écran", value: "Coché auto après \(J.int(st, "minutes")) min"))
+        }
         return facts
     }
 
@@ -213,13 +217,14 @@ struct TaskDetailView: View {
         guard !freq.isEmpty else { return nil }
         let time = J.str(rec, "time")
         let timeSuffix = time.isEmpty ? "" : " à \(time)"
+        let base: String
         switch freq {
-        case "daily": return "Quotidien" + timeSuffix
+        case "daily": base = "Quotidien"
         case "weekly":
             let names = ["", "Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
             let days = (rec["days"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
             let label = days.isEmpty ? "Chaque jour" : days.sorted().map { names[$0] ?? "?" }.joined(separator: ", ")
-            return "Hebdomadaire (\(label))" + timeSuffix
+            base = "Hebdomadaire (\(label))"
         case "monthly":
             let dom = J.int(rec, "dom")
             let doms = (rec["doms"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
@@ -227,11 +232,20 @@ struct TaskDetailView: View {
             if dom > 0 { label = "jour \(dom)" }
             else if !doms.isEmpty { label = "jours " + doms.sorted().map(String.init).joined(separator: ", ") }
             else { label = "chaque mois" }
-            return "Mensuel (\(label))" + timeSuffix
+            base = "Mensuel (\(label))"
         case "yearly":
-            return "Annuel (\(J.int(rec, "month"))/\(J.int(rec, "day")))" + timeSuffix
+            base = "Annuel (\(J.int(rec, "month"))/\(J.int(rec, "day")))"
         default: return nil
         }
+        // Exclusions récurrentes (recurrence.skip)
+        let skip = J.dict(rec["skip"]) ?? [:]
+        var excl: [String] = []
+        if J.bool(skip, "weekend") { excl.append("hors week-end") }
+        if J.bool(skip, "holidays") { excl.append("hors jours fériés") }
+        let cds = (skip["course_days"] as? [Any]) ?? []
+        if !cds.isEmpty { excl.append("hors jours de cours") }
+        let exclSuffix = excl.isEmpty ? "" : " — " + excl.joined(separator: ", ")
+        return base + timeSuffix + exclSuffix
     }
 
     private func excludedPeriodLines(_ r: [String: Any]) -> String {
@@ -792,6 +806,18 @@ struct TaskEditorView: View {
     @State private var recDoms: Set<Int> = []
     @State private var recMonth = 1
     @State private var recDay = 1
+    // Exclusions de récurrence (recurrence.skip) — week-end / fériés /
+    // jours de cours (weekdays « JS » résolus depuis l'emploi du temps ED).
+    @State private var skipWeekend = false
+    @State private var skipHolidays = false
+    @State private var skipCourseDays = false
+    @State private var skipCourseDaySet: Set<Int> = []
+    @State private var resolvingCourseDays = false
+    // Lien « temps d'écran » (additional_data.screen_time) — cocher
+    // automatiquement après N minutes d'usage sur les apps/sites choisis.
+    @State private var stEnabled = false
+    @State private var stSelection = FamilyActivitySelection()
+    @State private var stMinutes = 15
     @State private var busy = false
     @State private var error: String?
     @State private var showSaveTemplate = false
@@ -942,6 +968,18 @@ struct TaskEditorView: View {
                             }
                             Stepper("Jour : \(recDay)", value: $recDay, in: 1...31)
                         }
+                        if frequency == "daily" || frequency == "weekly" || frequency == "monthly" || frequency == "yearly" {
+                            Divider()
+                            Toggle("Exclure le week-end", isOn: $skipWeekend)
+                            Toggle("Exclure les jours fériés", isOn: $skipHolidays)
+                            Toggle("Exclure les jours de cours", isOn: $skipCourseDays)
+                                .onChange(of: skipCourseDays) { _, on in
+                                    if on { Task { await resolveCourseDays() } }
+                                }
+                            if skipCourseDays {
+                                Text(courseDaysCaption).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                         TextField("Périodes (une par ligne — ex. 2026-01-05 → 2026-01-16)", text: $periodsText, axis: .vertical)
                             .lineLimit(2...5)
                         TextField("Périodes exclues (vacances…)", text: $excludesText, axis: .vertical)
@@ -1049,6 +1087,24 @@ struct TaskEditorView: View {
                             Toggle("Synchroniser sur ÉcoleDirecte", isOn: $edSync)
                         }
                     }
+                }
+
+                Section {
+                    Toggle("Cocher après usage d'apps", isOn: $stEnabled)
+                    if stEnabled {
+                        FamilyActivityPicker(selection: $stSelection)
+                        Stepper("Après \(stMinutes) min d'utilisation", value: $stMinutes, in: 1...240)
+                        Text("La tâche sera cochée automatiquement quand le temps passé sur les apps, catégories ou sites choisis atteint ce seuil dans la journée — pour les récurrentes, chaque jour.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if !ScreenTimeManager.shared.authorized {
+                            Text("Autorise d'abord le temps d'écran dans Réglages → Temps d'écran.")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                } header: {
+                    Text("Temps d'écran")
+                } footer: {
+                    Text("Option avancée : utilise l'accès « Temps d'écran » d'iOS (FamilyControls) pour mesurer l'usage et cocher la tâche automatiquement.")
                 }
 
                 Section("Notes") {
@@ -1169,6 +1225,17 @@ struct TaskEditorView: View {
         recMonth = J.int(rec, "month") > 0 ? J.int(rec, "month") : 1
         recDay = J.int(rec, "day") > 0 ? J.int(rec, "day") : 1
         if let t = parseHM(J.str(rec, "time")) { recTime = t }
+        let skip = J.dict(rec["skip"]) ?? [:]
+        skipWeekend = J.bool(skip, "weekend")
+        skipHolidays = J.bool(skip, "holidays")
+        let cds = (skip["course_days"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue ?? Int("\($0)") } ?? []
+        skipCourseDaySet = Set(cds)
+        skipCourseDays = !cds.isEmpty
+        if let st = ad["screen_time"] as? [String: Any], J.bool(st, "enabled") {
+            stEnabled = true
+            stMinutes = max(1, J.int(st, "minutes"))
+            stSelection = ScreenTimeManager.selectionFromJSON(st["selection"]) ?? FamilyActivitySelection()
+        }
         let total = J.int(row, "duration")
         durHours = total / 60
         durMinutes = total % 60
@@ -1352,7 +1419,53 @@ struct TaskEditorView: View {
             rec["day"] = recDay
         default: break
         }
+        var skip: [String: Any] = [:]
+        if skipWeekend { skip["weekend"] = true }
+        if skipHolidays { skip["holidays"] = true }
+        let cds = skipCourseDays ? skipCourseDaySet.sorted() : []
+        if !cds.isEmpty { skip["course_days"] = cds }
+        if !skip.isEmpty { rec["skip"] = skip }
         return rec
+    }
+
+    // MARK: - Exclusions « jours de cours »
+
+    private var courseDaysCaption: String {
+        if resolvingCourseDays { return "Recherche des jours de cours…" }
+        if skipCourseDaySet.isEmpty { return "Aucun jour de cours trouvé — l'exclusion est inactive." }
+        let labels = ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"]
+        return "Exclus : " + skipCourseDaySet.sorted().map { labels[$0] }.joined(separator: ", ")
+    }
+
+    /// Résout les weekdays « JS » (0=dim…6=sam) ayant au moins un cours dans
+    /// l'emploi du temps ED — union des semaines A et B, comme le web.
+    private func resolveCourseDays() async {
+        resolvingCourseDays = true
+        defer { resolvingCourseDays = false }
+        do {
+            let resp = try await store.api.ed("timetable", headers: ["filter": "true"])
+            var grid = J.dict(resp) ?? [:]
+            if grid["semaineA"] == nil {
+                if let t = J.dict(resp["timetable"]), t["semaineA"] != nil { grid = t }
+                else if let c = TimetableView.cachedTimetable(J.dict(resp["cached"])) { grid = c.0 }
+            }
+            let names: [(String, Int)] = [
+                ("lundi", 1), ("mardi", 2), ("mercredi", 3), ("jeudi", 4),
+                ("vendredi", 5), ("samedi", 6), ("dimanche", 0),
+            ]
+            var days = Set<Int>()
+            for (name, js) in names {
+                for wk in ["semaineA", "semaineB"] {
+                    let courses = J.array(J.dict(grid[wk])?[name]) ?? []
+                    let has = courses.contains { c in
+                        let v = c["isAnnule"]
+                        return !(v as? Bool == true || (v as? NSNumber)?.intValue == 1 || (v as? String) == "true")
+                    }
+                    if has { days.insert(js); break }
+                }
+            }
+            skipCourseDaySet = days
+        } catch { /* emploi du temps indisponible — exclusion reste vide */ }
     }
 
     private func mergedAdditionalData() -> String {
@@ -1374,6 +1487,14 @@ struct TaskEditorView: View {
         if isSchoolTask {
             if edSync && !homeworksId.isEmpty { ad["ed_sync"] = true }
             else { ad.removeValue(forKey: "ed_sync") }
+        }
+        // Lien temps d'écran (opt-in) — additional_data.screen_time
+        let selEmpty = stSelection.applicationTokens.isEmpty
+            && stSelection.categoryTokens.isEmpty && stSelection.webDomainTokens.isEmpty
+        if stEnabled, !selEmpty, let selJSON = ScreenTimeManager.selectionToJSON(stSelection) {
+            ad["screen_time"] = ["enabled": true, "minutes": max(1, stMinutes), "selection": selJSON]
+        } else {
+            ad.removeValue(forKey: "screen_time")
         }
         guard !ad.isEmpty,
               let data = try? JSONSerialization.data(withJSONObject: ad),
