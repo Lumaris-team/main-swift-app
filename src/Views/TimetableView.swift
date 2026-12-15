@@ -311,6 +311,9 @@ struct TimetableView: View {
             staleAt = nil
             updateAdjacentState()
         } catch {
+            // Requête avortée (refresh interrompu, vue disparue) — pas une
+            // erreur à afficher : « cancelled » spamait l'écran.
+            if APIClient.isCancellation(error) { return }
             self.error = error.localizedDescription
         }
     }
@@ -593,6 +596,7 @@ struct TimetableView: View {
             _ = try await store.api.edPost("qcm", ["choice": choice])
             await load()
         } catch {
+            if APIClient.isCancellation(error) { return }
             self.error = error.localizedDescription
         }
     }

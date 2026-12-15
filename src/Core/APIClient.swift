@@ -23,6 +23,13 @@ final class APIClient {
         }
     }
 
+    /// Vrai pour les erreurs d'annulation (refresh interrompu, vue disparue,
+    /// tâche SwiftUI annulée) — à ignorer : ce ne sont pas des pannes à
+    /// afficher à l'utilisateur.
+    static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
     // MARK: - Core request
 
     /// Returns the decoded `resp` payload (the worker wraps everything in {resp}).

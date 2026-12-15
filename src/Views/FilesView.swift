@@ -399,6 +399,7 @@ struct FilesView: View {
             edFiles = dir.files
             edReadonly = dir.readonly || edScope.hasPrefix("W:")
         } catch {
+            if APIClient.isCancellation(error) { return }
             self.error = error.localizedDescription
             edFolders = []; edFiles = []
         }
