@@ -335,7 +335,8 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                                    formFields: [("data", jsonStr)],
                                    extraHeaders: ["X-Gtk": gtk])
         let jsonToken = J.str(res.json, "token")
-        let dataToken = J.str(J.dict(res.json["data"]) ?? [:], "token")
+        // data peut arriver en string JSON — edObject gère les deux formes.
+        let dataToken = J.str(edObject(res.json["data"]), "token")
         let token = !res.xToken.isEmpty ? res.xToken : (!jsonToken.isEmpty ? jsonToken : dataToken)
         return (res.json, token, res.twoFaToken)
     }
@@ -497,8 +498,28 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                 token = J.str(loginJSON, "token")
                 if token.isEmpty { token = J.str(loginData, "token") }
             }
-            let accounts = J.array(loginData["accounts"])
-            let eleveId = J.int(accounts.first ?? [:], "id")
+            // ED peut renvoyer `data` en string JSON, en tableau, ou avec
+            // l'élève ailleurs que data.accounts[0] — on cherche l'id à tous
+            // les niveaux plausibles avant d'échouer.
+            var eleveId = J.int(J.array(loginData["accounts"]).first ?? [:], "id")
+            if eleveId <= 0 {
+                for key in ["id", "eleve_id", "eleveId", "student_id"] where J.int(loginData, key) > 0 {
+                    eleveId = J.int(loginData, key); break
+                }
+            }
+            if eleveId <= 0 {
+                for key in ["eleve", "etudiant", "student", "compte", "account", "utilisateur", "user", "profile"] {
+                    guard let d = J.dict(loginData[key]) else { continue }
+                    for ik in ["id", "eleve_id", "eleveId"] where J.int(d, ik) > 0 {
+                        eleveId = J.int(d, ik); break
+                    }
+                    if eleveId > 0 { break }
+                }
+            }
+            if eleveId <= 0, let arr = loginJSON["data"] as? [[String: Any]], let first = arr.first {
+                eleveId = J.int(first, "id")
+                if eleveId <= 0 { eleveId = J.int(J.array(first["accounts"]).first ?? [:], "id") }
+            }
             guard !token.isEmpty, eleveId > 0 else {
                 let keys = loginData.keys.sorted().joined(separator: ",")
                 throw APIClient.APIError.workerError(

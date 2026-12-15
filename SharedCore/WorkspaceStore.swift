@@ -260,10 +260,51 @@ final class WorkspaceStore: ObservableObject {
         await loadAll()
     }
 
-    func synthesize(amount: Int, unit: String, mode: String, subjectId: Int? = nil) async throws -> [String: Any] {
+    /// Génération fractionnée : le worker expose des étapes ("summary" puis
+    /// "exercises"/"cards" par lots de 3) — chaque appel est plus petit donc
+    /// plus fiable, et `progress` rapporte l'avancement réel (0…1 + libellé).
+    func synthesize(amount: Int, unit: String, mode: String, subjectId: Int? = nil,
+                    progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> [String: Any] {
         var payload: [String: Any] = ["amount": amount, "unit": unit, "mode": mode]
         if let subjectId { payload["subject_id"] = subjectId }
-        return try await api.learning("synthesis", payload)
+
+        progress(0.08, mode == "exercises" ? "Synthèse et plan d'exercices…" : "Synthèse des cours…")
+        var session = try await api.learning("synthesis", payload.merging(["step": "summary"]) { _, new in new })
+
+        if mode == "exercises" {
+            let plan = J.array(session["plan"])
+            guard !plan.isEmpty else { throw APIClient.APIError.workerError("L'IA n'a pas planifié d'exercices") }
+            let batches = stride(from: 0, to: plan.count, by: 3).map { Array(plan[$0..<min($0 + 3, plan.count)]) }
+            var exercises: [[String: Any]] = []
+            for (i, batch) in batches.enumerated() {
+                progress(0.12 + 0.8 * Double(i) / Double(batches.count),
+                         "Exercices \(i * 3 + 1)–\(min(plan.count, (i + 1) * 3)) sur \(plan.count)…")
+                var p = payload; p["step"] = "exercises"; p["items"] = batch
+                let r = try await api.learning("synthesis", p)
+                exercises += J.array(r["exercises"])
+            }
+            session["exercises"] = exercises
+            return session
+        }
+
+        let missing = J.array(session["missing"])
+        var cards = J.array(session["existing_cards"])
+        if missing.isEmpty {
+            guard !cards.isEmpty else { throw APIClient.APIError.workerError("Aucune flashcard disponible dans cette période.") }
+            session["cards"] = cards
+            return session
+        }
+        let batches = stride(from: 0, to: missing.count, by: 3).map { Array(missing[$0..<min($0 + 3, missing.count)]) }
+        for (i, batch) in batches.enumerated() {
+            progress(0.12 + 0.8 * Double(i) / Double(batches.count),
+                     "Flashcards — séances \(i * 3 + 1)–\(min(missing.count, (i + 1) * 3)) sur \(missing.count)…")
+            var p = payload; p["step"] = "cards"; p["sessions"] = batch
+            let r = try await api.learning("synthesis", p)
+            cards += J.array(r["cards"])
+        }
+        guard !cards.isEmpty else { throw APIClient.APIError.workerError("Aucune flashcard produite pour cette période.") }
+        session["cards"] = cards
+        return session
     }
 
     func gradeFlashcard(lessonId: Int, cardId: String, front: String, quality: Int) async throws {
