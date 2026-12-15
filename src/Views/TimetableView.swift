@@ -19,6 +19,10 @@ struct TimetableView: View {
     @State private var editorPreset: (start: String, end: String)? = nil
     @State private var detailItem: TTDetailItem? = nil
     @State private var showWakeUps = false
+    /// One-shot : après une reconnexion réussie, un load() encore en vol
+    /// peut renvoyer ed_session_cold (requête partie avant l'import de
+    /// session) — on ne rouvre pas la sheet pour ce seul résultat.
+    @State private var suppressReconnectPrompt = false
 
     private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
     private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
@@ -282,9 +286,18 @@ struct TimetableView: View {
     }
 
     private func load() async {
+        // .task / .refreshable / onDone peuvent appeler load() en
+        // concurrence — un second fetchsuperposerait le refresh control
+        // (« change the refresh control while it is not idle ») et
+        // doublerait la requête /api/ed/timetable.
+        guard !loading else { return }
         loading = true
         error = nil
         defer { loading = false }
+        // One-shot : ne concerne que CE load() — pas de fuite vers un cold
+        // session rencontré plus tard.
+        let suppressPrompt = suppressReconnectPrompt
+        suppressReconnectPrompt = false
         do {
             var resp = try await store.api.ed("timetable", headers: ["filter": "true"])
             if J.bool(resp, "qcm_required") {
@@ -301,7 +314,9 @@ struct TimetableView: View {
                 } else {
                     error = "ÉcoleDirecte hors ligne — reconnecte-toi pour voir l'emploi du temps."
                 }
-                openReconnect()
+                if !suppressPrompt {
+                    openReconnect()
+                }
                 return
             }
             if let tt = J.dict(resp["timetable"]), tt["json"] != nil || tt["ok"] as? Bool == false {
@@ -324,6 +339,7 @@ struct TimetableView: View {
         model.onDone = {
             Task { @MainActor in
                 self.reconnect = nil
+                self.suppressReconnectPrompt = true
                 await self.load()
             }
         }
