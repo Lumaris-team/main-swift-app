@@ -68,6 +68,17 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     private var qcmContinuation: CheckedContinuation<Int, Never>?
     private let api: APIClient
     var onDone: (() -> Void)?
+    /// onDone ne doit partir qu'une fois : après succès sans prompt
+    /// d'identifiants, après la réponse au consentement, ou à la fermeture
+    /// de la sheet une fois le flow terminé.
+    private var completionSent = false
+
+    /// Déclenche onDone une seule fois (recharge du planning côté parent).
+    func complete() {
+        guard !completionSent else { return }
+        completionSent = true
+        onDone?()
+    }
 
     init(api: APIClient) {
         self.api = api
@@ -77,16 +88,18 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     }
 
     func acceptCredentialSave() {
-        guard let c = pendingCreds else { credentialPrompt = false; return }
+        guard let c = pendingCreds else { credentialPrompt = false; complete(); return }
         Keychain.save("ed_username", c.user)
         Keychain.save("ed_password", c.pass)
         pendingCreds = nil
         credentialPrompt = false
+        complete()
     }
 
     func declineCredentialSave() {
         pendingCreds = nil
         credentialPrompt = false
+        complete()
     }
 
     // MARK: - Native flow
@@ -132,7 +145,10 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     // explicitement sur chaque requête.
     private var edJar: [String: String] = [:]
 
-    private func edSession() -> URLSession {
+    // Une seule URLSession ephemeral pour tout le flow — créer une session
+    // par requête faisait spammer « cannot add handler to 0 from 0 » dans la
+    // console Xcode (sessions détruites pendant que QUIC draine encore).
+    private lazy var sharedEdSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         // Pas de stockage automatique : toutes les cookies ED passent par
         // edJar + header Cookie explicite (rien d'autre ne doit fuiter).
@@ -140,7 +156,9 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         cfg.httpShouldSetCookies = false
         cfg.timeoutIntervalForRequest = 30
         return URLSession(configuration: cfg)
-    }
+    }()
+
+    private func edSession() -> URLSession { sharedEdSession }
 
     private func cookieHeader() -> String {
         edJar.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
@@ -585,6 +603,10 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             }
             // Identifiants déjà en Keychain et identiques → pas de question ;
             // sinon on demande le consentement avant de les enregistrer.
+            // onDone est différé quand le prompt est affiché : complete()
+            // part après accept/decline (ou à la fermeture de la sheet) —
+            // sinon la sheet se fermerait avant que l'utilisateur puisse
+            // répondre et le consentement ne serait jamais vu.
             if Keychain.read("ed_username") == user, Keychain.read("ed_password") == pass {
                 credentialPrompt = false
             } else {
@@ -593,7 +615,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             }
             phase = .done
             status = "Session ÉcoleDirecte rétablie — données synchronisées."
-            onDone?()
+            if !credentialPrompt { complete() }
         } catch {
             fail(error.localizedDescription)
         }
@@ -682,6 +704,14 @@ struct EDReconnectSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        // Si l'utilisateur ferme la sheet pendant que le consentement
+        // d'identifiants est affiché (phase .done), on termine quand même :
+        // le parent recharge le planning. On ne complète PAS sur les autres
+        // phases — sinon fermer la sheet ouverte automatiquement sur session
+        // froide relancerait load() → cold → réouverture en boucle.
+        .onDisappear {
+            if model.phase == .done { model.complete() }
+        }
     }
 
     private var header: some View {
@@ -749,9 +779,11 @@ struct EDReconnectSheet: View {
             edField(icon: "person.fill") {
                 TextField("Identifiant ÉcoleDirecte", text: $model.username)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .foregroundStyle(AppTheme.uiText)
             }
             edField(icon: "lock.fill") {
                 SecureField("Mot de passe", text: $model.password)
+                    .foregroundStyle(AppTheme.uiText)
             }
             Button {
                 model.startFull()
@@ -766,24 +798,35 @@ struct EDReconnectSheet: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 50)
+                .frame(height: 52)
                 .background(
                     LinearGradient(colors: [AppTheme.uiAccent, AppTheme.uiAccentStrong],
                                    startPoint: .leading, endPoint: .trailing)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .shadow(color: AppTheme.uiAccent.opacity(model.phase == .running ? 0.15 : 0.4),
+                        radius: 16, y: 6)
             }
             .disabled(model.phase == .running || model.username.isEmpty || model.password.isEmpty)
             .opacity(model.phase == .running || model.username.isEmpty || model.password.isEmpty ? 0.55 : 1)
         }
         .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(AppTheme.uiLine, lineWidth: 1)
-        )
+        .background {
+            if #available(iOS 26.0, *) {
+                Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            } else {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(AppTheme.uiLine, lineWidth: 1)
+                    )
+            }
+        }
     }
 
+    /// Champ de saisie « liquid glass » — glassEffect sur iOS 26, matériau
+    /// dépoli en dessous (même pattern que themeCard dans Components.swift).
     private func edField<Content: View>(icon: String,
                                         @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 12) {
@@ -796,11 +839,18 @@ struct EDReconnectSheet: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 48)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(AppTheme.uiLine, lineWidth: 1)
-        )
+        .background {
+            if #available(iOS 26.0, *) {
+                Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(AppTheme.uiLine, lineWidth: 1)
+                    )
+            }
+        }
     }
 
     private var qcmPanel: some View {
