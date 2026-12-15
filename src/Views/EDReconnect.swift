@@ -56,6 +56,11 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     @Published var username = ""
     @Published var password = ""
 
+    // Consentement post-connexion : enregistrer identifiant + mot de passe
+    // ED dans le Keychain pour les prochaines reconnexions.
+    @Published var credentialPrompt = false
+    private var pendingCreds: (user: String, pass: String)?
+
     // QCM relay
     @Published var qcmQuestion = ""
     @Published var qcmOptions: [String] = []
@@ -64,7 +69,25 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     private let api: APIClient
     var onDone: (() -> Void)?
 
-    init(api: APIClient) { self.api = api }
+    init(api: APIClient) {
+        self.api = api
+        // Identifiants mémorisés → pré-remplis : « Tout connecter » suffit.
+        username = Keychain.read("ed_username") ?? ""
+        password = Keychain.read("ed_password") ?? ""
+    }
+
+    func acceptCredentialSave() {
+        guard let c = pendingCreds else { credentialPrompt = false; return }
+        Keychain.save("ed_username", c.user)
+        Keychain.save("ed_password", c.pass)
+        pendingCreds = nil
+        credentialPrompt = false
+    }
+
+    func declineCredentialSave() {
+        pendingCreds = nil
+        credentialPrompt = false
+    }
 
     // MARK: - Native flow
 
@@ -362,7 +385,6 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             var twoFaToken = login.twoFaToken
             var gtk = gtkRes.gtk
             var cookies = gtkRes.cookies
-            var answeredQCM: [String: String]? = nil
 
             if J.int(loginJSON, "code") == 250 {
                 let pendingToken = !token.isEmpty ? token
@@ -432,11 +454,10 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                     let raw = String(data: (try? JSONSerialization.data(withJSONObject: q)) ?? Data(), encoding: .utf8) ?? "{}"
                     throw APIClient.APIError.workerError("QCM 2FA introuvable : \(raw.prefix(300))")
                 }
-                // Réponse mémorisée sur l'appareil → auto-sélection sans
-                // afficher le panneau ; sinon le QCM est posé à l'utilisateur
-                // et la réponse est enregistrée dans le Keychain (persistant,
-                // même après réinstallation) puis remontée au worker via
-                // session/full pour la mémoire partagée ed_qcm_answers.
+                // Réponse mémorisée sur l'appareil (Keychain) → auto-sélection
+                // sans afficher le panneau ; sinon le QCM est posé à
+                // l'utilisateur et la réponse est enregistrée une fois
+                // validée par ED (persistant, même après réinstallation).
                 var sel: String
                 if let known = QCMMemory.answerIndex(for: question, in: props) {
                     sel = props[known]
@@ -450,9 +471,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                         phase = .idle; return
                     }
                     sel = props[idx]
-                    QCMMemory.record(question: question, answer: sel)
                 }
-                answeredQCM = ["question": question, "answer": sel]
                 // verbe=post — cn/cv reviennent pour le relogin final.
                 status = "Validation 2FA…"
                 var paHeaders: [String: String] = [:]
@@ -471,6 +490,8 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                     let raw = String(data: (try? JSONSerialization.data(withJSONObject: pa)) ?? Data(), encoding: .utf8) ?? "{}"
                     throw APIClient.APIError.workerError("Échec QCM : \(raw.prefix(300))")
                 }
+                // Réponse validée par ED → mémorisée dans le Keychain.
+                QCMMemory.record(question: question, answer: sel)
                 let cn = J.str(paData, "cn"), cv = J.str(paData, "cv")
 
                 // Re-login avec les facteurs — cn/cv au niveau racine ET dans
@@ -547,9 +568,9 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             status = "Envoi au serveur Lumaris…"
             // Même shape de session que le worker : {json, gtk, cookies, token}
             // + eleveId — EDimportSession lit body.json (pas informations).
-            // `qcm` remonte la réponse 2FA au worker (ed_qcm_answers) pour que
-            // les prochaines sessions froides l'auto-répondent.
-            var fullPayload: [String: Any] = [
+            // Les réponses QCM restent locales (Keychain) — plus de mémoire
+            // partagée côté worker.
+            let fullPayload: [String: Any] = [
                 "token": token,
                 "cookies": cookies.isEmpty ? allEDCookies() : cookies,
                 "gtk": gtk,
@@ -558,10 +579,17 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                 "informations": loginJSON,
                 "payloads": payloads,
             ]
-            if let qcm = answeredQCM { fullPayload["qcm"] = qcm }
             let res = try await api.edSessionFull(fullPayload)
             if J.bool(res, "ok") == false, let err = J.optStr(res, "error"), !err.isEmpty {
                 throw APIClient.APIError.workerError(err)
+            }
+            // Identifiants déjà en Keychain et identiques → pas de question ;
+            // sinon on demande le consentement avant de les enregistrer.
+            if Keychain.read("ed_username") == user, Keychain.read("ed_password") == pass {
+                credentialPrompt = false
+            } else {
+                pendingCreds = (user, pass)
+                credentialPrompt = true
             }
             phase = .done
             status = "Session ÉcoleDirecte rétablie — données synchronisées."
@@ -628,11 +656,15 @@ struct EDReconnectSheet: View {
                         .background(AppTheme.uiDanger.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     if model.phase == .done {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                            Text("Connecté — les données ont été synchronisées.")
-                                .font(.subheadline)
+                        if model.credentialPrompt {
+                            credentialConsentCard
+                        } else {
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.green)
+                                Text("Connecté — les données ont été synchronisées.")
+                                    .font(.subheadline)
+                            }
                         }
                         Button("Fermer") { dismiss() }
                             .buttonStyle(.borderedProminent)
@@ -670,6 +702,44 @@ struct EDReconnectSheet: View {
                     .font(.headline)
                 Text("L'app peut faire toute la connexion elle-même depuis ton iPhone — entre juste tes identifiants ÉcoleDirecte, l'app gère le reste (GTK, 2FA, données).")
                     .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// Consentement post-connexion : enregistrer identifiant + mot de passe
+    /// ED dans le Trousseau de l'appareil pour les prochaines reconnexions.
+    private var credentialConsentCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Connecté — les données ont été synchronisées.")
+                    .font(.subheadline)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Enregistrer tes identifiants ÉcoleDirecte ?", systemImage: "key.fill")
+                    .font(.headline)
+                Text("Identifiant : \(model.username)")
+                    .font(.subheadline)
+                Text("Mot de passe : ••••••••")
+                    .font(.subheadline)
+                Text("Ils seront conservés dans le Trousseau de l'appareil pour les prochaines reconnexions — jamais envoyés à des serveurs Lumaris.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(AppTheme.uiLine, lineWidth: 1)
+            )
+            HStack(spacing: 10) {
+                Button("Ignorer") { model.declineCredentialSave() }
+                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity)
+                Button("Enregistrer") { model.acceptCredentialSave() }
+                    .buttonStyle(.borderedProminent)
+                    .frame(maxWidth: .infinity)
             }
         }
     }
