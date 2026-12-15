@@ -2299,6 +2299,8 @@ struct GlobalSynthesisView: View {
     @State private var saving = false
     @State private var complete = false
     @State private var error: String?
+    @State private var synthProgress: Double?
+    @State private var synthLabel = ""
 
     private var exercises: [[String: Any]] { J.array(session?["exercises"]) }
     private var cards: [[String: Any]] { J.array(session?["cards"]) }
@@ -2357,6 +2359,18 @@ struct GlobalSynthesisView: View {
                     }
                 }
                 .disabled(loading)
+                if loading, let synthProgress {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressView(value: synthProgress)
+                        HStack {
+                            Text(synthLabel).font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(Int((synthProgress * 100).rounded())) %")
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.top, 4)
+                }
             }
             if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
         }
@@ -2488,12 +2502,8 @@ struct GlobalSynthesisView: View {
                 .textSelection(.enabled)
             if revealed {
                 Divider()
-                if let raw = exercise["answer"], !(raw is String) {
-                    Text((try? JSONSerialization.data(withJSONObject: raw, options: [.prettyPrinted, .sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "")
-                        .font(.callout.monospaced()).textSelection(.enabled)
-                } else {
-                    MarkdownText(text: J.str(exercise, "answer")).font(.body).textSelection(.enabled)
-                }
+                MarkdownText(text: answerMarkdown(exercise["answer"]))
+                    .font(.body).textSelection(.enabled)
                 if !J.str(exercise, "hint").isEmpty {
                     Text("Indice : \(J.str(exercise, "hint"))").font(.callout).foregroundStyle(.secondary)
                 }
@@ -2515,12 +2525,40 @@ struct GlobalSynthesisView: View {
         .background(store.theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
     }
 
+    /// Réponse structurée → markdown lisible (jamais de JSON brut) :
+    /// Vrai/Faux + justification, texte, trous, sinon lignes clé: valeur.
+    private func answerMarkdown(_ raw: Any?) -> String {
+        guard let raw, !(raw is NSNull) else { return "" }
+        if let s = raw as? String { return s }
+        guard let d = raw as? [String: Any] else { return "\(raw)" }
+        if let v = d["value"] as? Bool {
+            let just = J.str(d, "justification")
+            return "**\(v ? "Vrai" : "Faux").**" + (just.isEmpty ? "" : " \(just)")
+        }
+        for key in ["text", "answer", "solution", "correct"] {
+            if let t = d[key] as? String, !t.isEmpty { return t }
+        }
+        if let blanks = d["blanks"] as? [Any], !blanks.isEmpty {
+            return blanks.map { "- \($0)" }.joined(separator: "\n")
+        }
+        let lines = d.compactMap { k, v -> String? in
+            guard !(v is [Any]) && !(v is [String: Any]) && !(v is NSNull) else { return nil }
+            return "- **\(k)** : \(v)"
+        }
+        return lines.joined(separator: "\n")
+    }
+
     private func prepare() async {
         loading = true
         error = nil
-        defer { loading = false }
+        synthProgress = 0
+        synthLabel = "Lecture des cours…"
+        defer { loading = false; synthProgress = nil; synthLabel = "" }
         do {
-            session = try await store.synthesize(amount: amount, unit: unit, mode: mode, subjectId: subjectId)
+            session = try await store.synthesize(amount: amount, unit: unit, mode: mode, subjectId: subjectId) { pct, label in
+                synthProgress = pct
+                synthLabel = label
+            }
             index = 0
             revealed = false
             complete = false
