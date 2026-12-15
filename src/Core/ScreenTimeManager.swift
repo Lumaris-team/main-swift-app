@@ -40,6 +40,23 @@ final class ScreenTimeManager: ObservableObject {
     @Published var rules: [ScreenTimeRule] = [] { didSet { saveRules() } }
     @Published private(set) var lastError: String?
 
+    /// `true` uniquement si le provisioning profile embarque l'entitlement
+    /// Family Controls — réservé aux comptes Apple Developer payants. Sans
+    /// lui (équipe personnelle gratuite) on ne touche jamais à
+    /// AuthorizationCenter : la feature reste simplement inactive.
+    static let familyControlsAvailable: Bool = {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let raw = try? Data(contentsOf: url),
+              let text = String(data: raw, encoding: .isoLatin1),
+              let s = text.range(of: "<?xml"),
+              let e = text.range(of: "</plist>", options: .backwards), e.lowerBound > s.lowerBound,
+              let plistData = text[s.lowerBound..<e.upperBound].data(using: .utf8),
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any]
+        else { return false }
+        return (entitlements["com.apple.developer.family-controls"] as? Bool) == true
+    }()
+
     private let shieldStore = ManagedSettingsStore()
     private let activityCenter = DeviceActivityCenter()
     private var monitored: [String: Int] = [:]  // activity name → minutes
@@ -53,6 +70,7 @@ final class ScreenTimeManager: ObservableObject {
     // MARK: - Autorisation
 
     func refreshAuthorization() {
+        guard Self.familyControlsAvailable else { authorized = false; return }
         let status = AuthorizationCenter.shared.authorizationStatus
         if #available(iOS 26.4, *) {
             authorized = status == .approved || status == .approvedWithDataAccess
@@ -62,6 +80,10 @@ final class ScreenTimeManager: ObservableObject {
     }
 
     func requestAuthorization() async {
+        guard Self.familyControlsAvailable else {
+            lastError = "Le temps d'écran nécessite un compte Apple Developer payant."
+            return
+        }
         do {
             try await AuthorizationCenter.shared.requestAuthorization(for: .individual)
         } catch {
@@ -95,6 +117,7 @@ final class ScreenTimeManager: ObservableObject {
     }
 
     private func applyShields() {
+        guard Self.familyControlsAvailable else { return }
         var apps = Set<ApplicationToken>()
         var cats = Set<ActivityCategoryToken>()
         var domains = Set<WebDomainToken>()

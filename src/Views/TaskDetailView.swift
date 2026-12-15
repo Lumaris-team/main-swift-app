@@ -1089,6 +1089,7 @@ struct TaskEditorView: View {
                     }
                 }
 
+                if ScreenTimeManager.familyControlsAvailable {
                 Section {
                     Toggle("Cocher après usage d'apps", isOn: $stEnabled)
                     if stEnabled {
@@ -1105,6 +1106,7 @@ struct TaskEditorView: View {
                     Text("Temps d'écran")
                 } footer: {
                     Text("Option avancée : utilise l'accès « Temps d'écran » d'iOS (FamilyControls) pour mesurer l'usage et cocher la tâche automatiquement.")
+                }
                 }
 
                 Section("Notes") {
