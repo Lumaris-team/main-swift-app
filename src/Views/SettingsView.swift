@@ -181,7 +181,10 @@ struct SettingsView: View {
     @ViewBuilder
     private var screenTimeSection: some View {
         Section {
-            if !screenTime.authorized {
+            if !ScreenTimeManager.familyControlsAvailable {
+                Text("Le suivi du temps d'écran nécessite un compte Apple Developer payant — la fonctionnalité est désactivée sur cette version.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if !screenTime.authorized {
                 Button {
                     Task { await screenTime.requestAuthorization() }
                 } label: {

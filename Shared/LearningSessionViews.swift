@@ -275,6 +275,64 @@ struct LearningSessionRunnerView: View {
 
     private var activityType: String { J.str(session, "activity_type") }
     private var testActivity: [String: Any] { J.dict(currentQuestion?["activity"]) ?? [:] }
+    private var displayedActivity: [String: Any] { J.dict(displayedQuestion?["activity"]) ?? [:] }
+    private var displayedComponent: String { J.str(displayedActivity, "component") }
+    private var displayedPayload: [String: Any] { J.dict(displayedActivity["payload"]) ?? [:] }
+    private var questionInstruction: String { J.str(displayedActivity, "instruction") }
+    private var questionActivityTitle: String { J.str(displayedActivity, "title") }
+    /// Texte d'instruction à afficher : instruction, sinon question.question —
+    /// sauf si ce dernier ne fait que répéter le titre.
+    private var instructionDisplayText: String {
+        if !questionInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return questionInstruction
+        }
+        let q = J.str(displayedQuestion ?? [:], "question")
+        let t = questionActivityTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return q.trimmingCharacters(in: .whitespacesAndNewlines) == t ? "" : q
+    }
+    /// activity.instruction duplique souvent question.question — on n'affiche
+    /// le titre que s'il apporte une information distincte.
+    private var activityTitleDistinct: Bool {
+        let t = questionActivityTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let i = questionInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !t.isEmpty && (i.isEmpty || (t != i && !i.hasPrefix(t)))
+    }
+    /// Le composant intègre déjà le texte de l'instruction (phrase à trous,
+    /// statement V/F identique…) → on ne l'affiche pas en double.
+    private var componentConsumedInstruction: Bool {
+        guard usesComponentAnswer else { return false }
+        let instr = questionInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !instr.isEmpty else { return false }
+        switch displayedComponent {
+        case "FillBlanks":
+            let src = blanksSource.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !src.isEmpty && src == instr
+        case "TrueFalse":
+            let p = displayedPayload
+            let stmt = ["statement", "text", "question", "affirmation", "proposition"]
+                .map { J.str(p, $0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty } ?? ""
+            return !stmt.isEmpty && (instr == stmt || instr.contains(stmt) || stmt.contains(instr))
+        default:
+            return false
+        }
+    }
+    /// Source du texte à trous : payload.text/sentence/content/template/prompt,
+    /// sinon instruction si elle contient des marqueurs (comme le web).
+    private var blanksSource: String {
+        for key in ["text", "sentence", "content", "template", "prompt"] {
+            let v = J.str(displayedPayload, key)
+            if !v.isEmpty { return v }
+        }
+        let instr = J.str(displayedActivity, "instruction")
+        return blankMarkerCount(instr) > 0 ? instr : ""
+    }
+    private func blankMarkerCount(_ s: String) -> Int {
+        guard !s.isEmpty else { return 0 }
+        let pattern = #"_{3,}|\{\{[^}]*\}\}|\[\s*(?:blank|trou|point|…)\s*\]"#
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return 0 }
+        return re.numberOfMatches(in: s, range: NSRange(s.startIndex..., in: s))
+    }
     private var testPayload: [String: Any] { J.dict(testActivity["payload"]) ?? [:] }
     private var testComponent: String { J.str(testActivity, "component") }
     // Exercise questions may also carry an interactive activity payload
@@ -284,7 +342,8 @@ struct LearningSessionRunnerView: View {
     private var questionDetails: [String: Any] { J.dict(displayedQuestion?["details"]) ?? [:] }
     private var testOptions: [String] { J.array(testPayload["options"]).compactMap { $0 as? String } }
     private var testBlankCount: Int {
-        max(1, J.str(testPayload, "text").components(separatedBy: "___").count - 1)
+        // Marqueurs alignés sur le web : ___+ , {{…}} , [blank|trou|point|…]
+        max(1, blankMarkerCount(blanksSource))
     }
     private var sessionId: String { J.str(session, "id") }
     private var method: String { J.str(session, "method") }
@@ -314,10 +373,12 @@ struct LearningSessionRunnerView: View {
                     VStack(spacing: 12) {
                         Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.green)
                         Text("Séance enregistrée").font(.headline)
-                        Text(J.str(session, "summary")).foregroundStyle(.secondary)
+                        MarkdownText(text: J.str(session, "summary"), font: .callout).foregroundStyle(.secondary)
                     }
                     .padding()
-                } else if activityType == "guided" {
+                } else if activityType == "guided", !guidedHistory.isEmpty {
+                    // Anciennes séances chat uniquement — les nouvelles
+                    // séances guided sont des questions (exerciseView).
                     guidedView
                 } else {
                     exerciseView
@@ -346,9 +407,10 @@ struct LearningSessionRunnerView: View {
         }
         .frostedSheet()
         .task {
-            if activityType == "guided", guidedHistory.isEmpty {
-                await sendGuidedMessage("")
-            } else if activityType == "guided", guidedHistory.last?["role"] as? String == "user" {
+            // Relance le tuteur uniquement pour une ancienne séance chat en
+            // attente de réponse ; les séances à questions n'ont pas d'historique.
+            if activityType == "guided", !guidedHistory.isEmpty,
+               guidedHistory.last?["role"] as? String == "user" {
                 await sendGuidedMessage("")
             }
         }
@@ -384,17 +446,31 @@ struct LearningSessionRunnerView: View {
                             }
                             }
                         }
-                        Text(J.str(question, "question"))
-                            .font(questionFormat == "BigText" ? .title.weight(.bold) : .title3.weight(.semibold))
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if usesComponentAnswer {
+                            // Le composant porte l'énoncé : titre distinct +
+                            // instruction en markdown, sauf si le composant
+                            // l'intègre déjà (texte à trous, statement V/F…).
+                            if activityTitleDistinct {
+                                Text(questionActivityTitle)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(store.theme.accent)
+                            }
+                            if !componentConsumedInstruction && !instructionDisplayText.isEmpty {
+                                MarkdownText(text: instructionDisplayText, font: .callout)
+                            }
+                        } else {
+                            MarkdownText(
+                                text: J.str(question, "question"),
+                                font: questionFormat == "BigText" ? .title.weight(.bold) : .callout
+                            )
+                        }
                         if activityType == "review" {
                             if revealed {
-                                Text(J.str(question, "answer"))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                MarkdownText(text: J.str(question, "answer"), font: .callout)
                                     .padding()
                                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                                 if !J.str(question, "hint").isEmpty {
-                                    Text("Indice : \(J.str(question, "hint"))").font(.caption).foregroundStyle(.secondary)
+                                    MarkdownText(text: "Indice : \(J.str(question, "hint"))", font: .caption).foregroundStyle(.secondary)
                                 }
                             } else {
                                 Button("Afficher la réponse") { revealed = true }
@@ -414,12 +490,12 @@ struct LearningSessionRunnerView: View {
                                 systemImage: J.bool(result, "correct") ? "checkmark.circle.fill" : "exclamationmark.circle.fill"
                             )
                             .foregroundStyle(J.bool(result, "correct") ? .green : .orange)
-                            Text(J.str(result, "feedback"))
+                            MarkdownText(text: J.str(result, "feedback"), font: .callout)
                             if !J.str(result, "hint").isEmpty {
-                                Text("Indice : \(J.str(result, "hint"))").font(.caption).foregroundStyle(.secondary)
+                                MarkdownText(text: "Indice : \(J.str(result, "hint"))", font: .caption).foregroundStyle(.secondary)
                             }
                             if !J.str(question, "explanation").isEmpty {
-                                Text(J.str(question, "explanation")).font(.callout)
+                                MarkdownText(text: J.str(question, "explanation"), font: .callout)
                             }
                         }
                     }
@@ -520,8 +596,14 @@ struct LearningSessionRunnerView: View {
                 .tint(selectedTrueFalse == value ? store.theme.accent : .secondary)
             }
         case "FillBlanks":
+            // La phrase à trous doit être visible — sinon les champs n'ont
+            // aucun contexte. MarkdownText gère tableaux/gras dans la phrase.
+            if !blanksSource.isEmpty {
+                MarkdownText(text: blanksSource, font: .callout)
+                    .padding(.bottom, 2)
+            }
             ForEach(0..<testBlankCount, id: \.self) { index in
-                TextField("Réponse \(index + 1)", text: Binding(
+                TextField("Trou \(index + 1)", text: Binding(
                     get: { testBlankAnswers[index] ?? "" },
                     set: { testBlankAnswers[index] = $0 }
                 ))
@@ -571,7 +653,7 @@ struct LearningSessionRunnerView: View {
                         ForEach(Array(guidedHistory.enumerated()), id: \.offset) { index, item in
                             HStack {
                                 if J.str(item, "role") == "user" { Spacer(minLength: 30) }
-                                Text(J.str(item, "content"))
+                                MarkdownText(text: J.str(item, "content"), font: .callout)
                                     .textSelection(.enabled)
                                     .padding(12)
                                     .background(J.str(item, "role") == "user" ? store.theme.accent.opacity(0.18) : Color.secondary.opacity(0.12),
@@ -618,22 +700,27 @@ struct LearningSessionRunnerView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text(J.str(debrief, "summary").isEmpty ? J.str(session, "summary") : J.str(debrief, "summary"))
-                    .font(.body)
+                MarkdownText(text: J.str(debrief, "summary").isEmpty ? J.str(session, "summary") : J.str(debrief, "summary"), font: .body)
                 if !strengths.isEmpty {
                     Text("Points maîtrisés").font(.headline)
                     ForEach(Array(strengths.enumerated()), id: \.offset) { _, item in
-                        Label(item, systemImage: "checkmark.circle")
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "checkmark.circle").foregroundStyle(.green)
+                            MarkdownText(text: item, font: .callout)
+                        }
                     }
                 }
                 if !weaknesses.isEmpty {
                     Text("À revoir").font(.headline)
                     ForEach(Array(weaknesses.enumerated()), id: \.offset) { _, item in
-                        Label(item, systemImage: "arrow.uturn.backward.circle")
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "arrow.uturn.backward.circle").foregroundStyle(.orange)
+                            MarkdownText(text: item, font: .callout)
+                        }
                     }
                 }
                 if !J.str(debrief, "next_step").isEmpty {
-                    Text("Prochaine étape : \(J.str(debrief, "next_step"))")
+                    MarkdownText(text: "Prochaine étape : \(J.str(debrief, "next_step"))", font: .callout)
                 }
                 Text("Enregistrez pour conserver cette séance dans l’historique, ou supprimez-la.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -752,7 +839,7 @@ struct LearningSessionRunnerView: View {
         defer { isWorking = false }
         do {
             session = try await store.api.learning("session-save", ["session_id": sessionId])
-            if activityType == "guided" {
+            if activityType == "guided", !guidedHistory.isEmpty {
                 let transcript = guidedHistory.map {
                     "\((J.str($0, "role") == "user") ? "Student" : "Tutor"): \(J.str($0, "content"))"
                 }.joined(separator: "\n")
@@ -1023,22 +1110,102 @@ private struct MarkdownChunk: View {
         return out
     }
 
+    /// Une ligne de markdown bloc : titre, puce, citation, filet ou paragraphe.
+    private struct MDLine: Identifiable {
+        let id: Int
+        enum K { case p, h(Int), b, q, rule }
+        let k: K
+        let text: String
+    }
+
+    /// Découpe un segment en lignes classées — les marqueurs #, -, > et les
+    /// filets sont interprétés au lieu de rester affichés en brut.
+    private static func classify(_ s: String) -> [MDLine] {
+        var out: [MDLine] = []
+        var buf: [String] = []
+        func flush() {
+            let t = buf.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { out.append(MDLine(id: out.count, k: .p, text: t)) }
+            buf.removeAll()
+        }
+        for raw in s.components(separatedBy: .newlines) {
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty { flush(); continue }
+            if let m = t.range(of: #"^#{1,6}\s+"#, options: .regularExpression) {
+                flush()
+                let level = t.prefix(while: { $0 == "#" }).count
+                out.append(MDLine(id: out.count, k: .h(min(level, 6)),
+                                  text: String(t[m.upperBound...]).trimmingCharacters(in: .whitespaces)))
+            } else if t.range(of: #"^[-*•]\s+"#, options: .regularExpression) != nil || t == "-" || t == "*" || t == "•" {
+                flush()
+                var body = t
+                if let r = body.range(of: #"^[-*•]\s+"#, options: .regularExpression) {
+                    body = String(body[r.upperBound...])
+                }
+                out.append(MDLine(id: out.count, k: .b, text: body.trimmingCharacters(in: .whitespaces)))
+            } else if t.hasPrefix(">") {
+                flush()
+                out.append(MDLine(id: out.count, k: .q,
+                                  text: String(t.dropFirst()).trimmingCharacters(in: .whitespaces)))
+            } else if t.range(of: #"^(-{3,}|\*{3,})$"#, options: .regularExpression) != nil {
+                // ___+ reste un paragraphe (marqueurs de trous FillBlanks).
+                flush()
+                out.append(MDLine(id: out.count, k: .rule, text: ""))
+            } else {
+                buf.append(raw)
+            }
+        }
+        flush()
+        return out
+    }
+
+    private func inlineText(_ s: String, f: Font? = nil) -> Text {
+        let resolved = f ?? font
+        if let attr = try? AttributedString(
+            markdown: s,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            return Text(attr).font(resolved).foregroundStyle(.primary)
+        }
+        return Text(s).font(resolved).foregroundStyle(.primary)
+    }
+
+    @ViewBuilder
+    private func markdownBlock(_ s: String) -> some View {
+        ForEach(Self.classify(s)) { line in
+            switch line.k {
+            case .p:
+                inlineText(line.text)
+            case .h(let level):
+                inlineText(line.text, f: level <= 1 ? .title3.weight(.bold)
+                    : level == 2 ? .headline
+                    : .subheadline.weight(.semibold))
+                    .padding(.top, 4)
+            case .b:
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("•").foregroundStyle(accent)
+                    inlineText(line.text)
+                }
+                .padding(.leading, 2)
+            case .q:
+                HStack(alignment: .top, spacing: 8) {
+                    RoundedRectangle(cornerRadius: 1).fill(accent.opacity(0.6)).frame(width: 3)
+                    inlineText(line.text).foregroundStyle(.secondary).italic()
+                }
+                .padding(.vertical, 2)
+            case .rule:
+                Divider()
+            }
+        }
+        .textSelection(.enabled)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(elements.enumerated()), id: \.offset) { _, el in
                 switch el {
                 case .text(let s):
-                    if let attr = try? AttributedString(
-                        markdown: s,
-                        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-                    ) {
-                        Text(attr)
-                            .font(font)
-                            .foregroundStyle(.primary)
-                            .textSelection(.enabled)
-                    } else {
-                        Text(s).font(font).foregroundStyle(.primary).textSelection(.enabled)
-                    }
+                    markdownBlock(s)
                 case .table(let header, let rows):
                     tableView(header, rows)
                 }
