@@ -163,6 +163,11 @@ final class APIClient {
         J.dict(try await call("api/learning/\(action)", body: payload)) ?? [:]
     }
 
+    /// POST /api/quiz/<action> — LumaQuiz live-quiz creation (main worker).
+    func quiz(_ action: String, _ payload: [String: Any] = [:]) async throws -> [String: Any] {
+        J.dict(try await call("api/quiz/\(action)", body: payload)) ?? [:]
+    }
+
     /// GET /api/dump — full export of every D1 table (offline mirror source).
     func dump() async throws -> [String: Any] {
         J.dict(try await call("api/dump", method: "GET")) ?? [:]

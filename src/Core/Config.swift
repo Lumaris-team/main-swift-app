@@ -19,4 +19,8 @@ enum Config {
     static func mainWorkerBase(username: String) -> URL {
         URL(string: "https://main-client-worker.\(encoded(username))-cloudflare-account.workers.dev")!
     }
+
+    static func lumaquizWorkerBase(username: String) -> URL {
+        URL(string: "https://lumaquiz-client-worker.\(encoded(username))-cloudflare-account.workers.dev")!
+    }
 }

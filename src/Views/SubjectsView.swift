@@ -193,6 +193,7 @@ struct SubjectDetailView: View {
     @State private var showSynthesis = false
     @State private var showEvaluation = false
     @State private var showExamTemplates = false
+    @State private var showQuiz = false
     @State private var query = ""
     /// Onglet matière : content / readings / calculator / converter —
     /// comme state.subjectTab web, filtré par les flags has_*.
@@ -451,6 +452,7 @@ struct SubjectDetailView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Modifier la matière") { editing = true }
+                        Button("Quiz en direct") { showQuiz = true }
                         Button("Templates d'évaluation") { showExamTemplates = true }
                         Button("Nouvelle évaluation") { showEvaluation = true }
                         Button("Supprimer la matière", role: .destructive) { confirmDelete = true }
@@ -486,6 +488,9 @@ struct SubjectDetailView: View {
             }
             .sheet(isPresented: $showExamTemplates) {
                 SubjectExamTemplatesSheet(store: store, subject: subject)
+            }
+            .sheet(isPresented: $showQuiz) {
+                LumaQuizSheet(store: store, subject: subject, chapters: chapters)
             }
         }
         .frostedSheet()
@@ -576,6 +581,7 @@ struct ChapterDetailView: View {
     @State private var courseReader = false
     @State private var importLesson = false
     @State private var methodLibrary = false
+    @State private var showQuiz = false
     @State private var learnMaterialKey: String? = nil
     @State private var spacedReview = false
     @State private var examPlan = false
@@ -761,8 +767,14 @@ struct ChapterDetailView: View {
 
     private func startSession(_ activity: String, options: [String: Any] = [:], method: String? = nil) {
         aiBusy = activity; aiError = nil
+        aiStatus = [
+            "exercise": "Génération des exercices…",
+            "test": "Génération de l'examen…",
+            "review": "Préparation de la révision…",
+            "guided": "Préparation de la séance…",
+        ][activity] ?? "Préparation de la séance…"
         Task {
-            defer { aiBusy = nil }
+            defer { aiBusy = nil; aiStatus = "" }
             do {
                 var payload: [String: Any] = [
                     "lesson_id": chapterId(),
@@ -898,6 +910,7 @@ struct ChapterDetailView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Modifier") { editing = true }
+                        Button("Quiz en direct") { showQuiz = true }
                         Button("Supprimer", role: .destructive) { confirmDelete = true }
                     } label: { Image(systemName: "ellipsis.circle") }
                 }
@@ -983,6 +996,14 @@ struct ChapterDetailView: View {
             .sheet(isPresented: $methodLibrary) {
                 MethodLibrarySheet(store: store, chapter: chapter, onPick: pickMethod)
             }
+            .sheet(isPresented: $showQuiz) {
+                // Portée verrouillée sur ce chapitre ; la matière parente
+                // sert juste au titre de la sheet.
+                let subjectId = J.int(chapter, "subject_id")
+                let subject = store.subjects.first { J.int($0, "subject_id") == subjectId }
+                    ?? ["subject_id": subjectId]
+                LumaQuizSheet(store: store, subject: subject, chapter: chapter)
+            }
             .sheet(isPresented: Binding(
                 get: { learnMaterialKey != nil },
                 set: { if !$0 { learnMaterialKey = nil } }
@@ -1028,6 +1049,24 @@ struct ChapterDetailView: View {
             }
         }
         .frostedSheet()
+        .aiLoading(aiBusy != nil, title: aiBusyTitle,
+                   status: aiStatus.isEmpty ? nil : aiStatus)
+    }
+
+    /// Titre de l'écran de chargement IA selon l'opération en cours
+    /// (aiBusy = "course" | "flashcards" | "activities" | "ask" | activity).
+    private var aiBusyTitle: String {
+        switch aiBusy ?? "" {
+        case "course": return "Génération du cours"
+        case "flashcards": return "Génération des flashcards"
+        case "activities": return "Génération des activités"
+        case "ask": return "Question à l'IA"
+        case "exercise": return "Génération des exercices"
+        case "test": return "Génération de l'examen"
+        case "review": return "Préparation de la révision"
+        case "guided": return "Préparation de la séance"
+        default: return "Travail de l'IA"
+        }
     }
 
     private struct AttShareItem: Identifiable { let id = UUID(); let url: URL }
@@ -1867,6 +1906,7 @@ struct SubjectEditorView: View {
             }
         }
         .frostedSheet()
+        .aiLoading(aiBusy, title: "Commentaire IA", status: "Rédaction par l'IA…")
     }
 
     /// Template payload → same field mapping as load().
@@ -2055,6 +2095,11 @@ struct ChapterEditorView: View {
                         selectCourseDay(for: sessionDate)
                     }
                     .font(.caption)
+                    Button("Renommer la date du jour affiché") {
+                        renameCourseDay()
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     TextField("Corps du cours", text: $bodyText, axis: .vertical).lineLimit(5...12)
                 }
                 Section {
@@ -2188,6 +2233,7 @@ struct ChapterEditorView: View {
             }
         }
         .frostedSheet()
+        .aiLoading(aiBusy, title: "Commentaire IA", status: "Rédaction par l'IA…")
     }
 
     /// Template payload → same field mapping as the editor's load().
@@ -2268,6 +2314,34 @@ struct ChapterEditorView: View {
         }
         selectedCourseDay = nextDay
         bodyText = courseDays[nextDay] ?? ""
+        hasSession = true
+    }
+
+    /// « Renommer la date » du web : le contenu du jour affiché est déplacé
+    /// sous la date choisie dans le DatePicker — fusionné (\n\n) si le jour
+    /// cible existe déjà. Jamais pour le cours généré (pas de date).
+    private func renameCourseDay() {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        let target = formatter.string(from: sessionDate)
+        guard target != selectedCourseDay, selectedCourseDay != "generated" else { return }
+        // bodyText (éditeur) prioritaire, sinon le contenu stocké du jour —
+        // comme bodyField.value || days[currentDay] côté web.
+        var content = bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (courseDays[selectedCourseDay] ?? "")
+            : bodyText
+        content = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        courseDays.removeValue(forKey: selectedCourseDay)
+        if !content.isEmpty {
+            if let existing = courseDays[target],
+               !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                courseDays[target] = existing + "\n\n" + content
+            } else {
+                courseDays[target] = content
+            }
+        }
+        selectedCourseDay = target
+        bodyText = courseDays[target] ?? ""
         hasSession = true
     }
 
@@ -2468,6 +2542,10 @@ struct GlobalSynthesisView: View {
             }
         }
         .frostedSheet()
+        .aiLoading(loading, title: "Révision globale",
+                   status: synthLabel.isEmpty ? "Préparation de la synthèse" : synthLabel,
+                   progress: synthProgress,
+                   detail: mode == "flashcards" ? "Génération des flashcards" : "Génération des exercices")
     }
 
     private var setupContent: some View {
