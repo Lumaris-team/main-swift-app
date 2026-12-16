@@ -10,6 +10,9 @@ enum QCMMemory {
     private static func norm(_ s: String) -> String {
         s.trimmingCharacters(in: .whitespacesAndNewlines)
             .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            // Espaces internes variables — ED reformule parfois la même
+            // question avec une césure/espacement différent.
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
     }
 
     private static func load() -> [String: String] {
@@ -232,6 +235,15 @@ final class EDReconnectModel: ObservableObject, Identifiable {
 
     private func edFormPOST(_ url: String, token: String?, formFields: [(String, String)], extraHeaders: [String: String] = [:]) async throws -> [String: Any] {
         try await edPost(url, token: token, formFields: formFields, extraHeaders: extraHeaders, browserHeaders: true).json
+    }
+
+    /// Fetch best-effort d'un payload ED : nil si la requête échoue ou si
+    /// la réponse est vide — l'appelant saute alors la clé au lieu de faire
+    /// échouer tout l'import.
+    private func edPayload(_ url: String, token: String?, fields: [(String, String)]) async -> [String: Any]? {
+        guard let json = try? await edFormPOST(url, token: token, formFields: fields),
+              !json.isEmpty else { return nil }
+        return json
     }
 
     // Miroir des appels edFetch du worker : headers identiques à
@@ -592,18 +604,30 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             let year = Calendar.current.component(.month, from: now) >= 9
                 ? Calendar.current.component(.year, from: now)
                 : Calendar.current.component(.year, from: now) - 1
+            // Chaque endpoint est best-effort : un seul refus ED (notes.awp,
+            // timeline.awp…) ne doit JAMAIS empêcher la session d'être
+            // postée — sinon aucune donnée n'est récupérée du tout.
             var payloads: [String: Any] = [:]
-            payloads["timetable"] = try await edFormPOST("\(ED)/eleves/\(eleveId)/emploidutemps.awp?verbe=get&v=\(V)",
-                token: token, formFields: [("data", edDataJSON(["dateDebut": "\(year)-09-01", "dateFin": "\(year + 1)-08-31", "avecTrous": true]))])
-            payloads["homeworks"] = try await edFormPOST("\(ED)/Eleves/\(eleveId)/cahierdetexte.awp?verbe=get&v=\(V)",
-                token: token, formFields: [("data", edDataJSON(["anneeScolaire": ""]))])
-            let notes = try await edFormPOST("\(ED)/eleves/\(eleveId)/notes.awp?verbe=get&v=\(V)",
-                token: token, formFields: [("data", edDataJSON(["anneeScolaire": ""]))])
+            if let tt = await edPayload("\(ED)/eleves/\(eleveId)/emploidutemps.awp?verbe=get&v=\(V)",
+                token: token, fields: [("data", edDataJSON(["dateDebut": "\(year)-09-01", "dateFin": "\(year + 1)-08-31", "avecTrous": true]))]) {
+                payloads["timetable"] = tt
+            }
+            if let hw = await edPayload("\(ED)/Eleves/\(eleveId)/cahierdetexte.awp?verbe=get&v=\(V)",
+                token: token, fields: [("data", edDataJSON(["anneeScolaire": ""]))]) {
+                payloads["homeworks"] = hw
+            }
+            async let notesFetch = edPayload("\(ED)/eleves/\(eleveId)/notes.awp?verbe=get&v=\(V)",
+                token: token, fields: [("data", edDataJSON(["anneeScolaire": ""]))])
             // timeline.awp is a GET with a JSON `data` body on the web — emulate
             // with a POST form call which ED also accepts for verbe=get.
-            let timeline = try await edFormPOST("\(ED)/eleves/\(eleveId)/timeline.awp?verbe=get&v=\(V)",
-                token: token, formFields: [("data", "{}")])
-            payloads["grades"] = ["notes": notes, "timeline": timeline]
+            async let timelineFetch = edPayload("\(ED)/eleves/\(eleveId)/timeline.awp?verbe=get&v=\(V)",
+                token: token, fields: [("data", "{}")])
+            let notes = await notesFetch
+            let timeline = await timelineFetch
+            var grades: [String: Any] = [:]
+            if let notes { grades["notes"] = notes }
+            if let timeline { grades["timeline"] = timeline }
+            if !grades.isEmpty { payloads["grades"] = grades }
 
             status = "Envoi au serveur Lumaris…"
             // Même shape de session que le worker : {json, gtk, cookies, token}

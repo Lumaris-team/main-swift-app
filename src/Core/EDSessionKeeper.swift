@@ -25,6 +25,12 @@ final class EDSessionKeeper {
     /// justifié — mais on garde 60 s de garde contre les polls rapprochés.
     private static let coldThrottle: TimeInterval = 60
 
+    /// Vrai pendant qu'un login silencieux tourne — une vue qui reçoit une
+    /// session froide doit alors ATTENDRE le résultat (notifications
+    /// .edSessionRefreshed / .edAutoLoginFailed) au lieu d'ouvrir la sheet
+    /// manuelle pendant que l'essai est encore en cours.
+    var isRunning: Bool { running }
+
     private var running = false
     private var lastAttempt: Date?
 

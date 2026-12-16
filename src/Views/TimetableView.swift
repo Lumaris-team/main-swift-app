@@ -396,8 +396,11 @@ struct TimetableView: View {
                 // Login ED de fond d'abord (préférence réglages + identifiants
                 // Keychain) — la sheet ne s'ouvre que si le silence échoue
                 // (notification .edAutoLoginFailed) ou est impossible.
+                // Un essai déjà en cours (lancé au démarrage par ex.) : on
+                // attend son issue via les notifications au lieu d'ouvrir la
+                // sheet manuelle pendant qu'il tourne encore.
                 if !suppressPrompt {
-                    if EDSessionKeeper.shared.attemptSilent(api: store.api) {
+                    if EDSessionKeeper.shared.isRunning || EDSessionKeeper.shared.attemptSilent(api: store.api) {
                         expectingSilentLogin = true
                     } else {
                         openReconnect()
