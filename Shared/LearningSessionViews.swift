@@ -17,6 +17,7 @@ struct ChapterLearningSection: View {
     @State private var showResumeChoice = false
     @State private var showRunner = false
     @State private var showExerciseSetup = false
+    @State private var showExamSetup = false
 
     var body: some View {
         Section("Apprentissage") {
@@ -45,7 +46,7 @@ struct ChapterLearningSection: View {
                 .disabled(loading)
 
                 Button {
-                    start("test")
+                    showExamSetup = true
                 } label: {
                     Label("Examen blanc", systemImage: "checkmark.seal")
                 }
@@ -128,11 +129,16 @@ struct ChapterLearningSection: View {
             }
         }
         .sheet(isPresented: $showExerciseSetup) {
-            ExerciseSetupSheet(focusChapters: focusChapterOptions) { count, maxMinutes, difficulty, focusId in
-                var options: [String: Any] = ["count": count, "difficulty": difficulty]
+            ExerciseSetupSheet(focusChapters: focusChapterOptions) { count, maxMinutes, difficulty, focusId, keyboardInput in
+                var options: [String: Any] = ["count": count, "difficulty": difficulty, "keyboard_input": keyboardInput]
                 if let maxMinutes { options["max_minutes"] = maxMinutes }
                 if focusId > 0 { options["focus_lesson_id"] = focusId }
                 start("exercise", options: options)
+            }
+        }
+        .sheet(isPresented: $showExamSetup) {
+            ExamSetupSheet { keyboardInput in
+                start("test", options: ["keyboard_input": keyboardInput])
             }
         }
     }
@@ -340,7 +346,48 @@ struct LearningSessionRunnerView: View {
     private var usesComponentAnswer: Bool { activityType == "test" || !testComponent.isEmpty }
     private var questionFormat: String { J.str(displayedQuestion ?? [:], "format") }
     private var questionDetails: [String: Any] { J.dict(displayedQuestion?["details"]) ?? [:] }
-    private var testOptions: [String] { J.array(testPayload["options"]).compactMap { $0 as? String } }
+    /// txt() du web (activity-runner.js) : l'IA envoie parfois les options en
+    /// objets {text,label,…} ou en tableaux — tout est normalisé en texte.
+    private func payloadText(_ v: Any?) -> String {
+        if v == nil || v is NSNull { return "" }
+        if let s = v as? String { return s }
+        if let b = v as? Bool { return b ? "true" : "false" }
+        if let n = v as? NSNumber { return n.stringValue }
+        if let arr = v as? [Any] {
+            return arr.map { payloadText($0) }.filter { !$0.isEmpty }.joined(separator: " — ")
+        }
+        if let d = v as? [String: Any] {
+            for k in ["text", "label", "title", "name", "item", "content", "value"] {
+                let s = payloadText(d[k])
+                if !s.isEmpty { return s }
+            }
+        }
+        return "\(v)"
+    }
+    /// listOf() du web : scalaire → [scalaire], null → [].
+    private func payloadList(_ v: Any?) -> [String] {
+        if v == nil || v is NSNull { return [] }
+        let arr = v as? [Any] ?? [v]
+        return arr.map { payloadText($0) }.filter { !$0.isEmpty }
+    }
+    /// optsOf() du web : options|choices|answers|propositions — première clé
+    /// non nulle gagne (même sémantique que ?? en JS).
+    private var testOptions: [String] {
+        for key in ["options", "choices", "answers", "propositions"] {
+            if let v = testPayload[key], !(v is NSNull) { return payloadList(v) }
+        }
+        return []
+    }
+    /// Statement V/F : payload.statement|text|question|affirmation|proposition
+    /// — affiché au-dessus des boutons Vrai/Faux quand l'instruction ne le
+    /// porte pas déjà.
+    private var trueFalseStatement: String {
+        for key in ["statement", "text", "question", "affirmation", "proposition"] {
+            let s = payloadText(testPayload[key])
+            if !s.isEmpty { return s }
+        }
+        return ""
+    }
     private var testBlankCount: Int {
         // Marqueurs alignés sur le web : ___+ , {{…}} , [blank|trou|point|…]
         max(1, blankMarkerCount(blanksSource))
@@ -588,6 +635,11 @@ struct LearningSessionRunnerView: View {
                 .tint(selectedChoices.contains(index) ? store.theme.accent : .secondary)
             }
         case "TrueFalse":
+            let stmt = trueFalseStatement
+            if !stmt.isEmpty {
+                MarkdownText(text: stmt, font: .callout)
+                    .padding(.bottom, 2)
+            }
             ForEach([true, false], id: \.self) { value in
                 Button(value ? "Vrai" : "Faux") {
                     selectedTrueFalse = value
@@ -596,18 +648,32 @@ struct LearningSessionRunnerView: View {
                 .tint(selectedTrueFalse == value ? store.theme.accent : .secondary)
             }
         case "FillBlanks":
-            // La phrase à trous doit être visible — sinon les champs n'ont
-            // aucun contexte. MarkdownText gère tableaux/gras dans la phrase.
-            if !blanksSource.isEmpty {
+            // Repli web : aucune source à trouer → réponse libre (textarea).
+            if blanksSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                TextEditor(text: $answer)
+                    .frame(minHeight: 110)
+                    .padding(6)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(alignment: .topLeading) {
+                        if answer.isEmpty {
+                            Text(questionInstruction.isEmpty ? "Votre réponse…" : questionInstruction)
+                                .font(.callout).foregroundStyle(.tertiary)
+                                .padding(.horizontal, 10).padding(.vertical, 12)
+                                .allowsHitTesting(false)
+                        }
+                    }
+            } else {
+                // La phrase à trous doit être visible — sinon les champs
+                // n'ont aucun contexte. MarkdownText gère tableaux/gras.
                 MarkdownText(text: blanksSource, font: .callout)
                     .padding(.bottom, 2)
-            }
-            ForEach(0..<testBlankCount, id: \.self) { index in
-                TextField("Trou \(index + 1)", text: Binding(
-                    get: { testBlankAnswers[index] ?? "" },
-                    set: { testBlankAnswers[index] = $0 }
-                ))
-                .textFieldStyle(.roundedBorder)
+                ForEach(0..<testBlankCount, id: \.self) { index in
+                    TextField("Trou \(index + 1)", text: Binding(
+                        get: { testBlankAnswers[index] ?? "" },
+                        set: { testBlankAnswers[index] = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                }
             }
         default:
             TextEditor(text: $answer)
@@ -622,6 +688,9 @@ struct LearningSessionRunnerView: View {
         case "MultipleChoice": return !selectedChoices.isEmpty
         case "TrueFalse": return selectedTrueFalse != nil
         case "FillBlanks":
+            if blanksSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
             return (0..<testBlankCount).allSatisfy {
                 !(testBlankAnswers[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
@@ -639,6 +708,9 @@ struct LearningSessionRunnerView: View {
             if let selectedTrueFalse { return ["value": selectedTrueFalse] }
             return [:]
         case "FillBlanks":
+            if blanksSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return ["blanks": [answer]]
+            }
             return ["blanks": (0..<testBlankCount).map { testBlankAnswers[$0] ?? "" }]
         default:
             return ["text": answer]
@@ -872,12 +944,13 @@ struct LearningSessionRunnerView: View {
 struct ExerciseSetupSheet: View {
     /// Chapitre lié optionnel : (lesson_id, label affiché).
     var focusChapters: [(id: Int, label: String)] = []
-    let onStart: (Int, Int?, Int, Int) -> Void
+    let onStart: (Int, Int?, Int, Int, Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var count = 6
     @State private var minutesText = ""
     @State private var difficulty = 3
     @State private var focusLessonId = 0
+    @State private var keyboardInput = true
 
     var body: some View {
         NavigationStack {
@@ -889,8 +962,9 @@ struct ExerciseSetupSheet: View {
                     Picker("Difficulté (/5)", selection: $difficulty) {
                         ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
                     }
+                    Toggle("Questions à saisie clavier", isOn: $keyboardInput)
                 } footer: {
-                    Text("Les exercices sont générés par l'IA à partir du cours du chapitre.")
+                    Text("Les exercices sont générés par l'IA à partir du cours du chapitre. Sans saisie clavier, seules des questions à correction instantanée sont générées (réponses, indices et justifications pré-calculés — aucune latence).")
                 }
                 if !focusChapters.isEmpty {
                     Section {
@@ -913,7 +987,40 @@ struct ExerciseSetupSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Générer") {
                         let mins = Int(minutesText).map { max(1, min(600, $0)) }
-                        onStart(count, mins, difficulty, focusLessonId)
+                        onStart(count, mins, difficulty, focusLessonId, keyboardInput)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+// MARK: - Exam setup (keyboard-input toggle)
+
+struct ExamSetupSheet: View {
+    let onStart: (Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var keyboardInput = true
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("Questions à saisie clavier", isOn: $keyboardInput)
+                } footer: {
+                    Text("L'examen blanc pioche dans les activités générées du chapitre. Sans saisie clavier, seules les activités à correction instantanée sont servies (réponses, indices et justifications pré-calculés — aucune latence).")
+                }
+            }
+            .navigationTitle("Examen blanc")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Lancer") {
+                        onStart(keyboardInput)
                         dismiss()
                     }
                 }
@@ -938,38 +1045,72 @@ struct MarkdownText: View {
         let kind: Kind
     }
 
+    /// Port d'ai-markup.js extractBoxes : `:::type` ouvre un encadré, `:::` seul
+    /// ferme. Imbrication gérée par profondeur ; un encadré jamais fermé est
+    /// clôturé à la première frontière (titre #… ou filet ---/***/___) ou en
+    /// fin de texte — le marqueur ne reste jamais visible. Les `:::` orphelins
+    /// (sans ouverture) sont ignorés.
     private static func parse(_ text: String) -> [Block] {
+        let lines = text.components(separatedBy: .newlines)
         var blocks: [Block] = []
-        var lines: [String] = []
-        var boxType: String?
-        var boxLines: [String] = []
+        var buf: [String] = []
+        var i = 0
 
-        func flushText() {
-            let s = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        func flushBuf() {
+            let s = buf.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             if !s.isEmpty { blocks.append(Block(kind: .markdown(s))) }
-            lines.removeAll()
+            buf.removeAll()
         }
-        func flushBox() {
-            let inner = boxLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !inner.isEmpty, let t = boxType { blocks.append(Block(kind: .box(t, inner))) }
-            boxLines.removeAll()
-            boxType = nil
+        func openType(_ line: String) -> String? {
+            // /^:::[ \t]*([A-Za-zÀ-ÿ]+)[ \t]*$/ — la ligne entière = :::type
+            let t = line.trimmingCharacters(in: .whitespaces)
+            guard t.hasPrefix(":::") else { return nil }
+            let rest = String(t.dropFirst(3))
+                .trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+            guard !rest.isEmpty, rest.allSatisfy({ $0.isLetter }) else { return nil }
+            return rest
+        }
+        func isClose(_ line: String) -> Bool {
+            line.trimmingCharacters(in: .whitespaces) == ":::"
+        }
+        func isBoundary(_ line: String) -> Bool {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty { return false }
+            if t.hasPrefix("#") {
+                let hashes = t.prefix(while: { $0 == "#" }).count
+                return hashes <= 6 && t.dropFirst(hashes).first == " "
+            }
+            // Filet horizontal : --- / *** / ___ (3+, espaces tolérés)
+            let compact = t.replacingOccurrences(of: " ", with: "")
+                .replacingOccurrences(of: "\t", with: "")
+            guard compact.count >= 3, compact.allSatisfy({ "-*_".contains($0) }) else { return false }
+            return Set(compact).count == 1
         }
 
-        for raw in text.components(separatedBy: .newlines) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if boxType != nil {
-                if line.hasPrefix(":::") { flushBox() } else { boxLines.append(raw) }
+        while i < lines.count {
+            guard let type = openType(lines[i]) else {
+                if !isClose(lines[i]) { buf.append(lines[i]) }
+                i += 1
                 continue
             }
-            if line.hasPrefix(":::") {
-                flushText()
-                boxType = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                continue
+            flushBuf()
+            var depth = 1, j = i + 1, boundary = -1
+            while j < lines.count && depth > 0 {
+                if boundary < 0 && isBoundary(lines[j]) { boundary = j }
+                if openType(lines[j]) != nil { depth += 1 }
+                else if isClose(lines[j]) { depth -= 1 }
+                j += 1
             }
-            lines.append(raw)
+            let end: Int, next: Int
+            if depth == 0 { end = j - 1; next = j }
+            else if boundary >= 0 { end = boundary; next = boundary }
+            else { end = lines.count; next = lines.count }
+            let inner = lines[(i + 1)..<end].joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !inner.isEmpty { blocks.append(Block(kind: .box(type, inner))) }
+            i = next
         }
-        if boxType != nil { flushBox() } else { flushText() }
+        flushBuf()
         return blocks
     }
 
@@ -1159,15 +1300,97 @@ private struct MarkdownChunk: View {
         return out
     }
 
+    /// Segments inline : texte normal, exposant ^…^, indice ~…~.
+    /// Comme ai-markup.js : ~…~ ne doit pas manger les ~~barrés~~.
+    private enum InlineKind { case normal, sup, sub }
+    private struct InlineSeg { let kind: InlineKind; let text: String }
+
+    private static func splitSuperSub(_ s: String) -> [InlineSeg] {
+        var segs: [InlineSeg] = []
+        var buf = ""
+        var i = s.startIndex
+        func flush() {
+            if !buf.isEmpty { segs.append(InlineSeg(kind: .normal, text: buf)) }
+            buf = ""
+        }
+        /// Prochain `marker` avant la fin de ligne — le contenu ne contient
+        /// ni le marqueur ni de saut de ligne (mêmes bornes que le web).
+        func findClose(_ from: String.Index, marker: Character) -> String.Index? {
+            var j = from
+            while j < s.endIndex {
+                if s[j] == "\n" { return nil }
+                if s[j] == marker { return j }
+                j = s.index(after: j)
+            }
+            return nil
+        }
+        while i < s.endIndex {
+            let c = s[i]
+            if c == "~" {
+                let next = s.index(after: i)
+                // ~~ = double tilde (barré) → on le laisse intact pour
+                // AttributedString, jamais interprété comme indice.
+                if next < s.endIndex && s[next] == "~" {
+                    buf.append("~~")
+                    i = s.index(after: next)
+                    continue
+                }
+                if let close = findClose(next, marker: "~"), close > next {
+                    flush()
+                    segs.append(InlineSeg(kind: .sub, text: String(s[next..<close])))
+                    i = s.index(after: close)
+                    continue
+                }
+            } else if c == "^" {
+                let next = s.index(after: i)
+                if let close = findClose(next, marker: "^"), close > next {
+                    flush()
+                    segs.append(InlineSeg(kind: .sup, text: String(s[next..<close])))
+                    i = s.index(after: close)
+                    continue
+                }
+            }
+            buf.append(c)
+            i = s.index(after: i)
+        }
+        flush()
+        return segs
+    }
+
     private func inlineText(_ s: String, f: Font? = nil) -> Text {
         let resolved = f ?? font
-        if let attr = try? AttributedString(
-            markdown: s,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            return Text(attr).font(resolved).foregroundStyle(.primary)
+        let segs = Self.splitSuperSub(s)
+        // Un seul segment normal → chemin direct (cas le plus fréquent).
+        if segs.count == 1, segs[0].kind == .normal {
+            if let attr = try? AttributedString(
+                markdown: s,
+                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            ) {
+                return Text(attr).font(resolved).foregroundStyle(.primary)
+            }
+            return Text(s).font(resolved).foregroundStyle(.primary)
         }
-        return Text(s).font(resolved).foregroundStyle(.primary)
+        var out = Text("")
+        for seg in segs {
+            switch seg.kind {
+            case .normal:
+                if let attr = try? AttributedString(
+                    markdown: seg.text,
+                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+                ) {
+                    out = out + Text(attr).font(resolved).foregroundStyle(.primary)
+                } else {
+                    out = out + Text(seg.text).font(resolved).foregroundStyle(.primary)
+                }
+            case .sup, .sub:
+                var attr = AttributedString(seg.text)
+                // Attributs SwiftUI : décalage de base + taille réduite,
+                // comme <sup>/<sub> du web.
+                attr.baselineOffset = seg.kind == .sup ? 5 : -3
+                out = out + Text(attr).font(resolved).foregroundStyle(.primary)
+            }
+        }
+        return out
     }
 
     @ViewBuilder

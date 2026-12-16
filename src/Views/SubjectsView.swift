@@ -8,16 +8,6 @@ struct SubjectsView: View {
     @State private var newSubject = false
     @State private var newSubjectTemplate: [String: Any]?
     @State private var showGlobalSynthesis = false
-    @State private var query = ""
-
-    /// Matières filtrées par la recherche de la barre du haut.
-    private var visibleSubjects: [[String: Any]] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return store.subjects }
-        return store.subjects.filter {
-            J.str($0, "subject_name").lowercased().contains(q)
-        }
-    }
 
     /// template.payload may come back as dict or JSON string.
     private func templatePayloadDict(_ t: [String: Any]) -> [String: Any] {
@@ -55,13 +45,13 @@ struct SubjectsView: View {
                     }
                     .buttonStyle(.plain)
 
-                    if visibleSubjects.isEmpty && !store.isLoading {
+                    if store.subjects.isEmpty && !store.isLoading {
                         ContentUnavailableView("Aucune matière", systemImage: "book.closed",
-                                               description: Text(query.isEmpty ? "Créez votre première matière avec +." : "Aucun résultat pour « \(query) »."))
+                                               description: Text("Créez votre première matière avec +."))
                             .padding(.top, 60)
                     } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 12)], spacing: 12) {
-                            ForEach(visibleSubjects, id: \.self.subjectRowId) { subj in
+                            ForEach(store.subjects, id: \.self.subjectRowId) { subj in
                                 subjectCard(subj)
                             }
                         }
@@ -70,15 +60,17 @@ struct SubjectsView: View {
                 .padding(16)
             }
             .background(store.theme.backgroundView())
-            .navigationTitle("Matières")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarTrailing) {
                     let tpls = store.templatesOfKind("subject")
                     if tpls.isEmpty {
                         Button { newSubjectTemplate = nil; newSubject = true } label: {
                             Image(systemName: "plus")
+                                .font(.title3.weight(.semibold))
+                                .frame(width: 36, height: 36)
+                                .glassCircleButton()
                         }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("Ajouter une matière")
                     } else {
                         Menu {
@@ -98,9 +90,13 @@ struct SubjectsView: View {
                                     Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
                                 }
                             }
-                        } label: { Image(systemName: "plus") }
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.title3.weight(.semibold))
+                                .frame(width: 36, height: 36)
+                                .glassCircleButton()
+                        }
                     }
-                    NavSearchField(text: $query)
                 }
             }
             .refreshable { await store.loadAll() }
@@ -195,19 +191,54 @@ struct SubjectDetailView: View {
     @State private var newChapterTemplate: [String: Any]? = nil
     @State private var confirmDelete = false
     @State private var showSynthesis = false
+    @State private var showEvaluation = false
+    @State private var showExamTemplates = false
     @State private var query = ""
+    /// Onglet matière : content / readings / calculator / converter —
+    /// comme state.subjectTab web, filtré par les flags has_*.
+    @State private var subjectTab = "content"
+
+    // Flags outillage par matière (settings → toggles, synchronisés web).
+    private var hasReadings: Bool { WorkspaceStore.flagOn(subject["has_readings"]) }
+    private var hasCalculator: Bool { WorkspaceStore.flagOn(subject["has_calculator"]) }
+    private var hasConverter: Bool { WorkspaceStore.flagOn(subject["has_converter"]) }
 
     private var chapters: [[String: Any]] {
         store.chaptersOf(J.int(subject, "subject_id"))
     }
 
-    /// Chapitres filtrés par la recherche de la barre du haut.
+    /// Chapitres filtrés par la recherche de la barre du haut — les livres
+    /// (is_book) en sont exclus : ils vivent dans l'onglet « Lectures ».
     private var visibleChapters: [[String: Any]] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return chapters }
-        return chapters.filter {
+        let all = chapters.filter { !WorkspaceStore.flagOn($0["is_book"]) }
+        guard !q.isEmpty else { return all }
+        return all.filter {
             J.str($0, "lesson_name").lowercased().contains(q)
         }
+    }
+
+    /// Livres de la matière (is_book) — onglet « Lectures », seulement si
+    /// has_readings est activé dans les réglages de la matière.
+    private var bookChapters: [[String: Any]] {
+        guard hasReadings else { return [] }
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let books = chapters.filter { WorkspaceStore.flagOn($0["is_book"]) }
+        guard !q.isEmpty else { return books }
+        return books.filter { J.str($0, "lesson_name").lowercased().contains(q) }
+    }
+
+    /// Onglets visibles — même ordre que le web : Chapitres, Lectures,
+    /// Calculatrice, Convertisseur.
+    private var subjectTabs: [(key: String, label: String)] {
+        var tabs: [(String, String)] = [("content", "Chapitres")]
+        if hasReadings { tabs.append(("readings", "Lectures\(bookChapters.isEmpty ? "" : " · \(bookChapters.count)")")) }
+        if hasCalculator { tabs.append(("calculator", "Calculatrice")) }
+        if hasConverter { tabs.append(("converter", "Convertisseur")) }
+        return tabs
+    }
+    private var activeTab: String {
+        subjectTabs.contains { $0.key == subjectTab } ? subjectTab : "content"
     }
 
     /// Leçons globales (méthode permanente à l'année) — affichées à part.
@@ -285,86 +316,129 @@ struct SubjectDetailView: View {
         }.count
     }
 
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    // En-tête matière
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("MATIÈRE / ESPACE DE TRAVAIL")
-                            .font(.system(size: 10, weight: .heavy)).tracking(1.2)
+    /// En-tête fixe : identité matière, synthèse, onglets d'outillage.
+    private var headerArea: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // En-tête matière
+            VStack(alignment: .leading, spacing: 8) {
+                Text("MATIÈRE / ESPACE DE TRAVAIL")
+                    .font(.system(size: 10, weight: .heavy)).tracking(1.2)
+                    .foregroundStyle(AppTheme.uiAccent)
+                Text(J.str(subject, "subject_name")).font(.title2.weight(.bold))
+                HStack(spacing: 6) {
+                    Text("\(chapters.count) chapitre\(chapters.count > 1 ? "s" : "")")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !J.str(subject, "ed_subject_code").isEmpty {
+                        Text(J.str(subject, "ed_subject_code"))
+                            .font(.system(size: 10, weight: .bold))
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(AppTheme.uiAccent.opacity(0.12), in: Capsule())
                             .foregroundStyle(AppTheme.uiAccent)
-                        Text(J.str(subject, "subject_name")).font(.title2.weight(.bold))
-                        HStack(spacing: 6) {
-                            Text("\(chapters.count) chapitre\(chapters.count > 1 ? "s" : "")")
-                                .font(.caption).foregroundStyle(.secondary)
-                            if !J.str(subject, "ed_subject_code").isEmpty {
-                                Text(J.str(subject, "ed_subject_code"))
-                                    .font(.system(size: 10, weight: .bold))
-                                    .padding(.horizontal, 7).padding(.vertical, 3)
-                                    .background(AppTheme.uiAccent.opacity(0.12), in: Capsule())
-                                    .foregroundStyle(AppTheme.uiAccent)
-                            }
-                        }
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
-
-                    // Synthèse de la matière
-                    Button { showSynthesis = true } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "sparkles")
-                                .font(.title3).foregroundStyle(AppTheme.uiAccent)
-                                .frame(width: 30, height: 30)
-                                .background(AppTheme.uiAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Synthèse de la matière").font(.subheadline.weight(.semibold))
-                                Text("Résumé, exercices ou flashcards sur toute la matière")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                        }
-                        .padding(14)
-                        .background(AppTheme.uiAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.uiAccent.opacity(0.35), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-
-                    // Chapitres
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("CHAPITRES").eyebrowStyle
-                            Spacer()
-                        }
-                        if visibleChapters.isEmpty {
-                            Text(query.isEmpty ? "Aucun chapitre — ajoute le premier avec +." : "Aucun résultat pour « \(query) ».")
-                                .font(.callout).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity).padding(.vertical, 20)
-                        }
-                        if !globalChapters.isEmpty {
-                            Text("LEÇONS GLOBALES")
-                                .font(.system(size: 10, weight: .bold)).tracking(0.8)
-                                .foregroundStyle(Color.yellow.opacity(0.8))
-                            ForEach(globalChapters, id: \.self.lessonRowId) { c in
-                                chapterRow(c)
-                            }
-                        }
-                        if !datedChapters.isEmpty {
-                            if !globalChapters.isEmpty {
-                                Text("CHAPITRES")
-                                    .font(.system(size: 10, weight: .bold)).tracking(0.8)
-                                    .foregroundStyle(.secondary)
-                            }
-                            ForEach(datedChapters, id: \.self.lessonRowId) { c in
-                                chapterRow(c)
-                            }
-                        }
                     }
                 }
-                .padding(16)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+
+            // Synthèse de la matière
+            Button { showSynthesis = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "sparkles")
+                        .font(.title3).foregroundStyle(AppTheme.uiAccent)
+                        .frame(width: 30, height: 30)
+                        .background(AppTheme.uiAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Synthèse de la matière").font(.subheadline.weight(.semibold))
+                        Text("Résumé, exercices ou flashcards sur toute la matière")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                }
+                .padding(14)
+                .background(AppTheme.uiAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.uiAccent.opacity(0.35), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            // Onglets outillage — visibles seulement si la matière active
+            // au moins un flag (has_readings / has_calculator / has_converter).
+            if subjectTabs.count > 1 {
+                GlassPicker(
+                    items: subjectTabs.map { (icon: nil as String?, title: $0.label) },
+                    selection: Binding(
+                        get: { subjectTabs.firstIndex { $0.key == activeTab } ?? 0 },
+                        set: { subjectTab = subjectTabs[$0].key }
+                    ),
+                    accent: store.theme.accent
+                )
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+    }
+
+    /// Section « CHAPITRES » — leçons globales puis chapitres datés.
+    private var chaptersSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(activeTab == "readings" ? "LECTURES" : "CHAPITRES").eyebrowStyle
+                Spacer()
+            }
+            let rows = activeTab == "readings" ? bookChapters : visibleChapters
+            if rows.isEmpty {
+                Text(activeTab == "readings"
+                     ? "Aucun livre — marque un chapitre comme « Lecture (livre) » dans son éditeur."
+                     : (query.isEmpty ? "Aucun chapitre — ajoute le premier avec +." : "Aucun résultat pour « \(query) »."))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity).padding(.vertical, 20)
+            }
+            if activeTab != "readings" && !globalChapters.isEmpty {
+                Text("LEÇONS GLOBALES")
+                    .font(.system(size: 10, weight: .bold)).tracking(0.8)
+                    .foregroundStyle(Color.yellow.opacity(0.8))
+                ForEach(globalChapters, id: \.self.lessonRowId) { c in
+                    chapterRow(c)
+                }
+            }
+            if activeTab != "readings" && !datedChapters.isEmpty {
+                if !globalChapters.isEmpty {
+                    Text("CHAPITRES")
+                        .font(.system(size: 10, weight: .bold)).tracking(0.8)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(datedChapters, id: \.self.lessonRowId) { c in
+                    chapterRow(c)
+                }
+            }
+            if activeTab == "readings" {
+                ForEach(bookChapters, id: \.self.lessonRowId) { c in
+                    chapterRow(c)
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                headerArea
+                if activeTab == "calculator" {
+                    CalculatorPane(store: store)
+                } else if activeTab == "converter" {
+                    ConverterPane(store: store)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 16) {
+                            chaptersSection
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 16)
+                    }
+                    .scrollContentBackground(.hidden)
+                }
             }
             .background(store.theme.backgroundView())
             .navigationTitle(J.str(subject, "subject_name"))
@@ -380,6 +454,8 @@ struct SubjectDetailView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Modifier la matière") { editing = true }
+                        Button("Templates d'évaluation") { showExamTemplates = true }
+                        Button("Nouvelle évaluation") { showEvaluation = true }
                         Button("Supprimer la matière", role: .destructive) { confirmDelete = true }
                     } label: { Image(systemName: "ellipsis.circle") }
                 }
@@ -407,6 +483,12 @@ struct SubjectDetailView: View {
             .sheet(isPresented: $showSynthesis) {
                 GlobalSynthesisView(store: store, subjectId: J.int(subject, "subject_id"),
                                     subjectName: J.str(subject, "subject_name"))
+            }
+            .sheet(isPresented: $showEvaluation) {
+                EvaluationSheet(store: store, presetSubject: subject)
+            }
+            .sheet(isPresented: $showExamTemplates) {
+                SubjectExamTemplatesSheet(store: store, subject: subject)
             }
         }
         .frostedSheet()
@@ -493,6 +575,7 @@ struct ChapterDetailView: View {
     @State private var showResumeChoice = false
     @State private var showExerciseSetup = false
     @State private var showTestSetup = false
+    @State private var showActivitiesChoice = false
     @State private var courseReader = false
     @State private var importLesson = false
     @State private var methodLibrary = false
@@ -584,11 +667,14 @@ struct ChapterDetailView: View {
         }
     }
 
-    private func generateActivities() async {
+    private func generateActivities(instantOnly: Bool = false) async {
         aiBusy = "activities"; aiStatus = "Génération des activités…"; aiError = nil
         defer { aiBusy = nil }
         do {
-            _ = try await store.api.learning("activities", ["lesson_id": chapterId(), "count": 10])
+            _ = try await store.api.learning("activities", [
+                "lesson_id": chapterId(), "count": 10,
+                "keyboard_input": !instantOnly,
+            ])
             aiStatus = ""
             await store.loadAll()
         } catch {
@@ -847,6 +933,17 @@ struct ChapterDetailView: View {
             } message: {
                 Text("Reprenez la progression sauvegardée ou supprimez-la pour recommencer.")
             }
+            .confirmationDialog(
+                "Générer les activités",
+                isPresented: $showActivitiesChoice,
+                titleVisibility: .visible
+            ) {
+                Button("Avec saisie clavier") { Task { await generateActivities(instantOnly: false) } }
+                Button("Correction instantanée") { Task { await generateActivities(instantOnly: true) } }
+                Button("Annuler", role: .cancel) {}
+            } message: {
+                Text("Questions avec saisie au clavier (texte libre) ou uniquement des formats à correction instantanée — réponses, indices et justifications pré-calculés, aucune latence.")
+            }
             .sheet(isPresented: $editing) {
                 ChapterEditorView(store: store, chapter: chapter) { editing = false }
             }
@@ -864,16 +961,16 @@ struct ChapterDetailView: View {
                 }
             }
             .sheet(isPresented: $showExerciseSetup) {
-                ExerciseSetupSheet(focusChapters: focusChapterOptions) { count, maxMinutes, difficulty, focusId in
-                    var options: [String: Any] = ["count": count, "difficulty": difficulty]
+                ExerciseSetupSheet(focusChapters: focusChapterOptions) { count, maxMinutes, difficulty, focusId, keyboardInput in
+                    var options: [String: Any] = ["count": count, "difficulty": difficulty, "keyboard_input": keyboardInput]
                     if let maxMinutes { options["max_minutes"] = maxMinutes }
                     if focusId > 0 { options["focus_lesson_id"] = focusId }
                     startSession("exercise", options: options)
                 }
             }
             .sheet(isPresented: $showTestSetup) {
-                TestSetupSheet(quizCount: quizCount) { notation, maxMinutes in
-                    var options: [String: Any] = ["notation": notation]
+                TestSetupSheet(quizCount: quizCount) { notation, maxMinutes, keyboardInput in
+                    var options: [String: Any] = ["notation": notation, "keyboard_input": keyboardInput]
                     if let maxMinutes { options["max_minutes"] = maxMinutes }
                     startSession("test", options: options, method: "mock_exam")
                 }
@@ -1040,7 +1137,7 @@ struct ChapterDetailView: View {
                                         title: Self.flashcards(of: chapter).isEmpty ? "Générer des flashcards" : "Régénérer les flashcards",
                                         desc: "Créer les cartes à partir du cours") { Task { await generateFlashcards() } }
                     ChapterActionButton(icon: "checklist", title: "Générer des exercices",
-                                        desc: "Créer quiz et activités") { Task { await generateActivities() } }
+                                        desc: "Créer quiz et activités") { showActivitiesChoice = true }
                 }
                 Text("VISUALISATIONS").eyebrowStyle
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
@@ -1659,6 +1756,10 @@ struct SubjectEditorView: View {
     @State private var teacherNotes = ""
     @State private var aiComments = ""
     @State private var isForeignLanguage = false
+    @State private var hasCalculator = false
+    @State private var hasConverter = false
+    @State private var hasReadings = false
+    @State private var showExamTemplates = false
     @State private var aiBusy = false
     @State private var busy = false
     @State private var error: String?
@@ -1678,6 +1779,17 @@ struct SubjectEditorView: View {
                         .autocorrectionDisabled().textInputAutocapitalization(.characters)
                     TextField("Nom ED", text: $edName)
                     Toggle("Matière de langue étrangère", isOn: $isForeignLanguage)
+                }
+                Section {
+                    Toggle("Onglet Lectures (livres)", isOn: $hasReadings)
+                    Toggle("Onglet Calculatrice", isOn: $hasCalculator)
+                    Toggle("Onglet Convertisseur", isOn: $hasConverter)
+                } header: {
+                    Text("Onglets de la matière")
+                } footer: {
+                    Text("Active des onglets d'outils dans la page de la matière — livres (chapitres marqués « Lecture »), calculatrice et convertisseur.")
+                }
+                Section {
                     if !store.methodOptions().isEmpty {
                         Text("Méthodes").font(.caption).foregroundStyle(.secondary)
                         ForEach(store.methodOptions(), id: \.id) { m in
@@ -1705,6 +1817,11 @@ struct SubjectEditorView: View {
                     }
                     if !aiComments.isEmpty {
                         TextField("Commentaire IA", text: $aiComments, axis: .vertical).lineLimit(3...8)
+                    }
+                }
+                if !isNew, let s = subject {
+                    Section("Templates") {
+                        Button("Templates d'évaluation…") { showExamTemplates = true }
                     }
                 }
                 if isNew {
@@ -1736,12 +1853,20 @@ struct SubjectEditorView: View {
                 teacherNotes = J.str(s, "teacher_notes")
                 aiComments = J.str(s, "ai_comments")
                 isForeignLanguage = J.bool(s, "is_foreign_language")
+                hasCalculator = WorkspaceStore.flagOn(s["has_calculator"])
+                hasConverter = WorkspaceStore.flagOn(s["has_converter"])
+                hasReadings = WorkspaceStore.flagOn(s["has_readings"])
                 methods = methodIdSet(s["methods"])
             }
             .alert("Nom du modèle", isPresented: $showSaveTemplate) {
                 TextField("ex. Matière type", text: $templateName)
                 Button("Enregistrer") { Task { await saveTemplate() } }
                 Button("Annuler", role: .cancel) {}
+            }
+            .sheet(isPresented: $showExamTemplates) {
+                if let s = subject {
+                    SubjectExamTemplatesSheet(store: store, subject: s)
+                }
             }
         }
         .frostedSheet()
@@ -1759,6 +1884,9 @@ struct SubjectEditorView: View {
         if !s("teacher_notes").isEmpty { teacherNotes = s("teacher_notes") }
         if !s("ai_comments").isEmpty { aiComments = s("ai_comments") }
         isForeignLanguage = J.bool(p, "is_foreign_language")
+        hasCalculator = WorkspaceStore.flagOn(p["has_calculator"])
+        hasConverter = WorkspaceStore.flagOn(p["has_converter"])
+        hasReadings = WorkspaceStore.flagOn(p["has_readings"])
         methods = methodIdSet(p["methods"])
     }
 
@@ -1775,6 +1903,9 @@ struct SubjectEditorView: View {
             "tests_comments": testsComments,
             "teacher_notes": teacherNotes,
             "is_foreign_language": isForeignLanguage ? 1 : 0,
+            "has_calculator": hasCalculator ? 1 : 0,
+            "has_converter": hasConverter ? 1 : 0,
+            "has_readings": hasReadings ? 1 : 0,
         ]
         payload["ai_comments"] = aiComments
         do {
@@ -1832,6 +1963,9 @@ struct SubjectEditorView: View {
             "tests_comments": testsComments,
             "teacher_notes": teacherNotes,
             "is_foreign_language": isForeignLanguage ? 1 : 0,
+            "has_calculator": hasCalculator ? 1 : 0,
+            "has_converter": hasConverter ? 1 : 0,
+            "has_readings": hasReadings ? 1 : 0,
             "ai_comments": aiComments,
         ]
         do {
@@ -1875,6 +2009,7 @@ struct ChapterEditorView: View {
     @State private var awaitingEval = false
     @State private var isYearly = false
     @State private var isMethod = false
+    @State private var isBook = false
     @State private var lessonScope = "chapter"
     @State private var parents: Set<Int> = []
     @State private var childs: Set<Int> = []
@@ -1925,7 +2060,7 @@ struct ChapterEditorView: View {
                     .font(.caption)
                     TextField("Corps du cours", text: $bodyText, axis: .vertical).lineLimit(5...12)
                 }
-                Section("Dates & statut") {
+                Section {
                     Toggle("Date de séance", isOn: $hasSession)
                     if hasSession { DatePicker("Séance", selection: $sessionDate, displayedComponents: .date) }
                     Toggle("Prochain test", isOn: $hasTest)
@@ -1937,6 +2072,13 @@ struct ChapterEditorView: View {
                     }
                     Toggle("Annuel", isOn: $isYearly)
                     Toggle("Est une méthode/ressource", isOn: $isMethod)
+                    Toggle("Lecture (livre)", isOn: $isBook)
+                } header: {
+                    Text("Dates & statut")
+                } footer: {
+                    if isBook {
+                        Text("Un chapitre « livre » apparaît dans l'onglet Lectures de la matière (si l'onglet est activé dans les réglages de la matière), jamais dans la liste des chapitres.")
+                    }
                 }
                 Section("Hiérarchie") {
                     Button {
@@ -2022,6 +2164,7 @@ struct ChapterEditorView: View {
                     bodyText = courseDays[selectedCourseDay] ?? ""
                     awaitingEval = J.bool(c, "awaiting_evaluation")
                     isYearly = J.bool(c, "is_yearly")
+                    isBook = WorkspaceStore.flagOn(c["is_book"])
                     if let d = J.date(c, "tests_date") { hasTest = true; testDate = d }
                     if let d = J.date(c, "session_date") { hasSession = true; sessionDate = d }
                     else { hasSession = selectedCourseDay != "legacy" }
@@ -2068,6 +2211,7 @@ struct ChapterEditorView: View {
         methods = methodIdSet(p["methods"])
         isMethod = J.bool(p, "is_method")
         isYearly = J.bool(p, "is_yearly")
+        isBook = WorkspaceStore.flagOn(p["is_book"])
         let scope = J.str(p, "lesson_scope")
         if !scope.isEmpty { lessonScope = scope }
         awaitingEval = J.bool(p, "awaiting_evaluation")
@@ -2095,6 +2239,7 @@ struct ChapterEditorView: View {
             "methods": methodsJSON(),
             "is_method": isMethod ? 1 : 0,
             "is_yearly": isYearly ? 1 : 0,
+            "is_book": isBook ? 1 : 0,
             "lesson_scope": lessonScope,
             "awaiting_evaluation": awaitingEval ? 1 : 0,
             "parents_lessons_id": csvString(parents),
@@ -2223,6 +2368,7 @@ struct ChapterEditorView: View {
             "awaiting_evaluation": awaitingEval ? 1 : 0,
             "is_yearly": isYearly ? 1 : 0,
             "is_method": isMethod ? 1 : 0,
+            "is_book": isBook ? 1 : 0,
             "lesson_scope": lessonScope,
             "methods": methodsJSON(),
             "parents_lessons_id": csvString(parents),
@@ -2386,6 +2532,14 @@ struct GlobalSynthesisView: View {
                     MarkdownText(text: J.str(value, "summary"))
                         .font(.callout)
                         .textSelection(.enabled)
+                    let difficulties = J.str(value, "difficulties")
+                    if !difficulties.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Ce qui ne va pas — points de vigilance")
+                            .font(.subheadline.weight(.semibold))
+                        MarkdownText(text: difficulties)
+                            .font(.footnote)
+                            .textSelection(.enabled)
+                    }
                     Text("\(J.array(value["lessons"]).count) séance(s) incluse(s) · Révision globale")
                         .font(.caption).foregroundStyle(.secondary)
                     if J.int(value, "undated_count") > 0 {

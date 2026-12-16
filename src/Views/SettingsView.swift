@@ -24,6 +24,8 @@ struct SettingsView: View {
     @State private var stats: [String: Any]?
     @State private var statsLoading = false
     @State private var showWorkspaceAdmin = false
+    @State private var showAIPrefs = false
+    @State private var showExamTemplate = false
     @State private var sessionBusy = false
 
     @State private var saving = false
@@ -34,74 +36,132 @@ struct SettingsView: View {
     private let weights = [("400", "Normal"), ("500", "Moyen"), ("600", "Semibold"), ("700", "Gras"), ("800", "Très gras")]
     private let fontSizes: [Double] = [14, 15, 16, 17, 18, 20, 22, 24, 26, 28]
 
+    private var aiPrefsSection: some View {
+        Section {
+            Button { showAIPrefs = true } label: {
+                Label("Priorités des fournisseurs IA", systemImage: "brain")
+            }
+            Button { showExamTemplate = true } label: {
+                Label("Template d'évaluation", systemImage: "calendar.badge.clock")
+            }
+        } header: {
+            Text("Préférences IA")
+        } footer: {
+            Text("Ordre et modèles des fournisseurs par contexte (leçon, révision, exercices, assistant) — synchronisé avec le site. Le template d'évaluation propose les étapes par défaut du plan de contrôle.")
+        }
+    }
+
+    private var lockedScreenSection: some View {
+        Section {
+            Toggle("Prochain cours sur l'écran verrouillé", isOn: Binding(
+                get: { LiveActivityManager.isEnabled },
+                set: { LiveActivityManager.setEnabled($0) }
+            ))
+        } header: {
+            Text("Écran verrouillé")
+        } footer: {
+            Text("Affiche la salle du prochain cours en direct sur l'écran verrouillé, de 20 min avant le début à 5 min après — comme un enregistrement en cours, l'app décide seule de l'afficher.")
+        }
+    }
+
+    private var securitySection: some View {
+        Section("Sécurité") {
+            LabeledContent("Compte", value: auth.username ?? "inconnu")
+            LabeledContent("Expiration JWT", value: auth.jwtExp > .distantPast
+                ? J.fmtDateTime(auth.jwtExp) : "—")
+            HStack(spacing: 16) {
+                Button {
+                    Task {
+                        sessionBusy = true
+                        _ = await auth.exchange()
+                        sessionBusy = false
+                    }
+                } label: {
+                    Label(sessionBusy ? "Actualisation…" : "Actualiser la session",
+                          systemImage: "arrow.clockwise")
+                }
+                .disabled(sessionBusy)
+                Button(role: .destructive) {
+                    auth.signOut()
+                } label: {
+                    Label("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right")
+                }
+            }
+        }
+    }
+
+    private var personalizationSection: some View {
+        Section("Personnalisation") {
+            Picker("Type", selection: $backgroundType) {
+                Text("Dégradé").tag("gradient")
+                Text("Uni").tag("solid")
+            }
+            .pickerStyle(.segmented)
+
+            if backgroundType == "gradient" {
+                Picker("Style", selection: $gradientStyle) {
+                    Text("Linéaire").tag("linear")
+                    Text("Radial").tag("radial")
+                }
+                .pickerStyle(.segmented)
+
+                if gradientStyle == "linear" {
+                    HStack(spacing: 4) {
+                        ForEach(orientations, id: \.self) { o in
+                            Button { gradientOrientation = o } label: {
+                                Text(o.replacingOccurrences(of: "deg", with: "°"))
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .foregroundStyle(gradientOrientation == o ? store.theme.accent : .secondary)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(4)
+                    .liquidGlass()
+                    .frame(maxWidth: .infinity)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                }
+
+                colorRow("Couleur 1 (accent)", $color1)
+                colorRow("Couleur 3 (milieu)", $color3)
+                colorRow("Couleur 2 (fin)", $color2)
+            } else {
+                colorRow("Couleur unie", $solidColor)
+            }
+
+            Picker("Gras", selection: $fontWeight) {
+                ForEach(weights, id: \.0) { w in Text(w.1).tag(w.0) }
+            }
+            Picker("Taille", selection: $fontSize) {
+                ForEach(fontSizes, id: \.self) { s in Text("\(Int(s)) pt").tag(s) }
+            }
+
+            Button {
+                Task { await save() }
+            } label: {
+                HStack {
+                    if saving { ProgressView() } else { Image(systemName: "checkmark.circle.fill") }
+                    Text(savedFlash ? "Enregistré !" : "Enregistrer les réglages")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .disabled(saving)
+            .foregroundStyle(store.theme.accent)
+
+            if let error {
+                Text(error).foregroundStyle(AppTheme.uiDanger).font(.footnote)
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("Personnalisation") {
-                    Picker("Type", selection: $backgroundType) {
-                        Text("Dégradé").tag("gradient")
-                        Text("Uni").tag("solid")
-                    }
-                    .pickerStyle(.segmented)
-
-                    if backgroundType == "gradient" {
-                        Picker("Style", selection: $gradientStyle) {
-                            Text("Linéaire").tag("linear")
-                            Text("Radial").tag("radial")
-                        }
-                        .pickerStyle(.segmented)
-
-                        if gradientStyle == "linear" {
-                            HStack(spacing: 4) {
-                                ForEach(orientations, id: \.self) { o in
-                                    Button { gradientOrientation = o } label: {
-                                        Text(o.replacingOccurrences(of: "deg", with: "°"))
-                                            .font(.caption.weight(.semibold))
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.7)
-                                            .padding(.horizontal, 12).padding(.vertical, 7)
-                                            .foregroundStyle(gradientOrientation == o ? store.theme.accent : .secondary)
-                                            .frame(maxWidth: .infinity)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(4)
-                            .liquidGlass()
-                            .frame(maxWidth: .infinity)
-                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                        }
-
-                        colorRow("Couleur 1 (accent)", $color1)
-                        colorRow("Couleur 3 (milieu)", $color3)
-                        colorRow("Couleur 2 (fin)", $color2)
-                    } else {
-                        colorRow("Couleur unie", $solidColor)
-                    }
-
-                    Picker("Gras", selection: $fontWeight) {
-                        ForEach(weights, id: \.0) { w in Text(w.1).tag(w.0) }
-                    }
-                    Picker("Taille", selection: $fontSize) {
-                        ForEach(fontSizes, id: \.self) { s in Text("\(Int(s)) pt").tag(s) }
-                    }
-
-                    Button {
-                        Task { await save() }
-                    } label: {
-                        HStack {
-                            if saving { ProgressView() } else { Image(systemName: "checkmark.circle.fill") }
-                            Text(savedFlash ? "Enregistré !" : "Enregistrer les réglages")
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .disabled(saving)
-                    .foregroundStyle(store.theme.accent)
-
-                    if let error {
-                        Text(error).foregroundStyle(AppTheme.uiDanger).font(.footnote)
-                    }
-                }
+                personalizationSection
 
                 storageSection
                 aiSection
@@ -113,44 +173,16 @@ struct SettingsView: View {
                     }
                 }
 
-                Section {
-                    Toggle("Prochain cours sur l'écran verrouillé", isOn: Binding(
-                        get: { LiveActivityManager.isEnabled },
-                        set: { LiveActivityManager.setEnabled($0) }
-                    ))
-                } header: {
-                    Text("Écran verrouillé")
-                } footer: {
-                    Text("Affiche la salle du prochain cours en direct sur l'écran verrouillé, de 20 min avant le début à 5 min après — comme un enregistrement en cours, l'app décide seule de l'afficher.")
-                }
+                aiPrefsSection
+                lockedScreenSection
 
                 screenTimeSection
 
                 calendarSection
 
-                Section("Sécurité") {
-                    LabeledContent("Compte", value: auth.username ?? "inconnu")
-                    LabeledContent("Expiration JWT", value: auth.jwtExp > .distantPast
-                        ? J.fmtDateTime(auth.jwtExp) : "—")
-                    HStack(spacing: 16) {
-                        Button {
-                            Task {
-                                sessionBusy = true
-                                _ = await auth.exchange()
-                                sessionBusy = false
-                            }
-                        } label: {
-                            Label(sessionBusy ? "Actualisation…" : "Actualiser la session",
-                                  systemImage: "arrow.clockwise")
-                        }
-                        .disabled(sessionBusy)
-                        Button(role: .destructive) {
-                            auth.signOut()
-                        } label: {
-                            Label("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right")
-                        }
-                    }
-                }
+                edSection
+
+                securitySection
             }
             .scrollContentBackground(.hidden)
                         .background { store.theme.backgroundView() }
@@ -163,6 +195,12 @@ struct SettingsView: View {
             .refreshable { await loadStats() }
             .sheet(isPresented: $showWorkspaceAdmin) {
                 WorkspaceAdminView(store: store)
+            }
+            .sheet(isPresented: $showAIPrefs) {
+                AIPrefsSheet(store: store)
+            }
+            .sheet(isPresented: $showExamTemplate) {
+                ExamTemplateSheet(store: store)
             }
             .onChange(of: backgroundType) { _, _ in refreshTheme() }
             .onChange(of: gradientStyle) { _, _ in refreshTheme() }
@@ -271,6 +309,23 @@ struct SettingsView: View {
             Button("Annuler", role: .cancel) {}
         } message: {
             Text("Tous les événements synchronisés seront supprimés du calendrier Apple. Le calendrier lui-même est conservé.")
+        }
+    }
+
+    private var edSection: some View {
+        Section {
+            Toggle("Connexion automatique en arrière-plan", isOn: Binding(
+                get: { EDSessionKeeper.shared.enabled },
+                set: { EDSessionKeeper.shared.enabled = $0 }
+            ))
+            if !EDSessionKeeper.shared.credentialsSaved {
+                Text("Nécessite des identifiants enregistrés — choisis « Enregistrer » lors de la prochaine reconnexion ÉcoleDirecte.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("ÉcoleDirecte")
+        } footer: {
+            Text("Reconnecte ÉcoleDirecte toute seule en arrière-plan quand la session expire — sans ouvrir d'écran et sans rien te demander, tant que la vérification 2FA a une réponse mémorisée. Sinon la reconnexion manuelle reste nécessaire.")
         }
     }
 

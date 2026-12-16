@@ -23,6 +23,9 @@ struct TimetableView: View {
     /// peut renvoyer ed_session_cold (requête partie avant l'import de
     /// session) — on ne rouvre pas la sheet pour ce seul résultat.
     @State private var suppressReconnectPrompt = false
+    /// true quand un login ED silencieux a été lancé depuis cette vue —
+    /// la sheet de reconnexion ne s'ouvrira que si ce login échoue.
+    @State private var expectingSilentLogin = false
 
     private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
     private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
@@ -124,6 +127,35 @@ struct TimetableView: View {
         return entries.sorted { $0.sortMin < $1.sortMin }
     }
 
+    /// Sections de la liste : flux horaire (cours, items planifiés, créneaux
+    /// libres) puis les items sans horaire — « Après les cours » quand la
+    /// journée a des cours ED, « Non planifié » sinon.
+    private struct TTSection: Identifiable {
+        let id: String
+        let title: String?
+        let entries: [TTEntry]
+    }
+
+    private var daySections: [TTSection] {
+        var timed: [TTEntry] = []
+        var unscheduled: [TTEntry] = []
+        for entry in dayEntries {
+            var isUnscheduledItem = false
+            if case .item(_, let row, _, _) = entry.kind {
+                isUnscheduledItem = Self.slotParts(J.str(row, "slot")).startMin == nil
+            }
+            if isUnscheduledItem { unscheduled.append(entry) } else { timed.append(entry) }
+        }
+        var sections: [TTSection] = []
+        if !timed.isEmpty { sections.append(TTSection(id: "timed", title: nil, entries: timed)) }
+        if !unscheduled.isEmpty {
+            sections.append(TTSection(id: "unscheduled",
+                                      title: courses.isEmpty ? "Non planifié" : "Après les cours",
+                                      entries: unscheduled))
+        }
+        return sections
+    }
+
     private struct DayItem { let table: String; let row: [String: Any]; let done: Bool }
 
     /// Occurrences du jour pour toutes les tables de tâches/événements.
@@ -148,6 +180,25 @@ struct TimetableView: View {
         return out
     }
 
+    @ViewBuilder
+    private func ttRow(_ entry: TTEntry) -> some View {
+        switch entry.kind {
+        case .course(let c):
+            CourseCard(course: c, accent: store.theme.accent)
+        case .item(let table, let row, let dayKey, let done):
+            TTItemCard(table: table, row: row, dayKey: dayKey, done: done, accent: store.theme.accent) {
+                Task { await toggleItem(DayItem(table: table, row: row, done: done), dayKey: dayKey) }
+            } onOpen: {
+                detailItem = TTDetailItem(table: table, row: row)
+            }
+        case .free(let s, let e):
+            FreeSlotRow(startMin: s, endMin: e, accent: store.theme.accent) {
+                editorPreset = (String(format: "%02d:%02d", s / 60, s % 60), String(format: "%02d:%02d", e / 60, e % 60))
+                showSlotEditor = true
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -165,7 +216,8 @@ struct TimetableView: View {
                             Text(dayLabels[i])
                                 .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
-                                .padding(.horizontal, 14)
+                                .minimumScaleFactor(0.6)
+                                .padding(.horizontal, 4)
                                 .padding(.vertical, 8)
                                 .foregroundStyle(i == selectedDay ? store.theme.accent : .secondary)
                                 .frame(maxWidth: .infinity)
@@ -198,27 +250,31 @@ struct TimetableView: View {
                             .buttonStyle(.borderedProminent)
                     }
                 } else {
-                    List(dayEntries) { entry in
-                        switch entry.kind {
-                        case .course(let c):
-                            CourseCard(course: c, accent: store.theme.accent)
-                        case .item(let table, let row, let dayKey, let done):
-                            TTItemCard(table: table, row: row, dayKey: dayKey, done: done, accent: store.theme.accent) {
-                                Task { await toggleItem(DayItem(table: table, row: row, done: done), dayKey: dayKey) }
-                            } onOpen: {
-                                detailItem = TTDetailItem(table: table, row: row)
-                            }
-                        case .free(let s, let e):
-                            FreeSlotRow(startMin: s, endMin: e, accent: store.theme.accent) {
-                                editorPreset = (String(format: "%02d:%02d", s / 60, s % 60), String(format: "%02d:%02d", e / 60, e % 60))
-                                showSlotEditor = true
+                    List {
+                        ForEach(daySections) { section in
+                            Section {
+                                ForEach(section.entries) { entry in
+                                    ttRow(entry)
+                                        .listRowBackground(Color.clear)
+                                        .listRowSeparator(.hidden)
+                                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                                }
+                            } header: {
+                                if let title = section.title {
+                                    Text(title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .textCase(nil)
+                                        .padding(.top, 10)
+                                }
                             }
                         }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .overlay {
-                        if dayEntries.isEmpty {
+                        if daySections.isEmpty {
                             ContentUnavailableView("Journée libre", systemImage: "calendar",
                                                    description: Text("Aucun cours ni tâche — ajoute quelque chose avec ＋."))
                         }
@@ -229,25 +285,48 @@ struct TimetableView: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         Button {
                             showWakeUps = true
                         } label: {
                             Image(systemName: "alarm")
+                                .font(.title3.weight(.semibold))
+                                .frame(width: 36, height: 36)
+                                .glassCircleButton()
                         }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("Réveils")
                         Button {
                             editorPreset = nil
                             showSlotEditor = true
                         } label: {
                             Image(systemName: "plus")
+                                .font(.title3.weight(.semibold))
+                                .frame(width: 36, height: 36)
+                                .glassCircleButton()
                         }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("Ajouter une tâche ou un événement")
                     }
                 }
             }
             .refreshable { await load(); await loadItems() }
             .task { if data == nil { await load() }; await loadItems() }
+            // Login ED silencieux réussi (keeper ou ailleurs) → recharger :
+            // la session worker est chaude, les miroirs D1 ont été remplis.
+            .onReceive(NotificationCenter.default.publisher(for: .edSessionRefreshed)) { _ in
+                expectingSilentLogin = false
+                suppressReconnectPrompt = true
+                Task { await load() }
+            }
+            // Échec du login silencieux lancé depuis cette vue → proposer
+            // la reconnexion manuelle.
+            .onReceive(NotificationCenter.default.publisher(for: .edAutoLoginFailed)) { _ in
+                if expectingSilentLogin {
+                    expectingSilentLogin = false
+                    openReconnect()
+                }
+            }
             .sheet(isPresented: $showSlotEditor) {
                 SlotEditorView(store: store, day: selectedDate, preset: editorPreset) {
                     editorPreset = nil
@@ -314,8 +393,15 @@ struct TimetableView: View {
                 } else {
                     error = "ÉcoleDirecte hors ligne — reconnecte-toi pour voir l'emploi du temps."
                 }
+                // Login ED de fond d'abord (préférence réglages + identifiants
+                // Keychain) — la sheet ne s'ouvre que si le silence échoue
+                // (notification .edAutoLoginFailed) ou est impossible.
                 if !suppressPrompt {
-                    openReconnect()
+                    if EDSessionKeeper.shared.attemptSilent(api: store.api) {
+                        expectingSilentLogin = true
+                    } else {
+                        openReconnect()
+                    }
                 }
                 return
             }
@@ -702,10 +788,6 @@ private struct TTItemCard: View {
             }
             .themeCard()
             .opacity(done ? 0.55 : 1)
-            .overlay(alignment: .leading) {
-                Rectangle().fill(isEvent ? Color.purple.opacity(0.7) : Color.blue.opacity(0.7))
-                    .frame(width: 3).clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12))
-            }
         }
         .buttonStyle(.plain)
     }

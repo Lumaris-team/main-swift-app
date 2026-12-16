@@ -138,4 +138,17 @@ extension View {
                 .clipShape(Capsule())
         }
     }
+
+    /// Rond Liquid Glass pour les boutons d'action de la barre d'outils
+    /// (« + », alarme…) — fallback matériau sous iOS 26.
+    @ViewBuilder
+    func glassCircleButton() -> some View {
+        background {
+            if #available(iOS 26.0, *) {
+                Color.clear.glassEffect(.regular, in: Circle())
+            } else {
+                Circle().fill(.thinMaterial)
+            }
+        }
+    }
 }

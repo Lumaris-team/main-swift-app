@@ -113,7 +113,13 @@ final class APIClient {
     private func makeRequest(base: URL, path: String, method: String,
                              body: [String: Any]?, token: String,
                              extraHeaders: [String: String]) throws -> URLRequest {
-        var req = URLRequest(url: base.appendingPathComponent(path))
+        // Les chemins peuvent porter une query (« api/x?provider=y ») —
+        // appendingPathComponent l'encoderait, on la ajoute après coup.
+        var url = base.appendingPathComponent(path.components(separatedBy: "?").first ?? path)
+        if let qIndex = path.firstIndex(of: "?") {
+            url = URL(string: "\(url.absoluteString)?\(path[path.index(after: qIndex)...])") ?? url
+        }
+        var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -177,6 +183,29 @@ final class APIClient {
     /// POST /api/settings/customization — body {settings: {background_*...}}
     func saveCustomization(_ settings: [String: Any]) async throws {
         _ = try await call("api/settings/customization", method: "POST", body: ["settings": settings])
+    }
+
+    // MARK: - Workspace prefs (clé/valeur — mirrors settings/workspace.js)
+
+    /// GET /api/settings/workspace → {prefs: {<setting>: {value, …}}}
+    func workspacePrefs() async throws -> [String: Any] {
+        J.dict(try await call("api/settings/workspace", method: "GET"))?["prefs"] as? [String: Any] ?? [:]
+    }
+
+    /// PUT /api/settings/workspace — upsert {setting, value}
+    func workspacePrefPut(setting: String, value: Any) async throws {
+        _ = try await call("api/settings/workspace", method: "PUT",
+                           body: ["setting": setting, "value": value])
+    }
+
+    /// DELETE /api/settings/workspace — body {setting} removes the override
+    func workspacePrefDelete(setting: String) async throws {
+        _ = try await call("api/settings/workspace", method: "DELETE", body: ["setting": setting])
+    }
+
+    /// GET /api/settings/ai-models?provider=… → {blurb, models:[{id,label,…}]}
+    func aiModels(provider: String) async throws -> [String: Any] {
+        J.dict(try await call("api/settings/ai-models?provider=\(provider)", method: "GET")) ?? [:]
     }
 
     /// GET /api/websites — saved websites [{name, url, ...}].
