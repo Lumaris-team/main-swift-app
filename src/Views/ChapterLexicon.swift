@@ -184,6 +184,7 @@ struct ChapterLexiconSheet: View {
                 }
             }
         }
+        .aiLoading(busy, title: "Lexique", status: "Génération des définitions par l'IA")
     }
 
     @ViewBuilder private var definitionRows: some View {

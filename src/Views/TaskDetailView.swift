@@ -58,6 +58,9 @@ struct TaskDetailView: View {
     @State private var pendingLaunch: (chapter: [String: Any], key: String)? = nil
     @State private var showResumeChoice = false
     @State private var launchError: String? = nil
+    @State private var aiLaunching = false
+    @State private var aiLaunchTitle = ""
+    @State private var aiLaunchStatus = ""
 
     private var currentRow: [String: Any] {
         store.taskEntry(taskId: J.int(row, "task_id"))?.row ?? row
@@ -486,7 +489,11 @@ struct TaskDetailView: View {
                     TestSetupSheet(quizCount: Self.quizCount(of: ch)) { notation, maxMinutes, keyboardInput in
                         activeSheet = nil
                         // Launch the mock-exam session directly.
+                        aiLaunching = true
+                        aiLaunchTitle = "Génération de l'examen"
+                        aiLaunchStatus = "L'IA prépare l'examen blanc…"
                         Task {
+                            defer { aiLaunching = false }
                             do {
                                 var payload: [String: Any] = [
                                     "lesson_id": J.int(ch, "lesson_id"),
@@ -565,6 +572,9 @@ struct TaskDetailView: View {
                 Button("Annuler", role: .cancel) {}
             } message: {
                 Text("Cette action est irréversible.")
+            }
+            .fullScreenCover(isPresented: $aiLaunching) {
+                AILoadingOverlay(title: aiLaunchTitle, status: aiLaunchStatus)
             }
             .frostedSheet()
         }
@@ -697,7 +707,11 @@ struct TaskDetailView: View {
     /// session-start guided + task link; mirrors ChapterDetailView.startSession.
     private func startGuided(chapter ch: [String: Any], key: String, taskId: Int) {
         launchError = nil
+        aiLaunching = true
+        aiLaunchTitle = "Préparation de la séance"
+        aiLaunchStatus = "L'IA prépare le contenu…"
         Task {
+            defer { aiLaunching = false }
             do {
                 var payload: [String: Any] = [
                     "lesson_id": J.int(ch, "lesson_id"),
@@ -1157,6 +1171,7 @@ struct TaskEditorView: View {
             }
         }
         .frostedSheet()
+        .aiLoading(aiBusy, title: "Commentaire IA", status: "Rédaction par l'IA…")
     }
 
     @ViewBuilder

@@ -410,6 +410,8 @@ struct LearnMaterialView: View {
             }
         }
         .task { await load() }
+        .aiLoading(loading && material.isEmpty, title: title,
+                   status: "L'IA prépare le document…")
     }
 
     private func load() async {
@@ -662,23 +664,20 @@ struct ImportLessonSheet: View {
         UserDefaults.standard.removeObject(forKey: draftKey)
     }
 
+    private var aiLoadStatus: String {
+        let s = photoAnalysisStatus ?? ""
+        return s.isEmpty ? "Nettoyage et enregistrement…" : s
+    }
+
     var body: some View {
+        importSheet
+            .aiLoading(busy, title: "Import de la leçon", status: aiLoadStatus)
+    }
+
+    private var importSheet: some View {
         NavigationStack {
             Form {
-                Section("Destination") {
-                    Picker("Champ", selection: $target) {
-                        Text("Notes de cours (brutes)").tag("raw_lessons")
-                        Text("Leçons enregistrées").tag("raw_recorded_lessons")
-                    }
-                    Toggle("Générer des flashcards après import", isOn: $genFlashcards)
-                    Picker("Recherche web", selection: $webSearch) {
-                        Text("Désactivée").tag("")
-                        Text("Vérifier l'orthographe").tag("spelling")
-                        Text("Vérifier (superficiel)").tag("quick")
-                        Text("Vérifier en profondeur").tag("deep")
-                        Text("Ajouter les informations manquantes").tag("enrich")
-                    }
-                }
+                destinationSection
                 Section("Date de séance") {
                     DatePicker("", selection: $sessionDate, displayedComponents: .date)
                 }
@@ -686,83 +685,7 @@ struct ImportLessonSheet: View {
                     TextEditor(text: $text)
                         .frame(minHeight: 120)
                 }
-                Section {
-                    HStack(spacing: 10) {
-                        Button { showFilePicker = true } label: {
-                            Label("Fichiers", systemImage: "doc.badge.plus")
-                        }
-                        PhotosPicker(selection: $photoItems, maxSelectionCount: 0, matching: .images) {
-                            Label("Photos", systemImage: "photo.badge.plus")
-                        }
-                        Button { toggleRecording() } label: {
-                            Label(isRecording ? "Stop" : "Vocal", systemImage: isRecording ? "stop.circle.fill" : "mic.fill")
-                                .foregroundStyle(isRecording ? .red : .primary)
-                        }
-                        Button { linkPicker = true } label: {
-                            Label("Existant", systemImage: "link")
-                        }
-                    }
-                    .font(.subheadline)
-                    Toggle("Analyser les photos avec l'IA", isOn: $analyzePhotosWithAI)
-                    if let photoAnalysisStatus {
-                        Text(photoAnalysisStatus).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if isRecording {
-                        Label {
-                            TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                                Text("Enregistrement… \(Int(ctx.date.timeIntervalSince(recordStarted))) s")
-                                    .font(.caption.monospacedDigit())
-                            }
-                        } icon: {
-                            Image(systemName: "record.circle").foregroundStyle(.red)
-                        }
-                    }
-                    ForEach(pending) { f in
-                        HStack {
-                            Image(systemName: iconFor(f.mime))
-                                .foregroundStyle(AppTheme.uiAccent)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(f.name).font(.subheadline).lineLimit(1)
-                                Text(fmtSize(f.size)).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button(role: .destructive) {
-                                pending.removeAll { $0.id == f.id }
-                            } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        }
-                    }
-                    ForEach(linkedPicks) { f in
-                        HStack {
-                            Image(systemName: f.source == "ed" ? "icloud" : "externaldrive")
-                                .foregroundStyle(AppTheme.uiAccent)
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(f.name).font(.subheadline).lineLimit(1)
-                                    if f.source == "ed" {
-                                        Text("ED").font(.system(size: 9, weight: .bold))
-                                            .padding(.horizontal, 5).padding(.vertical, 1)
-                                            .background(AppTheme.uiAccent.opacity(0.15), in: Capsule())
-                                            .foregroundStyle(AppTheme.uiAccent)
-                                    }
-                                }
-                                Text(fmtSize(f.size)).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button(role: .destructive) {
-                                linkedPicks.removeAll { $0.id == f.id }
-                            } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        }
-                    }
-                    if !pending.isEmpty || !linkedPicks.isEmpty {
-                        Text("\(pending.count + linkedPicks.count) pièce(s) jointe(s) — les nouveaux fichiers sont envoyés sur MEGA, les fichiers existants sont liés par ID.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let error { Text(error).font(.caption).foregroundStyle(AppTheme.uiDanger) }
-                } header: {
-                    Text("Supports joints")
-                } footer: {
-                    Text("Images, PDF, audio, fichiers… Plusieurs sources en une seule fois. Le texte et les fichiers sont importés ensemble.")
-                }
+                attachmentsSection
             }
             .scrollContentBackground(.hidden)
             .background(store.theme.backgroundView())
@@ -957,6 +880,109 @@ struct ImportLessonSheet: View {
         let units = ["o", "Ko", "Mo", "Go"]
         let i = min(units.count - 1, Int(log(Double(bytes)) / log(k)))
         return String(format: "%.1f %@", Double(bytes) / pow(k, Double(i)), units[i])
+    }
+
+    private var attachmentNote: String {
+        "\(pending.count + linkedPicks.count) pièce(s) jointe(s) — les nouveaux fichiers sont envoyés sur MEGA, les fichiers existants sont liés par ID."
+    }
+
+    @ViewBuilder
+    private var destinationSection: some View {
+        Section("Destination") {
+            Picker("Champ", selection: $target) {
+                Text("Notes de cours (brutes)").tag("raw_lessons")
+                Text("Leçons enregistrées").tag("raw_recorded_lessons")
+            }
+            Toggle("Générer des flashcards après import", isOn: $genFlashcards)
+            Picker("Recherche web", selection: $webSearch) {
+                Text("Désactivée").tag("")
+                Text("Vérifier l'orthographe").tag("spelling")
+                Text("Vérifier (superficiel)").tag("quick")
+                Text("Vérifier en profondeur").tag("deep")
+                Text("Ajouter les informations manquantes").tag("enrich")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var attachmentsSection: some View {
+        Section {
+            HStack(spacing: 10) {
+                Button { showFilePicker = true } label: {
+                    Label("Fichiers", systemImage: "doc.badge.plus")
+                }
+                PhotosPicker(selection: $photoItems, maxSelectionCount: 0, matching: .images) {
+                    Label("Photos", systemImage: "photo.badge.plus")
+                }
+                Button { toggleRecording() } label: {
+                    Label(isRecording ? "Stop" : "Vocal", systemImage: isRecording ? "stop.circle.fill" : "mic.fill")
+                        .foregroundStyle(isRecording ? .red : .primary)
+                }
+                Button { linkPicker = true } label: {
+                    Label("Existant", systemImage: "link")
+                }
+            }
+            .font(.subheadline)
+            Toggle("Analyser les photos avec l'IA", isOn: $analyzePhotosWithAI)
+            if let photoAnalysisStatus {
+                Text(photoAnalysisStatus).font(.caption).foregroundStyle(.secondary)
+            }
+            if isRecording {
+                Label {
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        Text("Enregistrement… \(Int(ctx.date.timeIntervalSince(recordStarted))) s")
+                            .font(.caption.monospacedDigit())
+                    }
+                } icon: {
+                    Image(systemName: "record.circle").foregroundStyle(.red)
+                }
+            }
+            ForEach(pending) { f in
+                HStack {
+                    Image(systemName: iconFor(f.mime))
+                        .foregroundStyle(AppTheme.uiAccent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(f.name).font(.subheadline).lineLimit(1)
+                        Text(fmtSize(f.size)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(role: .destructive) {
+                        pending.removeAll { $0.id == f.id }
+                    } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                }
+            }
+            ForEach(linkedPicks) { f in
+                HStack {
+                    Image(systemName: f.source == "ed" ? "icloud" : "externaldrive")
+                        .foregroundStyle(AppTheme.uiAccent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(f.name).font(.subheadline).lineLimit(1)
+                            if f.source == "ed" {
+                                Text("ED").font(.system(size: 9, weight: .bold))
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(AppTheme.uiAccent.opacity(0.15), in: Capsule())
+                                    .foregroundStyle(AppTheme.uiAccent)
+                            }
+                        }
+                        Text(fmtSize(f.size)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(role: .destructive) {
+                        linkedPicks.removeAll { $0.id == f.id }
+                    } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                }
+            }
+            if !pending.isEmpty || !linkedPicks.isEmpty {
+                Text(attachmentNote)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(AppTheme.uiDanger) }
+        } header: {
+            Text("Supports joints")
+        } footer: {
+            Text("Images, PDF, audio, fichiers… Plusieurs sources en une seule fois. Le texte et les fichiers sont importés ensemble.")
+        }
     }
 
     // MARK: - Import
@@ -2148,6 +2174,8 @@ struct EditCourseSheet: View {
             }
         }
         .frostedSheet()
+        .aiLoading(busy, title: "Retouche du cours",
+                   status: "L'IA applique ta consigne…")
         .onAppear {
             targetBody = hasBody
             targetRaw = hasRaw
@@ -2235,6 +2263,9 @@ struct ChapterSessionsPanel: View {
     @State private var runnerSession: [String: Any]?
     @State private var showResumeChoice = false
     @State private var showRunner = false
+    @State private var aiLaunchTitle = ""
+    @State private var aiLaunchStatus = ""
+    @State private var aiLaunching = false
 
     var body: some View {
         ChapterPanel(eyebrow: "SUIVI", title: "Séances récentes") {
@@ -2288,6 +2319,9 @@ struct ChapterSessionsPanel: View {
             }
         }
         .task { await refresh() }
+        .fullScreenCover(isPresented: $aiLaunching) {
+            AILoadingOverlay(title: aiLaunchTitle, status: aiLaunchStatus)
+        }
         .confirmationDialog("Une séance existe déjà", isPresented: $showResumeChoice, titleVisibility: .visible) {
             Button("Reprendre") { resumePending() }
             Button("Supprimer et recommencer", role: .destructive) { discardPendingAndRestart() }
@@ -2334,8 +2368,16 @@ struct ChapterSessionsPanel: View {
     func start(_ activity: String, options: [String: Any] = [:]) {
         loading = true
         error = nil
+        aiLaunching = true
+        aiLaunchTitle = [
+            "exercise": "Génération des exercices",
+            "test": "Génération de l'examen",
+            "review": "Préparation de la révision",
+            "guided": "Préparation de la séance",
+        ][activity] ?? "Préparation de la séance"
+        aiLaunchStatus = "L'IA prépare le contenu…"
         Task {
-            defer { loading = false }
+            defer { loading = false; aiLaunching = false }
             do {
                 var payload: [String: Any] = [
                     "lesson_id": J.int(chapter, "lesson_id"),

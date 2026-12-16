@@ -309,7 +309,7 @@ struct LearningSessionRunnerView: View {
         guard usesComponentAnswer else { return false }
         let instr = questionInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !instr.isEmpty else { return false }
-        switch displayedComponent {
+        switch resolvedDisplayedComponent {
         case "FillBlanks":
             let src = blanksSource.trimmingCharacters(in: .whitespacesAndNewlines)
             return !src.isEmpty && src == instr
@@ -341,6 +341,86 @@ struct LearningSessionRunnerView: View {
     }
     private var testPayload: [String: Any] { J.dict(testActivity["payload"]) ?? [:] }
     private var testComponent: String { J.str(testActivity, "component") }
+
+    // MARK: - rendererFor() du web (activity-runner.js)
+    // L'IA dévie sur les noms de composants : alias FR/EN, casse, suffixes.
+    // On normalise vers le nom canonique ; les formats sans renderer dédié
+    // restent en réponse libre (le backend retombe sur la correction IA).
+
+    private static let componentNames: [String] = [
+        "ShortTextInput", "LongTextInput", "NumberInput", "MathInput", "CodeInput",
+        "SingleChoice", "MultipleChoice", "TrueFalse", "FillBlanks", "MatchingPairs",
+        "DragSort", "OrderingExercise", "TimelineBuilder", "CategorySort",
+        "ImageLabeling", "HotspotSelection", "GraphPlotter", "DiagramBuilder",
+        "TableCompletion", "ErrorCorrection", "AudioRecorder", "AudioPlayer",
+        "DrawingBoard", "Flashcard",
+    ]
+    private static let componentAliases: [String: String] = [
+        "fillinblank": "FillBlanks", "filltheblank": "FillBlanks", "blanks": "FillBlanks",
+        "completion": "FillBlanks", "trous": "FillBlanks", "trousacompleter": "FillBlanks", "cloze": "FillBlanks",
+        "relier": "MatchingPairs", "match": "MatchingPairs", "paires": "MatchingPairs",
+        "association": "MatchingPairs", "associer": "MatchingPairs", "correspondance": "MatchingPairs",
+        "ordering": "OrderingExercise", "order": "OrderingExercise", "tri": "OrderingExercise",
+        "classement": "OrderingExercise", "sequencer": "OrderingExercise", "sequence": "OrderingExercise",
+        "dragdrop": "DragSort", "glisser": "DragSort", "trier": "CategorySort",
+        "categoriser": "CategorySort", "categorisation": "CategorySort", "categorie": "CategorySort", "triage": "CategorySort",
+        "vraioufaux": "TrueFalse", "vraioufofaux": "TrueFalse", "boolean": "TrueFalse", "affirmation": "TrueFalse",
+        "qcm": "SingleChoice", "choix": "SingleChoice", "choixunique": "SingleChoice", "uniquechoice": "SingleChoice",
+        "qcmmultiple": "MultipleChoice", "choixmultiple": "MultipleChoice", "multipleschoices": "MultipleChoice",
+        "texte": "LongTextInput", "redaction": "LongTextInput", "essai": "LongTextInput",
+        "reponse": "LongTextInput", "reponsetexte": "LongTextInput", "answer": "LongTextInput",
+        "textecourt": "ShortTextInput",
+        "nombre": "NumberInput", "numerique": "NumberInput", "chiffre": "NumberInput",
+        "equation": "MathInput", "maths": "MathInput", "formule": "MathInput", "fonction": "MathInput",
+        "code": "CodeInput", "programmation": "CodeInput", "script": "CodeInput",
+        "chronologie": "TimelineBuilder", "frise": "TimelineBuilder", "chronologique": "TimelineBuilder",
+        "tableau": "TableCompletion", "table": "TableCompletion", "grille": "TableCompletion",
+        "correction": "ErrorCorrection", "erreurs": "ErrorCorrection", "errons": "ErrorCorrection",
+        "dessin": "DrawingBoard", "canvas": "DrawingBoard", "schema": "DiagramBuilder", "diagramme": "DiagramBuilder",
+        "graphe": "GraphPlotter", "courbe": "GraphPlotter", "plot": "GraphPlotter",
+        "audio": "AudioPlayer", "ecoute": "AudioPlayer", "ecouter": "AudioPlayer", "son": "AudioPlayer",
+        "enregistrement": "AudioRecorder", "enregistreur": "AudioRecorder", "micro": "AudioRecorder",
+        "flashcard": "Flashcard", "flashcards": "Flashcard", "carte": "Flashcard", "cartes": "Flashcard",
+        "preuve": "ProofBuilder", "demonstration": "ProofBuilder", "demo": "ProofBuilder",
+        "image": "ImageLabeling", "etiquetage": "ImageLabeling", "etiquetter": "ImageLabeling",
+        "hotspots": "HotspotSelection", "pointschauds": "HotspotSelection", "cliquersur": "HotspotSelection",
+    ]
+    /// normComp JS : minuscules, sans accents, [a-z0-9] seulement.
+    private static func normComp(_ s: String) -> String {
+        s.folding(options: .diacriticInsensitive, locale: nil).lowercased()
+            .filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    }
+    /// normKey JS : minuscules, [a-z] seulement (chiffres retirés).
+    private static func normKey(_ s: String) -> String {
+        s.lowercased().filter { $0.isASCII && $0.isLetter }
+    }
+    /// Radicaux comparés après strip des suffixes structurels (exercise, input…).
+    private static func stripSuffix(_ s: String) -> String {
+        for suf in ["exercise", "exercice", "input", "builder", "player", "recorder",
+                    "selection", "completion", "sort", "base", "board", "plotter",
+                    "labeling", "activity", "activite"] {
+            if s.hasSuffix(suf) { return String(s.dropLast(suf.count)) }
+        }
+        return s
+    }
+    static func resolveComponent(_ raw: String) -> String {
+        let n = normComp(raw)
+        guard !n.isEmpty else { return raw }
+        if let exact = componentNames.first(where: { normKey($0) == n }) { return exact }
+        if let alias = componentAliases[n] { return alias }
+        let hit = componentNames.first { stripSuffix(normKey($0)) == stripSuffix(n) }
+        if let hit { return hit }
+        if n.count >= 4 {
+            if let sub = componentNames.first(where: {
+                let nk = normKey($0)
+                return nk.contains(n) || (n.contains(nk) && nk.count >= 6)
+            }) { return sub }
+        }
+        return raw
+    }
+    /// Composant résolu (aliases tolérés) pour les switchs de rendu.
+    private var resolvedTestComponent: String { Self.resolveComponent(testComponent) }
+    private var resolvedDisplayedComponent: String { Self.resolveComponent(displayedComponent) }
     // Exercise questions may also carry an interactive activity payload
     // (format chosen by the AI); review/flashcard questions never do.
     private var usesComponentAnswer: Bool { activityType == "test" || !testComponent.isEmpty }
@@ -582,7 +662,15 @@ struct LearningSessionRunnerView: View {
             }
         }
         .overlay {
-            if isWorking { ProgressView().padding().background(.regularMaterial, in: Capsule()) }
+            if isWorking {
+                HStack(spacing: 8) {
+                    AILoadingOrb(size: 20)
+                    Text("L'IA travaille…")
+                        .font(.caption.weight(.medium))
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+            }
         }
         .onAppear {
             if maxSessionMinutes > 0 && secondsLeft == nil {
@@ -599,7 +687,7 @@ struct LearningSessionRunnerView: View {
 
     @ViewBuilder
     private var testAnswerView: some View {
-        switch testComponent {
+        switch resolvedTestComponent {
         case "SingleChoice":
             ForEach(Array(testOptions.enumerated()), id: \.offset) { index, option in
                 Button {
@@ -683,7 +771,7 @@ struct LearningSessionRunnerView: View {
 
     private var canSubmitAnswer: Bool {
         if !usesComponentAnswer { return !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        switch testComponent {
+        switch resolvedTestComponent {
         case "SingleChoice": return selectedChoice != nil
         case "MultipleChoice": return !selectedChoices.isEmpty
         case "TrueFalse": return selectedTrueFalse != nil
@@ -699,7 +787,7 @@ struct LearningSessionRunnerView: View {
     }
 
     private func testAnswer() -> Any {
-        switch testComponent {
+        switch resolvedTestComponent {
         case "SingleChoice":
             return ["index": selectedChoice ?? -1]
         case "MultipleChoice":
