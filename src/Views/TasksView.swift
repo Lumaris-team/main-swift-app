@@ -8,11 +8,11 @@ struct TasksView: View {
     /// Clé de filtre stable : "today" | "all" | "afterclass" | "trash".
     /// « afterclass » est la vue par défaut, comme le workspace web.
     @State private var filterKey = "afterclass"
-    @State private var query = ""
     @State private var durFilter = ""
     @State private var selected: (table: String, row: [String: Any])?
     @State private var editingNew = false
     @State private var newTemplatePayload: [String: Any]?
+    @State private var showEvaluation = false
     @AppStorage("taskGroupBy") private var groupBy = "due"
     @AppStorage("taskSortBy") private var sortBy = "date"
     @AppStorage("taskSortDir") private var sortDir = 1 // 1 asc, -1 desc
@@ -40,17 +40,6 @@ struct TasksView: View {
         }
     }
 
-    private func matches(_ e: Entry) -> Bool {
-        guard !query.isEmpty else { return true }
-        let q = query.lowercased()
-        let row = e.row
-        return J.str(row, "title").lowercased().contains(q)
-            || J.str(row, "text_body").lowercased().contains(q)
-            || J.str(row, "comments").lowercased().contains(q)
-            || store.subjectName(J.int(row, "subject_id")).lowercased().contains(q)
-            || J.str(row, "path").lowercased().contains(q)
-    }
-
     /// Duration quick-filter buckets (minutes) — same as the web DUR_FILTERS.
     private func durMatch(_ e: Entry) -> Bool {
         let m = J.int(e.row, "duration")
@@ -65,7 +54,7 @@ struct TasksView: View {
     }
 
     private let durOptions: [(String, String)] = [
-        ("", "Toutes durées"), ("has", "Avec durée"), ("none", "Sans durée"),
+        ("", "Durées"), ("has", "Avec durée"), ("none", "Sans durée"),
         ("le30", "≤ 30 min"), ("m30_90", "30–90 min"), ("gt90", "> 90 min"),
     ]
 
@@ -111,12 +100,12 @@ struct TasksView: View {
         case "afterclass":
             // Après-cours = tâches marquées « après le cours » (la semaine)
             // + toutes les tâches prévues aujourd'hui.
-            base = allEntries.filter { (J.int($0.row, "after_class") == 1 || isToday($0)) && matches($0) }
-        case "trash": base = trashEntries.filter(matches)
-        case "today": base = allEntries.filter { isToday($0) && matches($0) }
-        case "recurring": base = allEntries.filter { $0.table.hasPrefix("repeat") && matches($0) }
-        case "events": base = allEntries.filter { $0.table.hasSuffix("events") && matches($0) }
-        default: base = allEntries.filter(matches)
+            base = allEntries.filter { J.int($0.row, "after_class") == 1 || isToday($0) }
+        case "trash": base = trashEntries
+        case "today": base = allEntries.filter(isToday)
+        case "recurring": base = allEntries.filter { $0.table.hasPrefix("repeat") }
+        case "events": base = allEntries.filter { $0.table.hasSuffix("events") }
+        default: base = allEntries
         }
         return base.filter(durMatch)
     }
@@ -311,15 +300,6 @@ struct TasksView: View {
                 .padding(.top, 0)
                 .padding(.bottom, 6)
 
-                // Group / sort / duration controls
-                HStack(spacing: 8) {
-                    groupMenu
-                    sortMenu
-                    durMenu
-                }
-                .padding(.horizontal)
-                .padding(.bottom, 8)
-
                 List {
                     ForEach(groups.indices, id: \.self) { gi in
                         let group = groups[gi]
@@ -361,7 +341,7 @@ struct TasksView: View {
                 .animation(.easeInOut(duration: 0.25), value: taskListAnimationKey)
                 .overlay {
                     if groups.isEmpty && !store.isLoading {
-                        if query.isEmpty, let error = store.taskLoadError {
+                        if let error = store.taskLoadError {
                             ContentUnavailableView {
                                 Label("Chargement impossible", systemImage: "exclamationmark.triangle")
                             } description: {
@@ -374,7 +354,7 @@ struct TasksView: View {
                             ContentUnavailableView(
                                 "Rien ici",
                                 systemImage: "tray",
-                                description: Text(query.isEmpty ? "Aucune tâche dans cette vue." : "Aucun résultat pour « \(query) ».")
+                                description: Text("Aucune tâche dans cette vue.")
                             )
                         }
                     }
@@ -382,34 +362,39 @@ struct TasksView: View {
             }
             .background { store.theme.backgroundView() }
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    let tpls = store.templatesOfKind("task")
-                    if tpls.isEmpty {
-                        Button { newTemplatePayload = nil; editingNew = true } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel("Ajouter une tâche")
-                    } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 10) {
+                        sortFilterMenu
+                        let tpls = store.templatesOfKind("task")
                         Menu {
                             Button { newTemplatePayload = nil; editingNew = true } label: {
                                 Label("Nouvelle tâche", systemImage: "plus")
                             }
-                            Divider()
-                            ForEach(tpls, id: \.self.templateRowId) { t in
-                                Button(J.str(t, "name")) {
-                                    newTemplatePayload = templatePayload(t)
-                                    editingNew = true
+                            Button { showEvaluation = true } label: {
+                                Label("Nouvelle évaluation", systemImage: "checklist")
+                            }
+                            if !tpls.isEmpty {
+                                Divider()
+                                ForEach(tpls, id: \.self.templateRowId) { t in
+                                    Button(J.str(t, "name")) {
+                                        newTemplatePayload = templatePayload(t)
+                                        editingNew = true
+                                    }
+                                }
+                                Divider()
+                                ForEach(tpls, id: \.self.templateRowId) { t in
+                                    Button(J.str(t, "name"), role: .destructive) {
+                                        Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
+                                    }
                                 }
                             }
-                            Divider()
-                            ForEach(tpls, id: \.self.templateRowId) { t in
-                                Button(J.str(t, "name"), role: .destructive) {
-                                    Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
-                                }
-                            }
-                        } label: { Image(systemName: "plus") }
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.title3.weight(.semibold))
+                                .frame(width: 36, height: 36)
+                                .glassCircleButton()
+                        }
                     }
-                    NavSearchField(text: $query)
                 }
             }
             .refreshable { await store.loadAll() }
@@ -427,6 +412,9 @@ struct TasksView: View {
                     newTemplatePayload = nil
                 }
             }
+            .sheet(isPresented: $showEvaluation) {
+                EvaluationSheet(store: store)
+            }
         }
     }
 
@@ -441,56 +429,40 @@ struct TasksView: View {
         return [:]
     }
 
-    private var groupMenu: some View {
+    /// Bouton « trier » de la toolbar — un menu natif regroupe les trois
+    /// réglages autrefois portés par les pilules du haut : critère + ordre,
+    /// regroupement, filtre durées.
+    private var sortFilterMenu: some View {
         Menu {
-            Picker("Grouper par", selection: $groupBy) {
-                ForEach(groupOptions, id: \.0) { Text($0.1).tag($0.0) }
+            Section("Trier") {
+                Picker("Critère", selection: $sortBy) {
+                    ForEach(sortOptions, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                Button {
+                    withAnimation(.snappy) { sortDir = -sortDir }
+                } label: {
+                    Label(sortDir == 1 ? "Ordre croissant" : "Ordre décroissant",
+                          systemImage: sortDir == 1 ? "arrow.up" : "arrow.down")
+                }
+            }
+            Section("Grouper") {
+                Picker("Par", selection: $groupBy) {
+                    ForEach(groupOptions, id: \.0) { Text($0.1).tag($0.0) }
+                }
+            }
+            Section("Durées") {
+                Picker("Filtre", selection: $durFilter) {
+                    ForEach(durOptions, id: \.0) { Text($1).tag($0) }
+                }
             }
         } label: {
-            Label(groupOptions.first { $0.0 == groupBy }?.1 ?? "Échéance", systemImage: "square.3.layers.3d")
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .liquidGlass()
-        }
-    }
-
-    private var sortMenu: some View {
-        Menu {
-            Picker("Trier par", selection: $sortBy) {
-                ForEach(sortOptions, id: \.0) { Text($0.1).tag($0.0) }
-            }
-            Divider()
-            Button {
-                withAnimation(.snappy) { sortDir = -sortDir }
-            } label: {
-                Label(sortDir == 1 ? "Ordre croissant" : "Ordre décroissant",
-                      systemImage: sortDir == 1 ? "arrow.up" : "arrow.down")
-            }
-        } label: {
-            Label(sortOptions.first { $0.0 == sortBy }?.1 ?? "Date", systemImage: "arrow.up.arrow.down")
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .liquidGlass()
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.title3.weight(.semibold))
+                .frame(width: 36, height: 36)
+                .glassCircleButton()
         }
         .onChange(of: sortBy) { _, new in
             if let d = sortDefaultDir[new] { sortDir = d }
-        }
-    }
-
-    private var durMenu: some View {
-        Menu {
-            Picker("Durée", selection: $durFilter) {
-                ForEach(durOptions, id: \.0) { Text($1).tag($0) }
-            }
-        } label: {
-            Label(durOptions.first { $0.0 == durFilter }?.1 ?? "Durée",
-                  systemImage: durFilter.isEmpty ? "clock" : "clock.fill")
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .liquidGlass()
         }
     }
 

@@ -483,7 +483,7 @@ struct TaskDetailView: View {
                 case .flashcards(let ch):
                     FlashcardReviewSheet(store: store, chapter: ch)
                 case .testSetup(let ch):
-                    TestSetupSheet(quizCount: Self.quizCount(of: ch)) { notation, maxMinutes in
+                    TestSetupSheet(quizCount: Self.quizCount(of: ch)) { notation, maxMinutes, keyboardInput in
                         activeSheet = nil
                         // Launch the mock-exam session directly.
                         Task {
@@ -493,6 +493,7 @@ struct TaskDetailView: View {
                                     "activity_type": "test",
                                     "method": "mock_exam",
                                     "notation": notation,
+                                    "keyboard_input": keyboardInput,
                                     "task_id": J.int(currentRow, "task_id"),
                                 ]
                                 if let maxMinutes { payload["max_minutes"] = maxMinutes }

@@ -629,6 +629,39 @@ struct ImportLessonSheet: View {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pending.isEmpty || !linkedPicks.isEmpty
     }
 
+    /// Brouillon par chapitre — équivalent du sessionStorage du web
+    /// (import-lesson.js draftKey) : le texte et les options survivent à la
+    /// fermeture de la feuille tant que l'import n'a pas abouti.
+    private var draftKey: String { "import_draft_\(J.int(chapter, "lesson_id"))" }
+
+    private func saveDraft() {
+        let fmt = ISO8601DateFormatter()
+        fmt.formatOptions = [.withFullDate]
+        UserDefaults.standard.set([
+            "text": text,
+            "target": target,
+            "session_date": fmt.string(from: sessionDate),
+            "gen_flashcards": genFlashcards,
+            "web_search": webSearch,
+            "analyze_photos": analyzePhotosWithAI,
+        ], forKey: draftKey)
+    }
+
+    private func loadDraft() {
+        guard let d = UserDefaults.standard.dictionary(forKey: draftKey) else { return }
+        if let s = d["text"] as? String, !s.isEmpty { text = s }
+        if let s = d["target"] as? String, !s.isEmpty { target = s }
+        if let s = d["session_date"] as? String,
+           let date = ISO8601DateFormatter().date(from: s) { sessionDate = date }
+        if let b = d["gen_flashcards"] as? Bool { genFlashcards = b }
+        if let s = d["web_search"] as? String { webSearch = s }
+        if let b = d["analyze_photos"] as? Bool { analyzePhotosWithAI = b }
+    }
+
+    private func clearDraft() {
+        UserDefaults.standard.removeObject(forKey: draftKey)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -763,6 +796,13 @@ struct ImportLessonSheet: View {
             .onChange(of: photoItems) { _, items in
                 Task { await loadPhotos(items) }
             }
+            .onChange(of: text) { _, _ in saveDraft() }
+            .onChange(of: target) { _, _ in saveDraft() }
+            .onChange(of: sessionDate) { _, _ in saveDraft() }
+            .onChange(of: genFlashcards) { _, _ in saveDraft() }
+            .onChange(of: webSearch) { _, _ in saveDraft() }
+            .onChange(of: analyzePhotosWithAI) { _, _ in saveDraft() }
+            .onAppear { loadDraft() }
             .onDisappear { stopRecording(save: false) }
         }
         .frostedSheet()
@@ -862,7 +902,45 @@ struct ImportLessonSheet: View {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         guard save, let url = recordingURL else { return }
         recordingURL = nil
-        pending.append(PendingFile(name: url.lastPathComponent, mime: "audio/mp4", source: .url(url)))
+        Task { await transcribeVoice(url: url) }
+    }
+
+    /// Dictée vocale → transcription serveur (Groq Whisper via /transcribe)
+    /// puis relecture IA (clean-lesson) — le texte rejoint l'éditeur, l'audio
+    /// n'est pas joint comme fichier. Mêmes instructions que le web
+    /// (script.js setImportCleaner : marqueurs ^…^ / ~…~ conservés).
+    private func transcribeVoice(url: URL) async {
+        photoAnalysisStatus = "Transcription du vocal…"
+        do {
+            let data = try Data(contentsOf: url)
+            let res = try await store.api.learning("transcribe", [
+                "audio": data.base64EncodedString(),
+                "mime": "audio/mp4",
+                "lang": "",
+            ])
+            var spoken = J.str(res, "text")
+            guard !spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                photoAnalysisStatus = "Rien de reconnu dans le vocal."
+                return
+            }
+            if let cleaned = try? await store.api.learning("clean-lesson", [
+                "text": spoken,
+                "instructions": "Transcription vocale : corrige les erreurs de reconnaissance et remets le texte en forme logique. CONSERVE intégralement et à l'identique les marqueurs ^…^ (exposant) et ~…~ (indice) — ne les supprime, ne les déplace et ne les reformule pas.",
+                "source": "voice-dictation",
+                "lesson_id": J.int(chapter, "lesson_id"),
+                "subject_id": J.int(chapter, "subject_id"),
+                "web_search": webSearch,
+            ]), let t = cleaned["text"] as? String,
+               !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                spoken = t
+            }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? spoken : "\(text)\n\n\(spoken)"
+            photoAnalysisStatus = "Dictée ajoutée au texte ci-dessus."
+        } catch {
+            photoAnalysisStatus = "Transcription impossible : \(error.localizedDescription)"
+        }
+        try? FileManager.default.removeItem(at: url)
     }
 
     private func iconFor(_ mime: String) -> String {
@@ -948,6 +1026,7 @@ struct ImportLessonSheet: View {
             fields["session_date"] = fmt.string(from: sessionDate)
 
             try await store.updateChapter(lessonId: lessonId, fields: fields)
+            clearDraft()
             if genFlashcards && mergedField != nil {
                 _ = try? await store.api.learning("flashcards", [
                     "lesson_id": lessonId, "append": true,
@@ -1270,21 +1349,87 @@ struct SessionTimerSheet: View {
     }
 }
 
+// MARK: - Exam plan rows (partagé : plan par chapitre + création d'évaluation)
+
+/// Ligne d'étape de préparation — `offset`/`touched` servent au recalcul des
+/// dates quand la date d'évaluation change (modal « Nouvelle évaluation » web).
+struct ExamPlanRow: Identifiable {
+    let id = UUID()
+    var title: String
+    var date: String   // yyyy-MM-dd
+    var desc: String
+    var action: String
+    var method: String
+    var offset: Int? = nil
+    var touched = false
+}
+
+/// Actions liées proposées dans les plans d'évaluation — mêmes valeurs que
+/// api.linkedActions côté web.
+let examLinkedActions: [(value: String, label: String)] = [
+    ("import", "Importer une leçon"),
+    ("course", "Générer le cours"),
+    ("flashcards", "Flashcards"),
+    ("activities", "Activités / tests"),
+    ("review", "Révision"),
+    ("examplan", "Planifier le contrôle"),
+    ("ask", "Poser une question IA"),
+    ("edit", "Modifier le cours"),
+    ("eval", "Évaluation"),
+]
+
+struct ExamPlanRowsEditor: View {
+    @ObservedObject var store: WorkspaceStore
+    @Binding var rows: [ExamPlanRow]
+    var defaultDate: String = ""
+
+    private var methods: [(id: Int, name: String)] { store.methodOptions() }
+
+    var body: some View {
+        ForEach($rows) { $row in
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("Titre de l'étape", text: $row.title)
+                DatePicker("", selection: Binding(
+                    get: { ExamPlanSheet.parseDate(row.date) ?? Date() },
+                    set: {
+                        row.date = ExamPlanSheet.fmtDate($0)
+                        row.touched = true
+                    }
+                ), displayedComponents: .date)
+                TextField("Détails pour la tâche (optionnel)", text: $row.desc, axis: .vertical)
+                    .lineLimit(2...4)
+                HStack {
+                    Picker("Action", selection: $row.action) {
+                        Text("Action —").tag("")
+                        ForEach(examLinkedActions, id: \.value) { a in
+                            Text(a.label).tag(a.value)
+                        }
+                    }
+                    Picker("Méthode", selection: $row.method) {
+                        Text("Méthode —").tag("")
+                        ForEach(methods, id: \.id) { m in
+                            Text(m.name.isEmpty ? "#\(m.id)" : m.name).tag(String(m.id))
+                        }
+                    }
+                }
+                .font(.caption)
+            }
+            .padding(.vertical, 4)
+        }
+        .onDelete { rows.remove(atOffsets: $0) }
+        Button("＋ Ajouter une étape") {
+            rows.append(ExamPlanRow(title: "", date: defaultDate.isEmpty ? ExamPlanSheet.fmtDate(Date()) : defaultDate,
+                                    desc: "", action: "", method: ""))
+        }
+    }
+}
+
 // MARK: - Exam plan (openExamPlan → createExamPlanTasks)
 
 struct ExamPlanSheet: View {
     @ObservedObject var store: WorkspaceStore
     let chapter: [String: Any]
     @Environment(\.dismiss) private var dismiss
-
-    struct PlanRow: Identifiable {
-        let id = UUID()
-        var title: String
-        var date: String
-        var desc: String
-        var action: String
-        var method: String
-    }
 
     private static let phases: [(title: String, offset: Int, action: String, desc: String)] = [
         ("Identifier le programme et les attentes", -7, "ask", "Repérer le programme du contrôle et noter les attentes de la prof : format, durée, points forts."),
@@ -1294,25 +1439,12 @@ struct ExamPlanSheet: View {
         ("Rappel léger des points essentiels", 0, "flashcards", "Révision courte le jour J — les points essentiels, pas de marathon."),
     ]
 
-    private static let linkedActions: [(value: String, label: String)] = [
-        ("import", "Importer une leçon"),
-        ("course", "Générer le cours"),
-        ("flashcards", "Flashcards"),
-        ("activities", "Activités / tests"),
-        ("review", "Révision"),
-        ("examplan", "Planifier le contrôle"),
-        ("ask", "Poser une question IA"),
-        ("edit", "Modifier le cours"),
-        ("eval", "Évaluation"),
-    ]
-
     @State private var examDate = Date()
-    @State private var rows: [PlanRow] = []
+    @State private var rows: [ExamPlanRow] = []
     @State private var busy = false
     @State private var error: String?
     @State private var created = 0
 
-    private var methods: [(id: Int, name: String)] { store.methodOptions() }
     private var lessonId: Int { J.int(chapter, "lesson_id") }
 
     var body: some View {
@@ -1324,37 +1456,7 @@ struct ExamPlanSheet: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Étapes") {
-                    ForEach($rows) { $row in
-                        VStack(alignment: .leading, spacing: 8) {
-                            TextField("Titre de l'étape", text: $row.title)
-                            DatePicker("", selection: Binding(
-                                get: { Self.parseDate(row.date) ?? Date() },
-                                set: { row.date = Self.fmtDate($0) }
-                            ), displayedComponents: .date)
-                            TextField("Détails pour la tâche (optionnel)", text: $row.desc, axis: .vertical)
-                                .lineLimit(2...4)
-                            HStack {
-                                Picker("Action", selection: $row.action) {
-                                    Text("Action —").tag("")
-                                    ForEach(Self.linkedActions, id: \.value) { a in
-                                        Text(a.label).tag(a.value)
-                                    }
-                                }
-                                Picker("Méthode", selection: $row.method) {
-                                    Text("Méthode —").tag("")
-                                    ForEach(methods, id: \.id) { m in
-                                        Text(m.name.isEmpty ? "#\(m.id)" : m.name).tag(String(m.id))
-                                    }
-                                }
-                            }
-                            .font(.caption)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .onDelete { rows.remove(atOffsets: $0) }
-                    Button("＋ Ajouter une étape") {
-                        rows.append(PlanRow(title: "", date: Self.fmtDate(Date()), desc: "", action: "", method: ""))
-                    }
+                    ExamPlanRowsEditor(store: store, rows: $rows)
                 }
                 if let error { Section { Text(error).font(.caption).foregroundStyle(AppTheme.uiDanger) } }
                 if created > 0 {
@@ -1384,7 +1486,7 @@ struct ExamPlanSheet: View {
         let chapterName = J.str(chapter, "lesson_name")
         rows = Self.phases.map { p in
             let d = cal.date(byAdding: .day, value: p.offset, to: base) ?? base
-            return PlanRow(
+            return ExamPlanRow(
                 title: chapterName.isEmpty ? p.title : "\(p.title) — \(chapterName)",
                 date: Self.fmtDate(d),
                 desc: p.desc,
@@ -1395,10 +1497,10 @@ struct ExamPlanSheet: View {
         examDate = base
     }
 
-    private static func fmtDate(_ d: Date) -> String {
+    static func fmtDate(_ d: Date) -> String {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: d)
     }
-    private static func parseDate(_ s: String) -> Date? {
+    static func parseDate(_ s: String) -> Date? {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
         return f.date(from: s)
     }
@@ -1444,6 +1546,540 @@ struct ExamPlanSheet: View {
         }
         created = made
         await store.loadAll()
+    }
+}
+
+// MARK: - Nouvelle évaluation (openEvaluationModal → events + plan)
+// Miroir du modal web : événement daté (notation /x, durée max) + mise à jour
+// du chapitre (tests_date, awaiting_evaluation) + tâches de préparation issues
+// du template choisi — « Template basique » (workspace_prefs) ou template de
+// la matière (subjects.exam_templates).
+
+struct EvaluationSheet: View {
+    @ObservedObject var store: WorkspaceStore
+    /// Matière pré-sélectionnée (nil = choix dans la sheet).
+    var presetSubject: [String: Any]? = nil
+    /// Chapitre pré-sélectionné (nil = choix dans la sheet).
+    var presetChapter: [String: Any]? = nil
+    @Environment(\.dismiss) private var dismiss
+
+    /// Item de template : {title, desc, offset, action, method} — offset =
+    /// jours vs date d'éval (négatif = avant).
+    struct TemplateItem {
+        var title: String
+        var desc: String
+        var offset: Int
+        var action: String
+        var method: String
+    }
+    struct SubjectTemplate {
+        var name: String
+        var items: [TemplateItem]
+    }
+
+    private static let basicKey = "exam_template_basic"
+
+    /// Défauts = ExamTemplateSheet.defaultItems (5 phases du site).
+    private static let defaultItems: [TemplateItem] = [
+        TemplateItem(title: "Identifier le programme et les attentes",
+                     desc: "Repérer le programme du contrôle et noter les attentes de la prof : format, durée, points forts.",
+                     offset: -7, action: "ask", method: ""),
+        TemplateItem(title: "Tester les connaissances et travailler les lacunes",
+                     desc: "Faire un test blanc pour identifier les points faibles, puis travailler les lacunes.",
+                     offset: -5, action: "activities", method: ""),
+        TemplateItem(title: "Approfondir les notions difficiles et exercices",
+                     desc: "Reprendre les notions difficiles à fond et enchaîner les exercices ciblés.",
+                     offset: -3, action: "course", method: ""),
+        TemplateItem(title: "Dernière vérification et revoir les erreurs",
+                     desc: "Refaire les exercices ratés et vérifier les définitions et méthodes clés.",
+                     offset: -1, action: "review", method: ""),
+        TemplateItem(title: "Rappel léger des points essentiels",
+                     desc: "Révision courte le jour J — les points essentiels, pas de marathon.",
+                     offset: 0, action: "flashcards", method: ""),
+    ]
+
+    @State private var subjectId = 0
+    @State private var chapterId = 0
+    @State private var title = ""
+    @State private var titleTouched = false
+    @State private var examDate = Date().addingTimeInterval(7 * 86400)
+    @State private var notation = 20.0
+    @State private var maxMinutes = ""
+    @State private var templateKey = "basic"
+    @State private var rows: [ExamPlanRow] = []
+    @State private var basicItems: [TemplateItem] = []
+    @State private var subjectTemplates: [SubjectTemplate] = []
+    @State private var busy = false
+    @State private var error: String?
+    @State private var createdNote = ""
+
+    private var chapters: [[String: Any]] {
+        subjectId > 0 ? store.chaptersOf(subjectId) : store.chapters
+    }
+    private var selectedSubject: [String: Any]? {
+        store.subjects.first { J.int($0, "subject_id") == subjectId }
+    }
+    private var selectedChapter: [String: Any]? {
+        store.chapters.first { J.int($0, "lesson_id") == chapterId }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Évaluation") {
+                    TextField("Titre", text: $title)
+                        .onChange(of: title) { _, _ in titleTouched = true }
+                    Picker("Matière", selection: $subjectId) {
+                        Text("—").tag(0)
+                        ForEach(Array(store.subjects.enumerated()), id: \.offset) { _, s in
+                            Text(J.str(s, "subject_name")).tag(J.int(s, "subject_id"))
+                        }
+                    }
+                    Picker("Chapitre", selection: $chapterId) {
+                        Text("—").tag(0)
+                        ForEach(Array(chapters.enumerated()), id: \.offset) { _, c in
+                            Text(J.str(c, "lesson_name")).tag(J.int(c, "lesson_id"))
+                        }
+                    }
+                    DatePicker("Date", selection: $examDate, displayedComponents: .date)
+                    HStack {
+                        Text("Notation (/x)")
+                        Spacer()
+                        TextField("20", value: $notation, format: .number)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 70)
+                    }
+                    HStack {
+                        Text("Durée max (min, vide = aucune)")
+                        Spacer()
+                        TextField("ex. 60", text: $maxMinutes)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 90)
+                    }
+                }
+                Section {
+                    Picker("Template de préparation", selection: $templateKey) {
+                        Text("Template basique").tag("basic")
+                        ForEach(Array(subjectTemplates.enumerated()), id: \.offset) { i, t in
+                            Text(t.name).tag("subj-\(i)")
+                        }
+                    }
+                    .onChange(of: templateKey) { _, key in applyTemplate(key) }
+                    Text("Chaque étape devient une tâche datée, liée à une action du chapitre et à une méthode — tout est modifiable avant création.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Plan de préparation") {
+                    ExamPlanRowsEditor(store: store, rows: $rows,
+                                       defaultDate: ExamPlanSheet.fmtDate(examDate))
+                }
+                if let error { Section { Text(error).font(.caption).foregroundStyle(AppTheme.uiDanger) } }
+                if !createdNote.isEmpty {
+                    Section { Text(createdNote).font(.caption).foregroundStyle(AppTheme.uiAccent) }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(store.theme.backgroundView())
+            .navigationTitle("Nouvelle évaluation")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(createdNote.isEmpty ? "Annuler" : "Fermer") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(busy ? "Création…" : "Créer l'évaluation") { Task { await create() } }
+                        .disabled(busy)
+                }
+            }
+        }
+        .frostedSheet()
+        .task { await loadTemplates() }
+        .onAppear(perform: seed)
+        .onChange(of: subjectId) { _, _ in
+            if chapterId > 0 && !chapters.contains(where: { J.int($0, "lesson_id") == chapterId }) {
+                chapterId = 0
+            }
+            reloadSubjectTemplates()
+            templateKey = "basic"
+            applyTemplate("basic")
+            autoTitle()
+        }
+        .onChange(of: chapterId) { _, _ in autoTitle() }
+        .onChange(of: examDate) { _, newDate in
+            // Dates non retouchées = décalées avec l'évaluation (comme le web).
+            let cal = Calendar.current
+            for i in rows.indices where rows[i].offset != nil && !rows[i].touched {
+                if let d = cal.date(byAdding: .day, value: rows[i].offset ?? 0, to: newDate) {
+                    rows[i].date = ExamPlanSheet.fmtDate(d)
+                }
+            }
+        }
+    }
+
+    private func seed() {
+        if let p = presetSubject { subjectId = J.int(p, "subject_id") }
+        if let c = presetChapter { chapterId = J.int(c, "lesson_id") }
+        autoTitle()
+        if rows.isEmpty { applyTemplate("basic") }
+    }
+
+    private func autoTitle() {
+        guard !titleTouched else { return }
+        let chName = selectedChapter.map { J.str($0, "lesson_name") } ?? ""
+        let subName = selectedSubject.map { J.str($0, "subject_name") } ?? ""
+        let what = !chName.isEmpty ? chName : (!subName.isEmpty ? subName : "générale")
+        title = "Évaluation — \(what)"
+    }
+
+    // MARK: - Templates
+
+    private func loadTemplates() async {
+        // Template basique = workspace_prefs « exam_template_basic ».
+        if let prefs = try? await store.api.workspacePrefs(),
+           let value = J.dict(prefs[Self.basicKey])?["value"] {
+            let arr = value as? [[String: Any]] ?? []
+            basicItems = arr.compactMap { d in
+                let t = J.str(d, "title")
+                guard !t.isEmpty else { return nil }
+                return TemplateItem(title: t, desc: J.str(d, "desc"),
+                                    offset: J.int(d, "offset"), action: J.str(d, "action"),
+                                    method: J.str(d, "method"))
+            }
+        }
+        if basicItems.isEmpty { basicItems = Self.defaultItems }
+        reloadSubjectTemplates()
+        applyTemplate(templateKey)
+    }
+
+    private func reloadSubjectTemplates() {
+        subjectTemplates = Self.parseSubjectTemplates(selectedSubject)
+        // La clé « subj-i » peut pointer sur un index décalé après rechargement.
+        if case .some = templateKey.range(of: "subj-"),
+           let idx = Int(templateKey.dropFirst(5)), idx >= subjectTemplates.count {
+            templateKey = "basic"
+        }
+    }
+
+    /// subjects.exam_templates : JSON [{name, items:[{title,desc,offset,action,method}]}]
+    static func parseSubjectTemplates(_ subject: [String: Any]?) -> [SubjectTemplate] {
+        guard let subject else { return [] }
+        var raw: Any? = subject["exam_templates"]
+        if let s = raw as? String, !s.isEmpty,
+           let data = s.data(using: .utf8) {
+            raw = try? JSONSerialization.jsonObject(with: data)
+        }
+        guard let arr = raw as? [[String: Any]] else { return [] }
+        return arr.compactMap { t in
+            let name = J.str(t, "name")
+            let items = J.array(t["items"]).compactMap { it -> TemplateItem? in
+                let title = J.str(it, "title")
+                guard !title.isEmpty else { return nil }
+                return TemplateItem(title: title, desc: J.str(it, "desc"),
+                                    offset: J.int(it, "offset"), action: J.str(it, "action"),
+                                    method: J.str(it, "method"))
+            }
+            return items.isEmpty ? nil : SubjectTemplate(name: name.isEmpty ? "Template" : name, items: items)
+        }
+    }
+
+    private func applyTemplate(_ key: String) {
+        let items: [TemplateItem]
+        if key == "basic" {
+            items = basicItems.isEmpty ? Self.defaultItems : basicItems
+        } else if key.hasPrefix("subj-"),
+                  let idx = Int(key.dropFirst(5)), idx < subjectTemplates.count {
+            items = subjectTemplates[idx].items
+        } else {
+            items = []
+        }
+        let cal = Calendar.current
+        rows = items.map { it in
+            let d = cal.date(byAdding: .day, value: it.offset, to: examDate) ?? examDate
+            return ExamPlanRow(
+                title: it.title, date: ExamPlanSheet.fmtDate(d), desc: it.desc,
+                action: it.action, method: it.method,
+                offset: it.offset, touched: false
+            )
+        }
+    }
+
+    // MARK: - Création
+
+    private func create() async {
+        busy = true
+        error = nil
+        createdNote = ""
+        defer { busy = false }
+        let finalTitle = title.trimmingCharacters(in: .whitespaces)
+        guard !finalTitle.isEmpty else { error = "Titre requis"; return }
+        let dateISO = ExamPlanSheet.fmtDate(examDate)
+        do {
+            // 1. Événement daté portant la config d'évaluation.
+            var evalConfig: [String: Any] = ["notation": max(1, notation)]
+            if let mins = Int(maxMinutes), mins > 0 { evalConfig["max_minutes"] = mins }
+            let ad: [String: Any] = ["evaluation": evalConfig]
+            guard let adData = try? JSONSerialization.data(withJSONObject: ad),
+                  let adStr = String(data: adData, encoding: .utf8) else { throw APIClient.APIError.workerError("Config invalide") }
+            var fields: [String: Any] = [
+                "title": finalTitle,
+                "remind": 1,
+                "chapter_id": chapterId > 0 ? chapterId : NSNull(),
+                "subject_id": subjectId > 0 ? subjectId : NSNull(),
+                "linked_action": "eval",
+                "additional_data": adStr,
+            ]
+            if let d = ExamPlanSheet.parseDate(dateISO) {
+                let remind = Calendar.current.date(bySettingHour: 8, minute: 0, second: 0, of: d) ?? d
+                fields["remind_date"] = ISO8601DateFormatter().string(from: remind)
+            } else {
+                fields["remind_date"] = ""
+            }
+            try await store.createTask(table: "events", fields: fields)
+
+            // 2. Chapitre : date de test + statut en attente d'évaluation.
+            if chapterId > 0 {
+                try? await store.updateChapter(lessonId: chapterId, fields: [
+                    "tests_date": dateISO, "awaiting_evaluation": 1,
+                ])
+            }
+
+            // 3. Tâches de préparation (mêmes champs que createExamPlanTasks web).
+            var made = 0
+            for it in rows where !it.title.trimmingCharacters(in: .whitespaces).isEmpty {
+                var tf: [String: Any] = [
+                    "title": it.title,
+                    "text_body": it.desc,
+                    "remind": 1,
+                    "frequency": "",
+                    "linked_action": it.action.isEmpty ? NSNull() : it.action,
+                    "methods_id": it.method.isEmpty ? NSNull() : (Int(it.method) ?? NSNull()),
+                    "chapter_id": chapterId > 0 ? chapterId : NSNull(),
+                    "subject_id": subjectId > 0 ? subjectId : NSNull(),
+                    "additional_data": examPlanData(lessonId: chapterId, examDate: dateISO),
+                ]
+                if let d = ExamPlanSheet.parseDate(it.date) {
+                    let iso = ISO8601DateFormatter()
+                    iso.formatOptions = [.withInternetDateTime]
+                    tf["remind_date"] = iso.string(from: Calendar.current.date(bySettingHour: 17, minute: 0, second: 0, of: d) ?? d)
+                } else {
+                    tf["remind_date"] = ""
+                }
+                try await store.createTask(table: "tasks", fields: tf)
+                made += 1
+            }
+            createdNote = made > 0
+                ? "Évaluation créée — \(made) tâche(s) de préparation"
+                : "Évaluation créée"
+            await store.loadAll()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func examPlanData(lessonId: Int, examDate: String) -> String {
+        let obj: [String: Any] = ["exam_plan": lessonId > 0 ? lessonId : NSNull(),
+                                  "exam_date": examDate,
+                                  "reminder_mode": "day_before"]
+        guard let d = try? JSONSerialization.data(withJSONObject: obj),
+              let s = String(data: d, encoding: .utf8) else { return "{}" }
+        return s
+    }
+}
+
+// MARK: - Templates d'évaluation par matière (subjects.exam_templates)
+
+struct SubjectExamTemplatesSheet: View {
+    @ObservedObject var store: WorkspaceStore
+    let subject: [String: Any]
+    @Environment(\.dismiss) private var dismiss
+
+    struct Item: Identifiable {
+        let id = UUID()
+        var title: String
+        var desc: String
+        var offset: Int
+        var action: String
+        var method: String
+    }
+    struct Template: Identifiable {
+        let id = UUID()
+        var name: String
+        var items: [Item]
+    }
+
+    @State private var templates: [Template] = []
+    @State private var editing: Template?
+    @State private var newName = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    private var methods: [(id: Int, name: String)] { store.methodOptions() }
+    private var subjectId: Int { J.int(subject, "subject_id") }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Templates de préparation proposés à la création d'une évaluation pour cette matière. Le « Template basique » des réglages reste toujours disponible.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Templates") {
+                    ForEach($templates) { $t in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(t.name).font(.subheadline.weight(.semibold))
+                            Text("\(t.items.count) étape(s)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { editing = $t.wrappedValue }
+                    }
+                    .onDelete { templates.remove(atOffsets: $0) }
+                    HStack {
+                        TextField("Nom du template", text: $newName)
+                        Button("Ajouter") {
+                            let n = newName.trimmingCharacters(in: .whitespaces)
+                            guard !n.isEmpty else { return }
+                            templates.append(Template(name: n, items: []))
+                            newName = ""
+                        }
+                        .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+                if let error { Section { Text(error).font(.caption).foregroundStyle(AppTheme.uiDanger) } }
+            }
+            .scrollContentBackground(.hidden)
+            .background(store.theme.backgroundView())
+            .navigationTitle("Templates d'évaluation")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(busy ? "Enregistrement…" : "Enregistrer") { Task { await save() } }
+                        .disabled(busy)
+                }
+            }
+        }
+        .frostedSheet()
+        .onAppear(perform: load)
+        .sheet(item: $editing) { t in
+            TemplateItemsEditor(store: store, template: t) { updated in
+                if let i = templates.firstIndex(where: { $0.id == updated.id }) {
+                    templates[i] = updated
+                }
+            }
+        }
+    }
+
+    private func load() {
+        templates = EvaluationSheet.parseSubjectTemplates(subject).map {
+            Template(name: $0.name, items: $0.items.map {
+                Item(title: $0.title, desc: $0.desc, offset: $0.offset,
+                     action: $0.action, method: $0.method)
+            })
+        }
+    }
+
+    private func save() async {
+        busy = true
+        error = nil
+        defer { busy = false }
+        let json: [[String: Any]] = templates.map { t in
+            [
+                "name": t.name,
+                "items": t.items.map {
+                    ["title": $0.title, "desc": $0.desc, "offset": $0.offset,
+                     "action": $0.action, "method": $0.method] as [String: Any]
+                },
+            ]
+        }
+        do {
+            let data = try JSONSerialization.data(withJSONObject: json)
+            let str = String(data: data, encoding: .utf8) ?? "[]"
+            try await store.updateSubject(subjectId: subjectId, fields: ["exam_templates": str])
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Édition des étapes d'un template de matière — offset en jours vs éval.
+private struct TemplateItemsEditor: View {
+    @ObservedObject var store: WorkspaceStore
+    @State var template: SubjectExamTemplatesSheet.Template
+    let onSave: (SubjectExamTemplatesSheet.Template) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+
+    init(store: WorkspaceStore, template: SubjectExamTemplatesSheet.Template,
+         onSave: @escaping (SubjectExamTemplatesSheet.Template) -> Void) {
+        self.store = store
+        _template = State(initialValue: template)
+        self.onSave = onSave
+        _name = State(initialValue: template.name)
+    }
+
+    private var methods: [(id: Int, name: String)] { store.methodOptions() }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    TextField("Nom du template", text: $name)
+                }
+                Section("Étapes") {
+                    ForEach($template.items) { $item in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                TextField("Titre de l'étape", text: $item.title)
+                                Stepper(value: $item.offset, in: -60...60) {
+                                    Text("J\(item.offset >= 0 ? "+" : "")\(item.offset)")
+                                        .font(.caption.monospacedDigit())
+                                        .frame(minWidth: 44)
+                                }
+                                .labelsHidden()
+                            }
+                            TextField("Détails pour la tâche (optionnel)", text: $item.desc, axis: .vertical)
+                                .lineLimit(2...4)
+                            HStack {
+                                Picker("Action", selection: $item.action) {
+                                    Text("Action —").tag("")
+                                    ForEach(examLinkedActions, id: \.value) { a in
+                                        Text(a.label).tag(a.value)
+                                    }
+                                }
+                                Picker("Méthode", selection: $item.method) {
+                                    Text("Méthode —").tag("")
+                                    ForEach(methods, id: \.id) { m in
+                                        Text(m.name.isEmpty ? "#\(m.id)" : m.name).tag(String(m.id))
+                                    }
+                                }
+                            }
+                            .font(.caption)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .onDelete { template.items.remove(atOffsets: $0) }
+                    Button("＋ Ajouter une étape") {
+                        template.items.append(SubjectExamTemplatesSheet.Item(
+                            title: "", desc: "", offset: -1, action: "", method: ""))
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(store.theme.backgroundView())
+            .navigationTitle("Modifier le template")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("OK") {
+                        template.name = name.trimmingCharacters(in: .whitespaces)
+                        onSave(template)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .frostedSheet()
     }
 }
 
@@ -1941,10 +2577,11 @@ struct FlowRow: Layout {
 /// Config before launching a mock exam: notation /x + max minutes.
 struct TestSetupSheet: View {
     let quizCount: Int
-    let onStart: (Double, Int?) -> Void
+    let onStart: (Double, Int?, Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var notation: Double = 20
     @State private var minutesText = ""
+    @State private var keyboardInput = true
 
     var body: some View {
         NavigationStack {
@@ -1956,6 +2593,9 @@ struct TestSetupSheet: View {
                             value: $notation, in: 1...100, step: 0.5)
                     TextField("Durée max (minutes, vide = aucune)", text: $minutesText)
                         .keyboardType(.numberPad)
+                    Toggle("Questions à saisie clavier", isOn: $keyboardInput)
+                } footer: {
+                    Text("Sans saisie clavier, seules les activités à correction instantanée sont servies (réponses, indices et justifications pré-calculés — aucune latence).")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -1967,7 +2607,7 @@ struct TestSetupSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Lancer le test") {
                         let mins = Int(minutesText).map { max(1, min(600, $0)) }
-                        onStart(notation, mins)
+                        onStart(notation, mins, keyboardInput)
                         dismiss()
                     }
                 }

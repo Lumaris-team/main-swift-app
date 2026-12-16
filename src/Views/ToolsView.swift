@@ -30,7 +30,7 @@ struct ToolsView: View {
 
 // MARK: - Calculatrice
 
-private struct CalculatorPane: View {
+struct CalculatorPane: View {
     @ObservedObject var store: WorkspaceStore
     @State private var expression = ""
     @State private var history: [[String: Any]] = []
@@ -170,7 +170,7 @@ private struct CalculatorPane: View {
 
 // MARK: - Convertisseur
 
-private struct ConverterPane: View {
+struct ConverterPane: View {
     @ObservedObject var store: WorkspaceStore
     @State private var type = "length"
     @State private var from = "meter"

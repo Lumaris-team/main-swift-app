@@ -44,6 +44,9 @@ struct WorkspaceTabs: View {
                 .font(store.theme.font)
                 .task {
                     await store.loadAll()
+                    // Login ED de fond si la préférence est active et des
+                    // identifiants sont enregistrés — throttlé dans le keeper.
+                    EDSessionKeeper.shared.maybeLogin(api: store.api)
                     // Force a fresh widget snapshot on every app launch.
                     Task { await WidgetSync.refresh(store: store, force: true) }
                     // Listes de fichiers → dossier Lumaris dans l'app Fichiers

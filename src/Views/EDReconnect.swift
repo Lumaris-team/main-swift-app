@@ -68,6 +68,10 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     private var qcmContinuation: CheckedContinuation<Int, Never>?
     private let api: APIClient
     var onDone: (() -> Void)?
+    /// Mode silencieux (EDSessionKeeper) : identifiants lus du Keychain,
+    /// aucun prompt — le QCM 2FA n'est tenté que si la réponse est déjà
+    /// mémorisée, sinon le flow échoue proprement.
+    var silent = false
     /// onDone ne doit partir qu'une fois : après succès sans prompt
     /// d'identifiants, après la réponse au consentement, ou à la fermeture
     /// de la sheet une fois le flow terminé.
@@ -111,6 +115,17 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         run { await self.fullFlow(user: u, pass: p) }
     }
 
+    /// Login de fond pour EDSessionKeeper : identifiants Keychain, même flow
+    /// complet, zéro UI. Sans réponse 2FA mémorisée → échec silencieux.
+    func startSilent() {
+        guard let rawUser = Keychain.read("ed_username"),
+              let pass = Keychain.read("ed_password") else { return }
+        let user = rawUser.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty, !pass.isEmpty else { return }
+        silent = true
+        run { await self.fullFlow(user: user, pass: pass) }
+    }
+
     private func run(_ work: @escaping () async throws -> Void) {
         phase = .running; error = nil; status = ""
         Task {
@@ -122,6 +137,9 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         phase = .failed
         error = message
         status = ""
+        // Mode silencieux : prévenir le keeper (onDone = reset + éventuel
+        // fallback sheet côté vue) — sinon `running` resterait bloqué.
+        if silent { complete() }
     }
 
     // ---------- ED HTTP helpers (native URLSession, residential IP) ----------
@@ -480,6 +498,10 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                 if let known = QCMMemory.answerIndex(for: question, in: props) {
                     sel = props[known]
                     status = "Réponse 2FA connue — validation…"
+                } else if silent {
+                    // Login de fond : pas d'écran pour répondre — on échoue,
+                    // la reconnexion manuelle prendra le relais.
+                    throw APIClient.APIError.workerError("Vérification 2FA demandée sans réponse mémorisée — reconnexion manuelle requise")
                 } else {
                     qcmQuestion = question
                     qcmOptions = props
@@ -607,7 +629,9 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             // part après accept/decline (ou à la fermeture de la sheet) —
             // sinon la sheet se fermerait avant que l'utilisateur puisse
             // répondre et le consentement ne serait jamais vu.
-            if Keychain.read("ed_username") == user, Keychain.read("ed_password") == pass {
+            // En mode silencieux les identifiants viennent du Keychain :
+            // le prompt de consentement est sauté par construction.
+            if silent || (Keychain.read("ed_username") == user && Keychain.read("ed_password") == pass) {
                 credentialPrompt = false
             } else {
                 pendingCreds = (user, pass)
