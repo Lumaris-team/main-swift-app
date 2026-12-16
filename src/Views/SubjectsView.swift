@@ -321,9 +321,6 @@ struct SubjectDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             // En-tête matière
             VStack(alignment: .leading, spacing: 8) {
-                Text("MATIÈRE / ESPACE DE TRAVAIL")
-                    .font(.system(size: 10, weight: .heavy)).tracking(1.2)
-                    .foregroundStyle(AppTheme.uiAccent)
                 Text(J.str(subject, "subject_name")).font(.title2.weight(.bold))
                 HStack(spacing: 6) {
                     Text("\(chapters.count) chapitre\(chapters.count > 1 ? "s" : "")")
