@@ -62,39 +62,35 @@ struct SubjectsView: View {
             .background(store.theme.backgroundView())
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    let tpls = store.templatesOfKind("subject")
-                    if tpls.isEmpty {
-                        Button { newSubjectTemplate = nil; newSubject = true } label: {
-                            Image(systemName: "plus")
-                                .font(.title3.weight(.semibold))
-                                .frame(width: 36, height: 36)
-                                .glassCircleButton()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Ajouter une matière")
-                    } else {
-                        Menu {
+                    NavActions(accent: store.theme.accent) {
+                        let tpls = store.templatesOfKind("subject")
+                        if tpls.isEmpty {
                             Button { newSubjectTemplate = nil; newSubject = true } label: {
-                                Label("Nouvelle matière", systemImage: "plus")
+                                NavActionLabel(icon: "plus", accent: store.theme.accent)
                             }
-                            Divider()
-                            ForEach(tpls, id: \.self.templateRowId) { t in
-                                Button(J.str(t, "name")) {
-                                    newSubjectTemplate = templatePayloadDict(t)
-                                    newSubject = true
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Ajouter une matière")
+                        } else {
+                            Menu {
+                                Button { newSubjectTemplate = nil; newSubject = true } label: {
+                                    Label("Nouvelle matière", systemImage: "plus")
                                 }
-                            }
-                            Divider()
-                            ForEach(tpls, id: \.self.templateRowId) { t in
-                                Button(J.str(t, "name"), role: .destructive) {
-                                    Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
+                                Divider()
+                                ForEach(tpls, id: \.self.templateRowId) { t in
+                                    Button(J.str(t, "name")) {
+                                        newSubjectTemplate = templatePayloadDict(t)
+                                        newSubject = true
+                                    }
                                 }
+                                Divider()
+                                ForEach(tpls, id: \.self.templateRowId) { t in
+                                    Button(J.str(t, "name"), role: .destructive) {
+                                        Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
+                                    }
+                                }
+                            } label: {
+                                NavActionLabel(icon: "plus", accent: store.theme.accent)
                             }
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.title3.weight(.semibold))
-                                .frame(width: 36, height: 36)
-                                .glassCircleButton()
                         }
                     }
                 }

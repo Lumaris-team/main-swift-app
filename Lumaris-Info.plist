@@ -19,6 +19,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.danielersen.lumaris.bgrefresh</string>
+		<string>com.danielersen.lumaris.edrefresh</string>
 	</array>
 </dict>
 </plist>

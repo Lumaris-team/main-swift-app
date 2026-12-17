@@ -16,8 +16,6 @@ struct TimetableView: View {
     @State private var staleAt: String?
     @State private var userItems: [String: [[String: Any]]] = [:]
     @State private var showSlotEditor = false
-    @State private var editorPreset: (start: String, end: String)? = nil
-    @State private var detailItem: TTDetailItem? = nil
     @State private var showWakeUps = false
     /// One-shot : après une reconnexion réussie, un load() encore en vol
     /// peut renvoyer ed_session_cold (requête partie avant l'import de
@@ -26,6 +24,9 @@ struct TimetableView: View {
     /// true quand un login ED silencieux a été lancé depuis cette vue —
     /// la sheet de reconnexion ne s'ouvrira que si ce login échoue.
     @State private var expectingSilentLogin = false
+    /// Pull-to-refresh en cours : overlay « connexion ED » pendant le
+    /// login natif complet (plusieurs requêtes ED + envoi session/full).
+    @State private var edRefreshing = false
 
     private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
     private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
@@ -62,11 +63,10 @@ struct TimetableView: View {
 
     // MARK: - Items utilisateur (tâches/événements) sur la grille
 
-    /// Une ligne de la liste du jour : cours ED, item planifié ou créneau libre.
+    /// Une ligne de la liste du jour : cours ED ou item planifié.
     private enum TTKind {
         case course([String: Any])
         case item(table: String, row: [String: Any], dayKey: String, done: Bool)
-        case free(startMin: Int, endMin: Int)
     }
     private struct TTEntry: Identifiable {
         let id: String
@@ -76,53 +76,17 @@ struct TimetableView: View {
 
     private var dayEntries: [TTEntry] {
         let dayKey = Self.dayKey(selectedDate)
-        let items = itemsOn(dayKey)
-        var timedItems: [(TTEntry, Int)] = []
+        var timed: [TTEntry] = []
         var untimed: [TTEntry] = []
-        for it in items {
-            let sp = Self.slotParts(J.str(it.row, "slot"))
-            if let s = sp.startMin {
-                timedItems.append((TTEntry(id: "i-\(it.table)-\(J.int(it.row, "task_id"))", kind: .item(table: it.table, row: it.row, dayKey: dayKey, done: it.done), sortMin: s), s))
-            } else {
-                untimed.append(TTEntry(id: "i-\(it.table)-\(J.int(it.row, "task_id"))", kind: .item(table: it.table, row: it.row, dayKey: dayKey, done: it.done), sortMin: 9999))
-            }
+        for it in itemsOn(dayKey) {
+            let entry = TTEntry(id: "i-\(it.table)-\(J.int(it.row, "task_id"))", kind: .item(table: it.table, row: it.row, dayKey: dayKey, done: it.done),
+                                sortMin: Self.slotParts(J.str(it.row, "slot")).startMin ?? 9999)
+            if Self.slotParts(J.str(it.row, "slot")).startMin != nil { timed.append(entry) } else { untimed.append(entry) }
         }
-        // Intervalles occupés = cours non annulés + items à créneau précis.
-        var busy: [(Int, Int)] = []
-        for c in courses where !J.bool(c, "isAnnule") {
-            let startStr = J.str(c, "horaireDebut").isEmpty ? J.str(c, "start") : J.str(c, "horaireDebut")
-            let endStr = J.str(c, "horaireFin").isEmpty ? J.str(c, "end") : J.str(c, "horaireFin")
-            if let s = Self.hmToMin(startStr) {
-                busy.append((s, Self.hmToMin(endStr) ?? s + 55))
-            }
-        }
-        for (entry, s) in timedItems {
-            if case .item(_, let row, _, _) = entry.kind {
-                let sp = Self.slotParts(J.str(row, "slot"))
-                busy.append((s, sp.endMin ?? s + 60))
-            }
-        }
-        busy.sort { $0.0 < $1.0 }
-        var merged: [(Int, Int)] = []
-        for (s, e) in busy {
-            if let last = merged.last, s <= last.1 { merged[merged.count - 1].1 = max(last.1, e) }
-            else { merged.append((s, e)) }
-        }
-        // Créneaux libres 08:00–19:00, >= 45 min.
-        var free: [(Int, Int)] = []
-        var cursor = 8 * 60
-        for (s, e) in merged {
-            let gs = max(cursor, 8 * 60), ge = min(s, 19 * 60)
-            if ge - gs >= 45 { free.append((gs, ge)) }
-            cursor = max(cursor, e)
-        }
-        if 19 * 60 - max(cursor, 8 * 60) >= 45 { free.append((max(cursor, 8 * 60), 19 * 60)) }
-
         var entries: [TTEntry] = courses.map { c in
             TTEntry(id: "c-\(J.int(c, "id"))", kind: .course(c), sortMin: Self.hmToMin(J.str(c, "horaireDebut")) ?? 9999)
         }
-        entries += timedItems.map { $0.0 }
-        entries += free.map { TTEntry(id: "f-\($0.0)", kind: .free(startMin: $0.0, endMin: $0.1), sortMin: $0.0) }
+        entries += timed
         entries += untimed
         return entries.sorted { $0.sortMin < $1.sortMin }
     }
@@ -185,17 +149,8 @@ struct TimetableView: View {
         switch entry.kind {
         case .course(let c):
             CourseCard(course: c, accent: store.theme.accent)
-        case .item(let table, let row, let dayKey, let done):
-            TTItemCard(table: table, row: row, dayKey: dayKey, done: done, accent: store.theme.accent) {
-                Task { await toggleItem(DayItem(table: table, row: row, done: done), dayKey: dayKey) }
-            } onOpen: {
-                detailItem = TTDetailItem(table: table, row: row)
-            }
-        case .free(let s, let e):
-            FreeSlotRow(startMin: s, endMin: e, accent: store.theme.accent) {
-                editorPreset = (String(format: "%02d:%02d", s / 60, s % 60), String(format: "%02d:%02d", e / 60, e % 60))
-                showSlotEditor = true
-            }
+        case .item(let table, let row, _, let done):
+            TTItemRow(table: table, row: row, done: done, accent: store.theme.accent)
         }
     }
 
@@ -285,32 +240,27 @@ struct TimetableView: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 10) {
+                    NavActions(accent: store.theme.accent) {
                         Button {
                             showWakeUps = true
                         } label: {
-                            Image(systemName: "alarm")
-                                .font(.title3.weight(.semibold))
-                                .frame(width: 36, height: 36)
-                                .glassCircleButton()
+                            NavActionLabel(icon: "alarm", accent: store.theme.accent)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Réveils")
                         Button {
-                            editorPreset = nil
                             showSlotEditor = true
                         } label: {
-                            Image(systemName: "plus")
-                                .font(.title3.weight(.semibold))
-                                .frame(width: 36, height: 36)
-                                .glassCircleButton()
+                            NavActionLabel(icon: "plus", accent: store.theme.accent)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Ajouter une tâche ou un événement")
                     }
                 }
             }
-            .refreshable { await load(); await loadItems() }
+            .refreshable { await refreshAll() }
+            .aiLoading(edRefreshing, title: "ÉcoleDirecte",
+                       status: "Connexion et récupération des données…")
             .task { if data == nil { await load() }; await loadItems() }
             // Login ED silencieux réussi (keeper ou ailleurs) → recharger :
             // la session worker est chaude, les miroirs D1 ont été remplis.
@@ -328,14 +278,7 @@ struct TimetableView: View {
                 }
             }
             .sheet(isPresented: $showSlotEditor) {
-                SlotEditorView(store: store, day: selectedDate, preset: editorPreset) {
-                    editorPreset = nil
-                    Task { await loadItems() }
-                }
-            }
-            .sheet(item: $detailItem) { item in
-                TaskDetailView(store: store, table: item.table, row: item.row) {
-                    detailItem = nil
+                SlotEditorView(store: store, day: selectedDate, preset: nil) {
                     Task { await loadItems() }
                 }
             }
@@ -362,6 +305,23 @@ struct TimetableView: View {
                     }
             }
         }
+    }
+
+    /// Pull-to-refresh : refait d'abord le login ED COMPLET sur l'appareil
+    /// (GTK → login.awp → QCM mémorisé → payloads → session/full) — les
+    /// endpoints worker ne servent que des miroirs potentiellement vieux,
+    /// ED bloque leur egress. Sans identifiants enregistrés, load() ouvre
+    /// la sheet de reconnexion comme avant.
+    private func refreshAll() async {
+        edRefreshing = true
+        defer { edRefreshing = false }
+        let ok = await EDSessionKeeper.shared.refreshNow(api: store.api)
+        // Login frais : le load() qui suit ne doit pas rouvrir la sheet si
+        // la session semble encore froide depuis un autre point de présence.
+        if ok { suppressReconnectPrompt = true }
+        await load()
+        await loadItems()
+        if ok { Task { await WidgetSync.refresh(store: store, force: true) } }
     }
 
     private func load() async {
@@ -691,11 +651,6 @@ struct TimetableView: View {
         } catch { /* snapshot précédent conservé */ }
     }
 
-    private func toggleItem(_ it: DayItem, dayKey: String) async {
-        await store.toggleDone(table: it.table, taskId: J.int(it.row, "task_id"), date: it.table.contains("repeat") ? dayKey : nil)
-        await loadItems()
-    }
-
     private func answerQCM(_ choice: Int) async {
         do {
             _ = try await store.api.edPost("qcm", ["choice": choice])
@@ -747,79 +702,38 @@ private extension Dictionary where Key == String, Value == Any {
     var courseId: Int { J.int(self, "id") }
 }
 
-private struct TTDetailItem: Identifiable {
+/// Item utilisateur (tâche/événement) affiché dans la journée — lecture
+/// seule : le planning ne permet ni de cocher ni d'éditer, un item
+/// complété se signale par une coche + texte barré estompé.
+private struct TTItemRow: View {
     let table: String
     let row: [String: Any]
-    var id: String { "\(table)-\(J.int(row, "task_id"))" }
-}
-
-/// Item utilisateur (tâche/événement) affiché dans la journée.
-private struct TTItemCard: View {
-    let table: String
-    let row: [String: Any]
-    let dayKey: String
     let done: Bool
     let accent: Color
-    let onToggle: () -> Void
-    let onOpen: () -> Void
 
     private var isEvent: Bool { table.contains("event") }
-    private var isRepeat: Bool { table.contains("repeat") }
     private var slot: TimetableView.SlotInfo { TimetableView.slotParts(J.str(row, "slot")) }
 
     var body: some View {
-        Button(action: onOpen) {
-            HStack(alignment: .top, spacing: 10) {
-                Button(action: onToggle) {
-                    Image(systemName: done ? "checkmark.square.fill" : "square")
-                        .foregroundStyle(done ? accent : .secondary)
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: done ? "checkmark.circle.fill" : (isEvent ? "calendar" : "checklist"))
+                .font(.body)
+                .foregroundStyle(done ? accent : .secondary)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 2) {
+                if !slot.label.isEmpty {
+                    Text(slot.label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        if !slot.label.isEmpty {
-                            Text(slot.label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                        }
-                        Text(isRepeat ? (isEvent ? "Récurrent" : "Tâche récurrente") : (isEvent ? "Événement" : "Tâche"))
-                            .font(.caption2).foregroundStyle(.tertiary)
-                    }
-                    Text(J.str(row, "title").isEmpty ? "Sans titre" : J.str(row, "title"))
-                        .font(.subheadline.weight(.medium))
-                        .strikethrough(done)
-                }
-                Spacer()
+                Text(J.str(row, "title").isEmpty ? "Sans titre" : J.str(row, "title"))
+                    .font(.subheadline.weight(.medium))
+                    .strikethrough(done)
+                    .foregroundStyle(done ? .secondary : .primary)
             }
-            .themeCard()
-            .opacity(done ? 0.55 : 1)
+            Spacer()
         }
-        .buttonStyle(.plain)
-    }
-}
-
-/// « Créneau libre » cliquable entre deux cours.
-private struct FreeSlotRow: View {
-    let startMin: Int
-    let endMin: Int
-    let accent: Color
-    let onTap: () -> Void
-    private var label: String {
-        String(format: "%02d:%02d–%02d:%02d", startMin / 60, startMin % 60, endMin / 60, endMin % 60)
-    }
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 8) {
-                Image(systemName: "plus").font(.caption.weight(.bold))
-                Text(label).font(.caption.weight(.semibold))
-                Text("créneau libre").font(.caption2).foregroundStyle(.secondary)
-                Spacer()
-            }
-            .foregroundStyle(accent)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(accent.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(accent.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-        }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .themeCard()
+        .opacity(done ? 0.6 : 1)
     }
 }
 
