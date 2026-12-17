@@ -71,6 +71,55 @@ final class EDSessionKeeper {
         return true
     }
 
+    /// Login silencieux attendu jusqu'au résultat — utilisé par la tâche BG
+    /// EDRefresh qui doit connaître l'issue avant de tirer les données ED.
+    /// Retourne true uniquement si la session a été renouvelée avec succès.
+    func attemptSilentAwait(api: APIClient) async -> Bool {
+        guard canAttempt(minInterval: Self.coldThrottle) else { return false }
+        return await runSilent(api: api)
+    }
+
+    /// Refresh ED demandé par l'utilisateur (pull-to-refresh) : force le
+    /// login silencieux COMPLET — GTK → login.awp → QCM mémorisé → payloads
+    /// → session/full — sans throttle, pour récupérer des données fraîches
+    /// directement depuis ED (l'egress worker est bloqué, les miroirs
+    /// serveur peuvent être vieux). La préférence ed_auto_login n'est PAS
+    /// requise : c'est une action manuelle, pas un comportement de fond —
+    /// mais les identifiants enregistrés le sont (sinon il faudrait l'UI).
+    /// Retourne true si la session a été renouvelée avec succès.
+    @discardableResult
+    func refreshNow(api: APIClient) async -> Bool {
+        guard credentialsSaved, !running else { return false }
+        // Garde-fou : pas deux logins complets à moins de 60 s d'écart.
+        if let last = lastAttempt, Date().timeIntervalSince(last) < Self.coldThrottle { return false }
+        return await runSilent(api: api)
+    }
+
+    /// Corps commun : lance EDReconnectModel.startSilent et attend onDone.
+    /// L'appelant a déjà validé les préconditions (enabled/creds/throttle).
+    private func runSilent(api: APIClient) async -> Bool {
+        await withCheckedContinuation { cont in
+            running = true
+            lastAttempt = Date()
+            let model = EDReconnectModel(api: api)
+            var resumed = false
+            model.onDone = { [weak self, weak model] in
+                guard let self, !resumed else { return }
+                resumed = true
+                self.running = false
+                cont.resume(returning: model?.phase == .done)
+            }
+            model.startSilent()
+            // Garde-fou : si le flow n'a pas démarré (phase jamais .running),
+            // ne pas laisser la tâche BG suspendue indéfiniment.
+            if model.phase != .running {
+                resumed = true
+                running = false
+                cont.resume(returning: false)
+            }
+        }
+    }
+
     private func launch(api: APIClient) {
         running = true
         lastAttempt = Date()

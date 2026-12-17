@@ -70,6 +70,38 @@ struct GlassPicker: View {
     }
 }
 
+/// Barre d'actions de la toolbar — UNE SEULE capsule Liquid Glass qui
+/// regroupe les boutons d'action (« + », trier, alarme…), strictement
+/// identique sur Tâches / Matières / Planning : mêmes espacements,
+/// mêmes tailles de bouton, icônes à la couleur accent du thème
+/// (comme les onglets de la barre du bas).
+struct NavActions<Content: View>: View {
+    var accent: Color = AppTheme.uiAccent
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 2) {
+            content()
+        }
+        .padding(4)
+        .liquidGlass()
+    }
+}
+
+/// Libellé d'action dans NavActions — icône accent sur cadre fixe,
+/// pour les Button comme pour les Menu de la barre d'actions.
+struct NavActionLabel: View {
+    let icon: String
+    var accent: Color = AppTheme.uiAccent
+
+    var body: some View {
+        Image(systemName: icon)
+            .font(.title3.weight(.semibold))
+            .frame(width: 36, height: 36)
+            .foregroundStyle(accent)
+    }
+}
+
 /// Champ de recherche compact pour la barre de navigation — toujours
 /// placé à droite du bouton "+" (ToolbarItemGroup .topBarTrailing),
 /// comme la recherche à côté des onglets sur le web.

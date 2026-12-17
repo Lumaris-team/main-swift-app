@@ -363,7 +363,7 @@ struct TasksView: View {
             .background { store.theme.backgroundView() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 10) {
+                    NavActions(accent: store.theme.accent) {
                         sortFilterMenu
                         let tpls = store.templatesOfKind("task")
                         Menu {
@@ -389,15 +389,19 @@ struct TasksView: View {
                                 }
                             }
                         } label: {
-                            Image(systemName: "plus")
-                                .font(.title3.weight(.semibold))
-                                .frame(width: 36, height: 36)
-                                .glassCircleButton()
+                            NavActionLabel(icon: "plus", accent: store.theme.accent)
                         }
                     }
                 }
             }
-            .refreshable { await store.loadAll() }
+            .refreshable {
+                // Login ED complet d'abord (données fraîches depuis ED via
+                // l'appareil) puis rechargement — les tâches synchronisées
+                // depuis ED (devoirs…) et les widgets en profitent.
+                let ok = await EDSessionKeeper.shared.refreshNow(api: store.api)
+                await store.loadAll()
+                if ok { await WidgetSync.refresh(store: store, force: true) }
+            }
             .sheet(item: Binding(
                 get: { selected.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) } },
                 set: { if $0 == nil { selected = nil } }
@@ -456,10 +460,7 @@ struct TasksView: View {
                 }
             }
         } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .font(.title3.weight(.semibold))
-                .frame(width: 36, height: 36)
-                .glassCircleButton()
+            NavActionLabel(icon: "arrow.up.arrow.down", accent: store.theme.accent)
         }
         .onChange(of: sortBy) { _, new in
             if let d = sortDefaultDir[new] { sortDir = d }

@@ -322,10 +322,18 @@ struct SettingsView: View {
                 Text("Nécessite des identifiants enregistrés — choisis « Enregistrer » lors de la prochaine reconnexion ÉcoleDirecte.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Picker("Fréquence de réactualisation", selection: Binding(
+                get: { EDRefresh.intervalHours },
+                set: { EDRefresh.intervalHours = $0; EDRefresh.schedule() }
+            )) {
+                ForEach(EDRefresh.options) { o in
+                    Text(o.label).tag(o.hours)
+                }
+            }
         } header: {
             Text("ÉcoleDirecte")
         } footer: {
-            Text("Reconnecte ÉcoleDirecte toute seule en arrière-plan quand la session expire — sans ouvrir d'écran et sans rien te demander, tant que la vérification 2FA a une réponse mémorisée. Sinon la reconnexion manuelle reste nécessaire.")
+            Text("Reconnecte ÉcoleDirecte toute seule en arrière-plan quand la session expire — sans ouvrir d'écran et sans rien te demander, tant que la vérification 2FA a une réponse mémorisée. Sinon la reconnexion manuelle reste nécessaire. La fréquence règle le passage planifié en arrière-plan (session + données + widgets) — iOS décide du moment exact, l'intervalle est un minimum ; au lancement et dès qu'une session froide est détectée, un essai a aussi lieu immédiatement.")
         }
     }
 

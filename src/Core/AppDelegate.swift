@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // Sync BG 1h/7h — enregistrer avant la fin du lancement.
         LocalSync.register()
         LocalSync.schedule()
+        // Refresh ED planifié — intervalle choisi dans Réglages.
+        EDRefresh.register()
+        EDRefresh.schedule()
         return true
     }
 
