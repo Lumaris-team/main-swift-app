@@ -373,6 +373,8 @@ struct TimetableView: View {
             }
             data = resp
             staleAt = nil
+            // Sonde ED en échec sans snapshot : grille vide, mais à signaler.
+            if J.bool(resp, "ed_unreachable") { error = J.str(resp, "error") }
             updateAdjacentState()
         } catch {
             // Requête avortée (refresh interrompu, vue disparue) — pas une
