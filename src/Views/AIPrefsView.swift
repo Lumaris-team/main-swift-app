@@ -5,320 +5,465 @@ import SwiftUI
 // ordonné de providers dans workspace_prefs « ai.<contexte> » :
 //   { providers: [{provider, model, use_search, halt_on_error, enabled}] }
 // Les catalogues de modèles viennent de /api/settings/ai-models?provider=…
+// (catalogue live du compte — aucune liste codée en dur).
 
-struct AIPrefsSheet: View {
-    @ObservedObject var store: WorkspaceStore
-    @Environment(\.dismiss) private var dismiss
+// MARK: Modèles
 
-    private struct PlanEntry: Identifiable {
-        let id = UUID()
-        var provider: String
-        var model: String
-        var useSearch = false
-        var haltOnError = false
-        var enabled = true
+/// Un modèle du catalogue live. Les autres champs renvoyés sont ignorés.
+struct AIModelOption: Decodable, Identifiable, Hashable {
+    let id: String
+    let label: String?
+    let cost: String?
 
-        var dict: [String: Any] {
-            ["provider": provider, "model": model,
-             "use_search": useSearch, "halt_on_error": haltOnError,
-             "enabled": enabled]
-        }
-        init(dict d: [String: Any]) {
-            provider = J.str(d, "provider")
-            model = J.str(d, "model")
-            useSearch = J.bool(d, "use_search")
-            haltOnError = J.bool(d, "halt_on_error")
-            enabled = d["enabled"] as? Bool ?? true
-        }
+    /// Libellé affiché : « Nom · coût ».
+    var title: String {
+        let name = (label?.isEmpty == false ? label : nil) ?? id
+        guard let cost, !cost.isEmpty else { return name }
+        return "\(name) · \(cost)"
     }
+}
 
-    private struct AIContext: Identifiable {
-        let key: String
-        let label: String
-        let hint: String
-        var id: String { key }
+/// Réponse de /api/settings/ai-models : `models` peut être absent en cas d'erreur.
+struct AIModelCatalog: Decodable {
+    let models: [AIModelOption]?
+}
+
+/// Une entrée du plan d'un contexte. `id` est local à l'app (non sérialisé).
+struct AIPlanEntry: Codable, Identifiable {
+    var id = UUID()
+    var provider: String
+    var model: String
+    var useSearch = false
+    var haltOnError = false
+    var enabled = true
+
+    enum CodingKeys: String, CodingKey {
+        case provider, model, enabled
+        case useSearch = "use_search"
+        case haltOnError = "halt_on_error"
     }
+}
 
-    private static let contexts: [AIContext] = [
-        AIContext(key: "lesson", label: "Création de leçon",
-                  hint: "Plans de cours, sections, édition, définitions"),
-        AIContext(key: "revision", label: "Révision",
-                  hint: "Flashcards, sessions learn, synthèses"),
-        AIContext(key: "exercise", label: "Exercices & tests",
-                  hint: "Activités, examens blancs, sessions exercice"),
-        AIContext(key: "assistant", label: "Assistant",
-                  hint: "Questions/réponses, assistant de chapitre"),
+extension AIPlanEntry {
+    /// Décodage tolérant : les drapeaux absents prennent leur valeur par défaut.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        provider = try c.decode(String.self, forKey: .provider)
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        useSearch = try c.decodeIfPresent(Bool.self, forKey: .useSearch) ?? false
+        haltOnError = try c.decodeIfPresent(Bool.self, forKey: .haltOnError) ?? false
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
+}
+
+/// Valeur stockée dans workspace_prefs « ai.<contexte> ».
+struct AIPrefsPlan: Codable {
+    var providers: [AIPlanEntry]
+}
+
+struct AIPrefsContext: Identifiable {
+    let key: String
+    let label: String
+    let hint: String
+    var id: String { key }
+}
+
+// MARK: Modèle d'état
+
+@MainActor
+@Observable
+final class AIPrefsModel {
+    static let contexts: [AIPrefsContext] = [
+        AIPrefsContext(key: "lesson", label: "Création de leçon",
+                       hint: "Plans de cours, sections, édition, définitions"),
+        AIPrefsContext(key: "revision", label: "Révision",
+                       hint: "Flashcards, sessions learn, synthèses"),
+        AIPrefsContext(key: "exercise", label: "Exercices & tests",
+                       hint: "Activités, examens blancs, sessions exercice"),
+        AIPrefsContext(key: "assistant", label: "Assistant",
+                       hint: "Questions/réponses, assistant de chapitre"),
     ]
 
-    private static let providerOrder = ["gemini", "groq", "workers"]
+    static let providerOrder = ["gemini", "groq", "workers"]
     private static let providerLabels = ["gemini": "Gemini", "groq": "Groq", "workers": "Workers AI"]
 
-    /// Défauts du site — utilisés tant qu'aucun plan n'est enregistré.
-    private static let defaultPlans: [String: [[String: Any]]] = [
-        "lesson": [
-            ["provider": "gemini", "model": "gemini-2.5-flash", "use_search": true, "halt_on_error": false, "enabled": true],
-            ["provider": "groq", "model": "llama-3.3-70b-versatile", "use_search": false, "halt_on_error": false, "enabled": true],
-            ["provider": "workers", "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fastest", "use_search": false, "halt_on_error": false, "enabled": true],
-        ],
-        "revision": [
-            ["provider": "groq", "model": "llama-3.1-8b-instant", "use_search": false, "halt_on_error": false, "enabled": true],
-            ["provider": "gemini", "model": "gemini-2.5-flash-lite", "use_search": true, "halt_on_error": false, "enabled": true],
-            ["provider": "workers", "model": "@cf/meta/llama-3.2-3b-instruct", "use_search": false, "halt_on_error": false, "enabled": true],
-        ],
-        "exercise": [
-            ["provider": "gemini", "model": "gemini-2.5-flash", "use_search": true, "halt_on_error": false, "enabled": true],
-            ["provider": "workers", "model": "@cf/qwen/qwen2.5-coder-32b-instruct", "use_search": false, "halt_on_error": false, "enabled": true],
-            ["provider": "groq", "model": "openai/gpt-oss-120b", "use_search": false, "halt_on_error": false, "enabled": true],
-        ],
-        "assistant": [
-            ["provider": "gemini", "model": "gemini-2.5-flash-lite", "use_search": true, "halt_on_error": false, "enabled": true],
-            ["provider": "groq", "model": "llama-3.3-70b-versatile", "use_search": false, "halt_on_error": false, "enabled": true],
-            ["provider": "workers", "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fastest", "use_search": false, "halt_on_error": false, "enabled": true],
-        ],
-    ]
+    private let api: APIClient
 
-    @State private var contextKey = "lesson"
-    /// Plan de travail par contexte — null = défauts non personnalisés.
-    @State private var plans: [String: [PlanEntry]] = [:]
-    @State private var savedKeys: Set<String> = []
-    /// provider → [{id,label,cost,description,quality}]
-    @State private var catalogs: [String: [[String: Any]]] = [:]
-    @State private var loading = true
-    @State private var error: String?
-    @State private var saving = false
-    @State private var notice: String?
+    /// Contexte affiché ; changer de contexte efface les messages.
+    var contextKey = "lesson" {
+        didSet { notice = nil; saveError = nil }
+    }
+    /// Plan enregistré ou modifié par contexte. Absent = défauts live.
+    private(set) var plans: [String: [AIPlanEntry]] = [:]
+    /// Contextes ayant un plan enregistré côté serveur.
+    private(set) var savedKeys: Set<String> = []
+    /// provider → modèles du catalogue live.
+    private(set) var catalogs: [String: [AIModelOption]] = [:]
+    private(set) var isLoading = true
+    private(set) var isSaving = false
+    var loadError: String?
+    var saveError: String?
+    var notice: String?
+    /// Incrémenté à chaque sauvegarde réussie (retour haptique).
+    private(set) var savedTick = 0
 
-    private var currentContext: AIContext {
+    init(api: APIClient) {
+        self.api = api
+    }
+
+    var currentContext: AIPrefsContext {
         Self.contexts.first { $0.key == contextKey } ?? Self.contexts[0]
     }
 
-    private var planBinding: Binding<[PlanEntry]> {
-        Binding(
-            get: { plans[contextKey] ?? Self.defaultPlans[contextKey, default: []].map { PlanEntry(dict: $0) } },
-            set: { plans[contextKey] = $0 }
-        )
+    var currentPlan: [AIPlanEntry] { plan(for: contextKey) }
+
+    var isCustomized: Bool { savedKeys.contains(contextKey) }
+
+    /// Providers encore absents du plan et disposant d'un catalogue.
+    var addableProviders: [String] {
+        let present = Set(currentPlan.map(\.provider))
+        return Self.providerOrder.filter { p in
+            !present.contains(p) && !(catalogs[p] ?? []).isEmpty
+        }
+    }
+
+    func providerLabel(_ provider: String) -> String {
+        Self.providerLabels[provider] ?? provider
+    }
+
+    func models(for provider: String) -> [AIModelOption] {
+        catalogs[provider] ?? []
+    }
+
+    func plan(for key: String) -> [AIPlanEntry] {
+        plans[key] ?? defaultPlan()
+    }
+
+    /// Défaut tant qu'aucun plan n'est enregistré : premier modèle du
+    /// catalogue live de chaque provider disponible pour ce compte.
+    private func defaultPlan() -> [AIPlanEntry] {
+        Self.providerOrder.compactMap { p in
+            guard let first = catalogs[p]?.first else { return nil }
+            return AIPlanEntry(provider: p, model: first.id, useSearch: p == "gemini")
+        }
+    }
+
+    // MARK: Édition (par id, donc sûre même si la liste change)
+
+    func setValue<T>(_ path: WritableKeyPath<AIPlanEntry, T>, _ value: T, for id: UUID) {
+        edit { plan in
+            guard let i = plan.firstIndex(where: { $0.id == id }) else { return }
+            plan[i][keyPath: path] = value
+        }
+    }
+
+    func move(_ id: UUID, by offset: Int) {
+        edit { plan in
+            guard let i = plan.firstIndex(where: { $0.id == id }) else { return }
+            let j = i + offset
+            guard plan.indices.contains(j) else { return }
+            plan.swapAt(i, j)
+        }
+    }
+
+    func remove(_ id: UUID) {
+        edit { plan in
+            plan.removeAll { $0.id == id }
+        }
+    }
+
+    func addProvider(_ provider: String) {
+        edit { plan in
+            guard !plan.contains(where: { $0.provider == provider }) else { return }
+            plan.append(AIPlanEntry(provider: provider,
+                                    model: catalogs[provider]?.first?.id ?? ""))
+        }
+    }
+
+    private func edit(_ mutate: (inout [AIPlanEntry]) -> Void) {
+        var plan = plan(for: contextKey)
+        mutate(&plan)
+        plans[contextKey] = plan
+        notice = nil
+        saveError = nil
+    }
+
+    // MARK: Chargement / sauvegarde
+
+    func load() async {
+        isLoading = true
+        loadError = nil
+        defer { isLoading = false }
+        do {
+            async let prefs = api.workspacePrefs()
+            await loadCatalogs()
+            let stored = try await prefs
+            for ctx in Self.contexts {
+                let value = J.dict(stored["ai.\(ctx.key)"])?["value"]
+                if let entries = Self.decodePlan(value), !entries.isEmpty {
+                    plans[ctx.key] = entries
+                    savedKeys.insert(ctx.key)
+                }
+            }
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+
+    /// Les catalogues sont chargés en parallèle ; un provider en panne
+    /// n'empêche pas les autres.
+    private func loadCatalogs() async {
+        let api = self.api
+        await withTaskGroup(of: (String, [AIModelOption]).self) { group in
+            for p in Self.providerOrder {
+                group.addTask {
+                    let models = (try? await api.aiModelCatalog(provider: p)) ?? []
+                    return (p, models)
+                }
+            }
+            for await (provider, models) in group where !models.isEmpty {
+                catalogs[provider] = models
+            }
+        }
+    }
+
+    func save() async {
+        let key = contextKey
+        let entries = plan(for: key)
+        // Refuse un modèle vide ou absent du catalogue live : il ne répondrait pas.
+        if let bad = entries.first(where: { !isAvailable($0) }) {
+            saveError = "Modèle indisponible pour \(providerLabel(bad.provider)) — choisissez-en un autre"
+            return
+        }
+        isSaving = true
+        defer { isSaving = false }
+        saveError = nil
+        notice = nil
+        do {
+            let data = try JSONEncoder().encode(AIPrefsPlan(providers: entries))
+            let value = try JSONSerialization.jsonObject(with: data)
+            try await api.workspacePrefPut(setting: "ai.\(key)", value: value)
+            savedKeys.insert(key)
+            notice = "Enregistré"
+            savedTick += 1
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+
+    func reset() async {
+        let key = contextKey
+        isSaving = true
+        defer { isSaving = false }
+        saveError = nil
+        notice = nil
+        do {
+            try await api.workspacePrefDelete(setting: "ai.\(key)")
+            plans[key] = nil
+            savedKeys.remove(key)
+            notice = "Réinitialisé aux défauts"
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+
+    private func isAvailable(_ entry: AIPlanEntry) -> Bool {
+        guard !entry.model.isEmpty else { return false }
+        guard let cat = catalogs[entry.provider], !cat.isEmpty else { return true }
+        return cat.contains { $0.id == entry.model }
+    }
+
+    private static func decodePlan(_ value: Any?) -> [AIPlanEntry]? {
+        guard let dict = J.dict(value), JSONSerialization.isValidJSONObject(dict),
+              let data = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
+        return (try? JSONDecoder().decode(AIPrefsPlan.self, from: data))?.providers
+    }
+}
+
+// MARK: - Vue
+
+struct AIPrefsSheet: View {
+    @ObservedObject var store: WorkspaceStore
+    @State private var model: AIPrefsModel
+    @Environment(\.dismiss) private var dismiss
+
+    init(store: WorkspaceStore) {
+        _store = ObservedObject(wrappedValue: store)
+        _model = State(initialValue: AIPrefsModel(api: store.api))
     }
 
     var body: some View {
         NavigationStack {
             Group {
-                if loading {
+                if model.isLoading {
                     ProgressView("Chargement des préférences…")
-                } else if let error {
-                    ContentUnavailableView("Erreur", systemImage: "exclamationmark.triangle",
-                                           description: Text(error))
+                } else if let message = model.loadError {
+                    ContentUnavailableView {
+                        Label("Préférences indisponibles", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button("Réessayer") { Task { await model.load() } }
+                            .buttonStyle(.bordered)
+                    }
                 } else {
                     planEditor
                 }
             }
             .navigationTitle("Priorités IA")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
-            .task { await load() }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("OK") { dismiss() }
+                }
+            }
+            .task { await model.load() }
         }
         .frostedSheet()
     }
 
     private var planEditor: some View {
-        ScrollView {
+        let plan = model.currentPlan
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Picker("Contexte", selection: $contextKey) {
-                    ForEach(Self.contexts) { c in Text(c.label).tag(c.key) }
+                Picker("Contexte", selection: Bindable(model).contextKey) {
+                    ForEach(AIPrefsModel.contexts) { ctx in
+                        Text(ctx.label).tag(ctx.key)
+                    }
                 }
                 .pickerStyle(.segmented)
 
-                Text(currentContext.hint).font(.caption).foregroundStyle(.secondary)
+                Text(model.currentContext.hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
-                ForEach(Array(planBinding.wrappedValue.enumerated()), id: \.element.id) { index, entry in
-                    planRow(entry, index: index)
+                ForEach(Array(plan.enumerated()), id: \.element.id) { index, entry in
+                    planRow(entry, position: index + 1, isFirst: index == 0, isLast: index == plan.count - 1)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
+                .animation(.snappy, value: plan.map(\.id))
 
-                // Providers absents du plan → boutons d'ajout.
-                let present = Set(planBinding.wrappedValue.map(\.provider))
-                let missing = Self.providerOrder.filter { !present.contains($0) }
-                if !missing.isEmpty {
-                    HStack(spacing: 8) {
-                        ForEach(missing, id: \.self) { p in
-                            Button("+ \(Self.providerLabels[p] ?? p)") {
-                                var plan = planBinding.wrappedValue
-                                let cat = catalogs[p] ?? []
-                                let firstModel = (cat.first?["id"] as? String)
-                                    ?? Self.defaultPlans[contextKey]?.first(where: { ($0["provider"] as? String) == p })?["model"] as? String
-                                    ?? ""
-                                plan.append(PlanEntry(dict: [
-                                    "provider": p, "model": firstModel,
-                                    "use_search": false, "halt_on_error": false, "enabled": true,
-                                ]))
-                                plans[contextKey] = plan
+                if !model.addableProviders.isEmpty {
+                    Menu("Ajouter un fournisseur", systemImage: "plus.circle") {
+                        ForEach(model.addableProviders, id: \.self) { p in
+                            Button(model.providerLabel(p)) {
+                                withAnimation(.snappy) { model.addProvider(p) }
                             }
-                            .font(.caption.weight(.semibold))
                         }
                     }
+                    .buttonStyle(.bordered)
                 }
 
-                if let notice { Text(notice).font(.caption).foregroundStyle(.secondary) }
-                if let error { Text(error).font(.caption).foregroundStyle(AppTheme.uiDanger) }
+                if let notice = model.notice {
+                    Label(notice, systemImage: "checkmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
+                }
+                if let error = model.saveError {
+                    Label(error, systemImage: "exclamationmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.uiDanger)
+                        .transition(.opacity)
+                }
 
                 HStack(spacing: 12) {
                     Button {
-                        Task { await save() }
+                        Task { await model.save() }
                     } label: {
-                        Text(saving ? "Enregistrement…" : "Enregistrer")
+                        Label(model.isSaving ? "Enregistrement…" : "Enregistrer", systemImage: "checkmark")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(store.theme.accent)
-                    .disabled(saving)
-                    Button("Réinitialiser") { Task { await reset() } }
+                    .disabled(model.isSaving)
+                    .sensoryFeedback(.success, trigger: model.savedTick)
+
+                    Button("Réinitialiser") { Task { await model.reset() } }
                         .buttonStyle(.bordered)
-                        .disabled(saving || !savedKeys.contains(contextKey))
+                        .disabled(model.isSaving || !model.isCustomized)
                 }
+                .controlSize(.large)
             }
             .padding()
+            .animation(.snappy, value: model.notice)
+            .animation(.snappy, value: model.saveError)
         }
         .scrollContentBackground(.hidden)
         .background(store.theme.backgroundView())
     }
 
-    private func planRow(_ entry: PlanEntry, index: Int) -> some View {
-        let plan = planBinding.wrappedValue
-        return VStack(alignment: .leading, spacing: 8) {
+    private func planRow(_ entry: AIPlanEntry, position: Int, isFirst: Bool, isLast: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("\(index + 1). \(Self.providerLabels[entry.provider] ?? entry.provider)")
+                Text("\(position). \(model.providerLabel(entry.provider))")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Button { move(index, -1) } label: { Image(systemName: "chevron.up") }
-                    .disabled(index == 0)
-                Button { move(index, 1) } label: { Image(systemName: "chevron.down") }
-                    .disabled(index == plan.count - 1)
-                Button(role: .destructive) { removeAt(index) } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                Button("Monter", systemImage: "chevron.up") {
+                    withAnimation(.snappy) { model.move(entry.id, by: -1) }
+                }
+                .disabled(isFirst)
+                Button("Descendre", systemImage: "chevron.down") {
+                    withAnimation(.snappy) { model.move(entry.id, by: 1) }
+                }
+                .disabled(isLast)
+                Button("Retirer", systemImage: "xmark.circle.fill", role: .destructive) {
+                    withAnimation(.snappy) { model.remove(entry.id) }
                 }
             }
-            modelPicker(entry, index: index)
-            HStack(spacing: 14) {
-                Toggle("AI Search", isOn: flagBinding(index, \.useSearch))
-                Toggle("Bloquer si échec", isOn: flagBinding(index, \.haltOnError))
-                Toggle("Désactivé", isOn: Binding(
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+
+            modelPicker(entry)
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 8) {
+                Toggle("AI Search", systemImage: "globe", isOn: flag(entry, \.useSearch))
+                Toggle("Bloquer si échec", systemImage: "exclamationmark.octagon", isOn: flag(entry, \.haltOnError))
+                Toggle("Désactivé", systemImage: "pause.circle", isOn: Binding(
                     get: { !entry.enabled },
-                    set: { setFlag(index, \.enabled, !$0) }
+                    set: { model.setValue(\.enabled, !$0, for: entry.id) }
                 ))
             }
-            .font(.caption)
+            .toggleStyle(.button)
+            .controlSize(.small)
+            .tint(store.theme.accent)
         }
         .padding(12)
         .liquidGlass()
     }
 
-    private func modelPicker(_ entry: PlanEntry, index: Int) -> some View {
-        let models = catalogs[entry.provider] ?? []
-        return Picker("Modèle", selection: Binding(
-            get: { entry.model },
-            set: { setFlag(index, \.model, $0) }
-        )) {
-            // Modèle courant absent du catalogue → on le garde visible.
-            if !entry.model.isEmpty && !models.contains(where: { ($0["id"] as? String) == entry.model }) {
-                Text(entry.model).tag(entry.model)
+    @ViewBuilder
+    private func modelPicker(_ entry: AIPlanEntry) -> some View {
+        let models = model.models(for: entry.provider)
+        if models.isEmpty {
+            LabeledContent("Modèle") {
+                Text(entry.model.isEmpty ? "Catalogue indisponible" : entry.model)
+                    .foregroundStyle(.secondary)
             }
-            ForEach(Array(models.enumerated()), id: \.offset) { _, m in
-                let label = J.str(m, "label")
-                let cost = J.str(m, "cost")
-                Text(cost.isEmpty ? (label.isEmpty ? J.str(m, "id") : label) : "\(label.isEmpty ? J.str(m, "id") : label) · \(cost)")
-                    .tag(J.str(m, "id"))
-            }
-        }
-        .pickerStyle(.menu)
-    }
-
-    private func flagBinding(_ index: Int, _ key: WritableKeyPath<PlanEntry, Bool>) -> Binding<Bool> {
-        Binding(
-            get: { planBinding.wrappedValue[index][keyPath: key] },
-            set: { setFlag(index, key, $0) }
-        )
-    }
-
-    private func setFlag<T>(_ index: Int, _ key: WritableKeyPath<PlanEntry, T>, _ value: T) {
-        var plan = planBinding.wrappedValue
-        guard plan.indices.contains(index) else { return }
-        plan[index][keyPath: key] = value
-        plans[contextKey] = plan
-    }
-
-    private func move(_ index: Int, _ dir: Int) {
-        var plan = planBinding.wrappedValue
-        let j = index + dir
-        guard plan.indices.contains(index), plan.indices.contains(j) else { return }
-        plan.swapAt(index, j)
-        plans[contextKey] = plan
-    }
-
-    private func removeAt(_ index: Int) {
-        var plan = planBinding.wrappedValue
-        guard plan.indices.contains(index) else { return }
-        plan.remove(at: index)
-        plans[contextKey] = plan
-    }
-
-    // MARK: - Chargement / sauvegarde
-
-    private func load() async {
-        loading = true
-        defer { loading = false }
-        do {
-            async let prefsTask = store.api.workspacePrefs()
-            async let catTasks = loadCatalogs()
-            let prefs = try await prefsTask
-            _ = await catTasks
-            for ctx in Self.contexts {
-                let entry = prefs["ai.\(ctx.key)"]
-                let value = J.dict(entry)?["value"]
-                let providers = J.array(J.dict(value)?["providers"])
-                if !providers.isEmpty {
-                    plans[ctx.key] = providers.map { PlanEntry(dict: $0) }
-                    savedKeys.insert(ctx.key)
+            .font(.subheadline)
+        } else {
+            Picker("Modèle", selection: Binding(
+                get: { entry.model },
+                set: { model.setValue(\.model, $0, for: entry.id) }
+            )) {
+                // Modèle courant absent du catalogue live → signalé comme indisponible.
+                if !entry.model.isEmpty, !models.contains(where: { $0.id == entry.model }) {
+                    Text("\(entry.model) — indisponible").tag(entry.model)
+                }
+                ForEach(models) { option in
+                    Text(option.title).tag(option.id)
                 }
             }
-        } catch {
-            self.error = error.localizedDescription
+            .pickerStyle(.menu)
+            .font(.subheadline)
         }
     }
 
-    private func loadCatalogs() async {
-        for p in Self.providerOrder {
-            if let cat = try? await store.api.aiModels(provider: p),
-               let models = cat["models"] as? [[String: Any]] {
-                catalogs[p] = models
-            }
-        }
-    }
-
-    private func save() async {
-        saving = true
-        defer { saving = false }
-        notice = nil
-        do {
-            let plan = planBinding.wrappedValue
-            try await store.api.workspacePrefPut(
-                setting: "ai.\(contextKey)",
-                value: ["providers": plan.map(\.dict)])
-            savedKeys.insert(contextKey)
-            notice = "Enregistré"
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func reset() async {
-        saving = true
-        defer { saving = false }
-        do {
-            try await store.api.workspacePrefDelete(setting: "ai.\(contextKey)")
-            plans[contextKey] = nil
-            savedKeys.remove(contextKey)
-            notice = "Réinitialisé aux défauts"
-        } catch {
-            self.error = error.localizedDescription
-        }
+    private func flag(_ entry: AIPlanEntry, _ path: WritableKeyPath<AIPlanEntry, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { entry[keyPath: path] },
+            set: { model.setValue(path, $0, for: entry.id) }
+        )
     }
 }
 

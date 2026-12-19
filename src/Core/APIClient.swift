@@ -208,9 +208,12 @@ final class APIClient {
         _ = try await call("api/settings/workspace", method: "DELETE", body: ["setting": setting])
     }
 
-    /// GET /api/settings/ai-models?provider=… → {blurb, models:[{id,label,…}]}
-    func aiModels(provider: String) async throws -> [String: Any] {
-        J.dict(try await call("api/settings/ai-models?provider=\(provider)", method: "GET")) ?? [:]
+    /// GET /api/settings/ai-models?provider=… → catalogue live du compte (vide si absent).
+    func aiModelCatalog(provider: String) async throws -> [AIModelOption] {
+        let raw = try await call("api/settings/ai-models?provider=\(provider)", method: "GET")
+        guard let dict = J.dict(raw), JSONSerialization.isValidJSONObject(dict) else { return [] }
+        let data = try JSONSerialization.data(withJSONObject: dict)
+        return try JSONDecoder().decode(AIModelCatalog.self, from: data).models ?? []
     }
 
     /// GET /api/websites — saved websites [{name, url, ...}].
