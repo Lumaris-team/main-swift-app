@@ -906,41 +906,56 @@ struct ChapterDetailView: View {
 
 
     var body: some View {
-        Group {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    overviewPanel
-                    metricsGrid
-                    coursePanel
-                    pathPanel
-                    ChapterSessionsPanel(store: store, chapter: chapter)
-                    evaluationPanel
-                    methodPanel
-                    helpPanel
-                    infoPanel
-                    ForEach(Array(chapterLinks.enumerated()), id: \.offset) { _, link in
-                        linksPanel(link.0, link.1)
-                    }
-                    attachmentsPanel
-                    if !J.str(chapter, "teacher_notes").isEmpty {
-                        notesPanel("Notes de la prof", J.str(chapter, "teacher_notes"))
-                    }
-                    if !J.str(chapter, "comments").isEmpty {
-                        notesPanel("Commentaires", J.str(chapter, "comments"))
-                    }
-                    if !J.str(chapter, "ai_comments").isEmpty {
-                        notesPanel("Commentaire IA", J.str(chapter, "ai_comments"), markdown: true)
-                    }
-                    flashcardsPanel
-                    if let aiError {
-                        Text(aiError).font(.caption).foregroundStyle(AppTheme.uiDanger)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(AppTheme.uiDanger.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                    }
+        chapterList
+            .chapterChrome()
+            .chapterAlerts()
+            .chapterSheets()
+            .chapterSheets2()
+            .aiLoading(aiBusy != nil, title: aiBusyTitle,
+                       status: aiStatus.isEmpty ? nil : aiStatus)
+    }
+
+    /// Liste déroulante du chapitre — extraite du body pour le type-check.
+    private var chapterList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                overviewPanel
+                metricsGrid
+                coursePanel
+                pathPanel
+                ChapterSessionsPanel(store: store, chapter: chapter)
+                evaluationPanel
+                methodPanel
+                helpPanel
+                infoPanel
+                ForEach(Array(chapterLinks.enumerated()), id: \.offset) { _, link in
+                    linksPanel(link.0, link.1)
                 }
-                .padding(16)
+                attachmentsPanel
+                if !J.str(chapter, "teacher_notes").isEmpty {
+                    notesPanel("Notes de la prof", J.str(chapter, "teacher_notes"))
+                }
+                if !J.str(chapter, "comments").isEmpty {
+                    notesPanel("Commentaires", J.str(chapter, "comments"))
+                }
+                if !J.str(chapter, "ai_comments").isEmpty {
+                    notesPanel("Commentaire IA", J.str(chapter, "ai_comments"), markdown: true)
+                }
+                flashcardsPanel
+                if let aiError {
+                    Text(aiError).font(.caption).foregroundStyle(AppTheme.uiDanger)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AppTheme.uiDanger.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                }
             }
+            .padding(16)
+        }
+    }
+
+    /// Barre de navigation du chapitre — extraite pour le type-check.
+    private func chapterChrome<V: View>(_ v: V) -> some View {
+        v
             .background(store.theme.backgroundView())
             .navigationTitle("Chapitre")
             .navigationBarTitleDisplayMode(.inline)
@@ -956,6 +971,12 @@ struct ChapterDetailView: View {
                     } label: { Image(systemName: "ellipsis.circle") }
                 }
             }
+    }
+
+    /// Alerte de suppression, tâche de fond et dialogues de séance —
+    /// extrait pour le type-check.
+    private func chapterAlerts<V: View>(_ v: V) -> some View {
+        v
             .alert("Confirmation de suppression", isPresented: $confirmDelete) {
                 TextField("Nom du chapitre", text: $deleteName)
                 Button("Supprimer", role: .destructive) {
@@ -995,6 +1016,11 @@ struct ChapterDetailView: View {
             } message: {
                 Text("Questions avec saisie au clavier (texte libre) ou uniquement des formats à correction instantanée — réponses, indices et justifications pré-calculés, aucune latence.")
             }
+    }
+
+    /// Premier lot de sheets du chapitre — extrait pour le type-check.
+    private func chapterSheets<V: View>(_ v: V) -> some View {
+        v
             .sheet(isPresented: $editing) {
                 ChapterEditorView(store: store, chapter: chapter) { editing = false }
             }
@@ -1045,6 +1071,11 @@ struct ChapterDetailView: View {
                     ?? ["subject_id": subjectId]
                 LumaQuizSheet(store: store, subject: subject, chapter: chapter)
             }
+    }
+
+    /// Second lot de sheets du chapitre — extrait pour le type-check.
+    private func chapterSheets2<V: View>(_ v: V) -> some View {
+        v
             .sheet(isPresented: Binding(
                 get: { learnMaterialKey != nil },
                 set: { if !$0 { learnMaterialKey = nil } }
@@ -1088,9 +1119,6 @@ struct ChapterDetailView: View {
             )) { item in
                 ActivityView(activityItems: [item.url])
             }
-        }
-        .aiLoading(aiBusy != nil, title: aiBusyTitle,
-                   status: aiStatus.isEmpty ? nil : aiStatus)
     }
 
     /// Titre de l'écran de chargement IA selon l'opération en cours
