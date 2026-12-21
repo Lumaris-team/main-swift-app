@@ -3,8 +3,8 @@ import SwiftUI
 /// Matières tab — subject cards → chapter list → chapter detail/editor.
 struct SubjectsView: View {
     @ObservedObject var store: WorkspaceStore
-    @State private var selectedSubject: [String: Any]?
-    @State private var selectedChapter: [String: Any]?
+    /// Pile de navigation Matières → Chapitre (push depuis la droite).
+    @State private var path: [SubjectsRoute] = []
     @State private var newSubject = false
     @State private var newSubjectTemplate: [String: Any]?
     @State private var showGlobalSynthesis = false
@@ -21,7 +21,7 @@ struct SubjectsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     Button { showGlobalSynthesis = true } label: {
@@ -60,6 +60,7 @@ struct SubjectsView: View {
                 .padding(16)
             }
             .background(store.theme.backgroundView())
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 NavActionsToolbarItem(accent: store.theme.accent) {
                     let tpls = store.templatesOfKind("subject")
@@ -94,20 +95,25 @@ struct SubjectsView: View {
                 }
             }
             .refreshable { await store.loadAll() }
-            .sheet(item: Binding(
-                get: { selectedSubject.map { IdentifiedSubject(id: String(J.int($0, "subject_id")), row: $0) } },
-                set: { if $0 == nil { selectedSubject = nil } }
-            )) { item in
-                SubjectDetailView(store: store, subject: item.row) { sel in
-                    selectedSubject = nil
-                    selectedChapter = sel
+            .navigationDestination(for: SubjectsRoute.self) { route in
+                switch route {
+                case .subject(let id):
+                    if let s = store.subjects.first(where: { J.int($0, "subject_id") == id }) {
+                        SubjectDetailView(store: store, subject: s) { sel in
+                            if let sel {
+                                path.append(.chapter(J.int(sel, "lesson_id")))
+                            } else {
+                                path.removeLast()
+                            }
+                        }
+                    }
+                case .chapter(let id):
+                    if let c = store.chapters.first(where: { J.int($0, "lesson_id") == id }) {
+                        ChapterDetailView(store: store, chapter: c) {
+                            path.removeLast()
+                        }
+                    }
                 }
-            }
-            .sheet(item: Binding(
-                get: { selectedChapter.map { IdentifiedChapter(id: String(J.int($0, "lesson_id")), row: $0) } },
-                set: { if $0 == nil { selectedChapter = nil } }
-            )) { item in
-                ChapterDetailView(store: store, chapter: item.row) { selectedChapter = nil }
             }
             .sheet(isPresented: $newSubject) {
                 SubjectEditorView(store: store, prefill: newSubjectTemplate) {
@@ -132,41 +138,81 @@ struct SubjectsView: View {
             return (m["avg"] as? Double) ?? (m["avg"] as? Int).map { Double($0) } ?? (m["avg"] as? NSNumber)?.doubleValue
         }
         let avgMastery = masteryVals.isEmpty ? nil : Int((masteryVals.reduce(0, +) / Double(masteryVals.count)).rounded())
-        return Button { selectedSubject = s } label: {
+        return Button { path.append(.subject(sid)) } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
-                    Text(String(J.str(s, "subject_name").prefix(1)).uppercased())
-                        .font(.title3.weight(.bold))
-                        .frame(width: 38, height: 38)
-                        .background(AppTheme.uiAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
-                        .foregroundStyle(AppTheme.uiAccent)
+                    SubjectIcon(subject: s, store: store)
                     Text(J.str(s, "subject_name")).font(.headline).lineLimit(1)
                     Spacer()
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                 }
-                HStack(spacing: 6) {
-                    Text("\(chs.count) chapitre\(chs.count > 1 ? "s" : "")")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let avg = avgMastery {
-                        Text("\(avg) %")
-                            .font(.system(size: 10, weight: .bold))
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background((avg < 40 ? AppTheme.uiDanger : avg < 65 ? Color.orange : AppTheme.uiAccent).opacity(0.15), in: Capsule())
-                            .foregroundStyle(avg < 40 ? AppTheme.uiDanger : avg < 65 ? Color.orange : AppTheme.uiAccent)
-                    }
+                if let avg = avgMastery {
+                    Text("\(avg) %")
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background((avg < 40 ? AppTheme.uiDanger : avg < 65 ? Color.orange : AppTheme.uiAccent).opacity(0.15), in: Capsule())
+                        .foregroundStyle(avg < 40 ? AppTheme.uiDanger : avg < 65 ? Color.orange : AppTheme.uiAccent)
                 }
             }
-            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+            .themeCard()
         }
         .buttonStyle(.plain)
     }
 }
 
-private struct IdentifiedSubject: Identifiable { let id: String; let row: [String: Any] }
-private struct IdentifiedChapter: Identifiable { let id: String; let row: [String: Any] }
+/// Routes de la pile Matières : une matière pousse ses chapitres dessus.
+private enum SubjectsRoute: Hashable {
+    case subject(Int)
+    case chapter(Int)
+}
+
+/// Icône matière — SVG servie par le site (account-assets/subject-icons),
+/// même résolution qu'`subjectIconId()` du web : ids 1-58 et 349-464
+/// directs, 59-348 canonisés par blocs de 58 vers 001-058. Fallback :
+/// initiale de la matière, comme subjectIconHTML().
+private struct SubjectIcon: View {
+    let subject: [String: Any]
+    let store: WorkspaceStore
+    var size: CGFloat = 38
+
+    private var fileId: String? {
+        let digits = J.str(subject, "icon_id").filter(\.isNumber)
+        guard let n = Int(digits), (1...464).contains(n) else { return nil }
+        if (59...348).contains(n) {
+            return String(format: "%03d", (n - 59) % 58 + 1)
+        }
+        return String(format: "%03d", n)
+    }
+
+    private var url: URL? {
+        guard let id = fileId, let user = store.api.auth.username else { return nil }
+        return URL(string: "\(Config.siteBase)/account/\(Config.encoded(user))/assets/subject-icons/\(id).svg")
+    }
+
+    private var initial: some View {
+        Text(String(J.str(subject, "subject_name").prefix(1)).uppercased())
+            .font(.title3.weight(.bold))
+            .foregroundStyle(AppTheme.uiAccent)
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(AppTheme.uiAccent.opacity(0.12))
+            if let url {
+                AsyncImage(url: url) { img in
+                    img.resizable().scaledToFit().padding(7)
+                } placeholder: {
+                    initial
+                }
+            } else {
+                initial
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
 
 private extension Dictionary where Key == String, Value == Any {
     var subjectRowId: Int { J.int(self, "subject_id") }
@@ -414,7 +460,7 @@ struct SubjectDetailView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        Group {
             VStack(spacing: 0) {
                 headerArea
                 if activeTab == "calculator" {
@@ -435,10 +481,10 @@ struct SubjectDetailView: View {
             .background(store.theme.backgroundView())
             .navigationTitle(J.str(subject, "subject_name"))
             .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(true)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Fermer") { onPickChapter(nil) }
-                }
+                NavBackToolbarItem { onPickChapter(nil) }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     chapterAddControl
                     NavSearchField(text: $query)
@@ -487,7 +533,6 @@ struct SubjectDetailView: View {
                 LumaQuizSheet(store: store, subject: subject, chapters: chapters)
             }
         }
-        .frostedSheet()
     }
 
     private func chapterRow(_ c: [String: Any]) -> some View {
@@ -861,7 +906,7 @@ struct ChapterDetailView: View {
 
 
     var body: some View {
-        NavigationStack {
+        Group {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     overviewPanel
@@ -899,8 +944,10 @@ struct ChapterDetailView: View {
             .background(store.theme.backgroundView())
             .navigationTitle("Chapitre")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(true)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { onClose() } }
+                NavBackToolbarItem { onClose() }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Modifier") { editing = true }
@@ -1042,7 +1089,6 @@ struct ChapterDetailView: View {
                 ActivityView(activityItems: [item.url])
             }
         }
-        .frostedSheet()
         .aiLoading(aiBusy != nil, title: aiBusyTitle,
                    status: aiStatus.isEmpty ? nil : aiStatus)
     }

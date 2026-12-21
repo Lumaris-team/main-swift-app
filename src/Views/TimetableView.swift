@@ -182,7 +182,7 @@ struct TimetableView: View {
                 }
                 .padding(4)
                 .liquidGlass()
-                .padding(.horizontal).padding(.vertical, 10)
+                .padding(.horizontal).padding(.top, 6).padding(.bottom, 4)
 
                 if let staleAt {
                     Label("Données ÉcoleDirecte du \(staleAt) — session expirée, reconnecte-toi pour actualiser.",
@@ -216,11 +216,8 @@ struct TimetableView: View {
                                 }
                             } header: {
                                 if let title = section.title {
-                                    Text(title)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.secondary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .textCase(nil)
+                                    SectionChip(title: title, count: section.entries.count,
+                                                accent: store.theme.accent)
                                         .padding(.top, 10)
                                 }
                             }
