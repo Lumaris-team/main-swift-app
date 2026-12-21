@@ -9,6 +9,8 @@ struct FilesView: View {
 
     // Source picker: mega | edCloud | edWorkspaces
     @State private var source: Source = .mega
+    /// Distance de scroll vers le bas — pilote le flou du haut.
+    @State private var scrollDistance: CGFloat = 0
     enum Source: String, CaseIterable { case mega, edCloud, edWorkspaces }
 
     // MEGA state
@@ -81,6 +83,8 @@ struct FilesView: View {
                 }
 
                 content
+                    .trackScrollDistance($scrollDistance)
+                    .overlay(alignment: .top) { TopScrollFade(opacity: min(1, scrollDistance / 24)) }
             }
             .background { store.theme.backgroundView() }
             .navigationTitle("Fichiers")
@@ -176,6 +180,10 @@ struct FilesView: View {
                                    description: Text(q.isEmpty ? (error ?? "Aucun fichier ici.") : "Aucun résultat pour « \(query) »."))
         } else {
             List {
+                ScrollOffsetProbe()
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 ForEach(visibleFolders) { f in
                     Button { path.append(f.name); Task { await load() } } label: {
                         row(name: f.name, icon: "folder.fill", tint: store.theme.accent,
@@ -245,6 +253,10 @@ struct FilesView: View {
                                        description: Text(q.isEmpty ? (error ?? "Tes classes et groupes apparaîtront ici.") : "Aucun résultat pour « \(query) »."))
             } else {
                 List {
+                    ScrollOffsetProbe()
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                     ForEach(Array(visibleWorkspaces.enumerated()), id: \.offset) { _, ws in
                         let wid = J.int(ws, "id")
                         let titre = J.str(ws, "titre").isEmpty ? "Espace de travail" : J.str(ws, "titre")
@@ -273,6 +285,10 @@ struct FilesView: View {
                                    description: Text(q.isEmpty ? (error ?? (edReadonly ? "Espace de travail ÉcoleDirecte — lecture seule." : "Aucun fichier ici.")) : "Aucun résultat pour « \(query) »."))
         } else {
             List {
+                ScrollOffsetProbe()
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 ForEach(visibleEdFolders) { f in
                     Button {
                         edTrail.append(EDCrumb(label: f.name, scope: edScope, idfolder: f.id))

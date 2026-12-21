@@ -4,6 +4,8 @@ import SwiftUI
 
 struct HubView: View {
     @ObservedObject var store: WorkspaceStore
+    /// Distance de scroll vers le bas — pilote le flou du haut.
+    @State private var scrollDistance: CGFloat = 0
 
     // Tâches / Matières / Planning / Accueil sont déjà dans la barre du bas
     // ou masqués — ce hub ne liste que les espaces « autres ».
@@ -18,7 +20,9 @@ struct HubView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
+                VStack(spacing: 0) {
+                    ScrollOffsetProbe()
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
                     ForEach(sections, id: \.1) { icon, title, _ in
                         NavigationLink {
                             destination(for: title)
@@ -40,9 +44,12 @@ struct HubView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    }
                 }
                 .padding()
             }
+            .trackScrollDistance($scrollDistance)
+            .overlay(alignment: .top) { TopScrollFade(opacity: min(1, scrollDistance / 24)) }
             .background { store.theme.backgroundView() }
         }
     }

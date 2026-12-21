@@ -9,6 +9,8 @@ struct SubjectsView: View {
     @State private var newSubject = false
     @State private var newSubjectTemplate: [String: Any]?
     @State private var showGlobalSynthesis = false
+    /// Distance de scroll vers le bas — pilote le flou du haut.
+    @State private var scrollDistance: CGFloat = 0
 
     /// template.payload may come back as dict or JSON string.
     private func templatePayloadDict(_ t: [String: Any]) -> [String: Any] {
@@ -25,6 +27,7 @@ struct SubjectsView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
+                    ScrollOffsetProbe()
                     Button { showGlobalSynthesis = true } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "arrow.clockwise")
@@ -60,7 +63,8 @@ struct SubjectsView: View {
                 }
                 .padding(16)
             }
-            .overlay(alignment: .top) { TopScrollFade() }
+            .trackScrollDistance($scrollDistance)
+            .overlay(alignment: .top) { TopScrollFade(opacity: min(1, scrollDistance / 24)) }
             .background(store.theme.backgroundView())
             .toolbar {
                 NavActionsToolbarItem(accent: store.theme.accent) {
@@ -635,7 +639,7 @@ struct SubjectDetailView: View {
                     .safeAreaInset(edge: .top, spacing: 0) {
                         headerArea
                             .background(alignment: .top) {
-                                HeaderScrollBlur(height: 400, solidFraction: 0.8,
+                                HeaderScrollBlur(height: 400, solidFraction: 0.85,
                                                  opacity: min(1, scrollDistance / 24))
                             }
                     }
@@ -811,6 +815,8 @@ struct ChapterDetailView: View {
     @Environment(\.openURL) private var openURL
     @State private var editing = false
     @State private var confirmDelete = false
+    /// Distance de scroll vers le bas — pilote le flou du haut.
+    @State private var scrollDistance: CGFloat = 0
     @State private var deleteName = ""
     @State private var revealed: Set<Int> = []
     @State private var reviewOpen = false
@@ -1168,6 +1174,7 @@ struct ChapterDetailView: View {
     private var chapterList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
+                ScrollOffsetProbe()
                 overviewPanel
                 metricsGrid
                 coursePanel
@@ -1201,7 +1208,8 @@ struct ChapterDetailView: View {
             }
             .padding(16)
         }
-        .overlay(alignment: .top) { TopScrollFade() }
+        .trackScrollDistance($scrollDistance)
+        .overlay(alignment: .top) { TopScrollFade(opacity: min(1, scrollDistance / 24)) }
     }
 
     /// Barre de navigation du chapitre — extraite pour le type-check.

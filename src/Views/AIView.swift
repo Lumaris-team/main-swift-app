@@ -13,6 +13,8 @@ struct AIView: View {
     @State private var sending = false
     @State private var conversationId: String?
     @State private var error: String?
+    /// Distance de scroll vers le bas — pilote le flou du haut.
+    @State private var scrollDistance: CGFloat = 0
 
     var body: some View {
         NavigationStack {
@@ -26,6 +28,7 @@ struct AIView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 10) {
+                            ScrollOffsetProbe()
                             if messages.isEmpty {
                                 ContentUnavailableView(
                                     "Intelligence IA",
@@ -57,6 +60,8 @@ struct AIView: View {
                         if s { withAnimation { proxy.scrollTo("loading", anchor: .bottom) } }
                     }
                 }
+                .trackScrollDistance($scrollDistance)
+                .overlay(alignment: .top) { TopScrollFade(opacity: min(1, scrollDistance / 24)) }
 
                 // Input bar
                 HStack(spacing: 8) {
