@@ -1898,91 +1898,11 @@ struct FlashcardReviewSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
+            Group {
                 if done {
-                    ContentUnavailableView {
-                        Label("Révision terminée", systemImage: "checkmark.circle")
-                    } description: {
-                        Text("\(gradedCount) carte(s) notée(s)\(failed.isEmpty ? "" : " — \(failed.count) à revoir")")
-                    }
-                    if !failed.isEmpty {
-                        Button("Revoir les ratées (\(failed.count))") {
-                            queue = failed
-                            failed = []
-                            index = 0
-                            flipped = false
-                            done = false
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    Button("Fermer") {
-                        Task { await store.loadAll() }
-                        dismiss()
-                    }
-                    .buttonStyle(.borderedProminent)
+                    doneView
                 } else if let card = current {
-                    // Progress
-                    HStack {
-                        Text("Carte \(index + 1)/\(queue.count)")
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        Text("\(gradedCount) notée(s)")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal)
-
-                    // Card
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            if !J.str(card, "learn").isEmpty {
-                                Text(J.str(card, "learn"))
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(store.theme.accent)
-                            }
-                            Spacer()
-                            if !flipped {
-                                Text("À réviser")
-                                    .font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
-                        Text(J.str(card, "front"))
-                            .font(.title3.weight(.medium))
-                            .textSelection(.enabled)
-                        if flipped {
-                            Divider()
-                            Text(J.str(card, "back"))
-                                .font(.body)
-                                .textSelection(.enabled)
-                            if !J.str(card, "hint").isEmpty {
-                                Text("Indice : \(J.str(card, "hint"))")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            if !J.str(card, "ai_commentary").isEmpty {
-                                Text(J.str(card, "ai_commentary"))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            // SM-2 grades — same mapping as the web reviewer
-                            HStack(spacing: 10) {
-                                gradeButton("Peu compris", q: 2, hint: "rév. demain", tint: .orange)
-                                gradeButton("Compris", q: 4, hint: "intervalle normal", color: .blue)
-                                gradeButton("Parfait", q: 5, hint: "intervalle prolongé", color: .green)
-                            }
-                            .disabled(saving)
-                        }
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(store.theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-                    .padding(.horizontal)
-
-                    if !flipped {
-                        Button("Afficher la réponse") { flipped = true }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    if let error {
-                        Text(error).font(.caption).foregroundStyle(.red)
-                    }
-                    Spacer()
+                    activeCardView(card)
                 }
             }
             .padding(.vertical)
@@ -2013,6 +1933,101 @@ struct FlashcardReviewSheet: View {
             }
         }
         .frostedSheet()
+    }
+
+    /// État « révision terminée » — extrait du body pour le type-check.
+    private var doneView: some View {
+        VStack(spacing: 16) {
+            ContentUnavailableView {
+                Label("Révision terminée", systemImage: "checkmark.circle")
+            } description: {
+                Text("\(gradedCount) carte(s) notée(s)\(failed.isEmpty ? "" : " — \(failed.count) à revoir")")
+            }
+            if !failed.isEmpty {
+                Button("Revoir les ratées (\(failed.count))") {
+                    queue = failed
+                    failed = []
+                    index = 0
+                    flipped = false
+                    done = false
+                }
+                .buttonStyle(.bordered)
+            }
+            Button("Fermer") {
+                Task { await store.loadAll() }
+                dismiss()
+            }
+            .buttonStyle(.borderedProminent)
+        }
+    }
+
+    /// Carte active (progression + recto/verso + notes SM-2) — extraite
+    /// du body pour le type-check.
+    private func activeCardView(_ card: [String: Any]) -> some View {
+        VStack(spacing: 16) {
+            // Progress
+            HStack {
+                Text("Carte \(index + 1)/\(queue.count)")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Text("\(gradedCount) notée(s)")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal)
+
+            // Card
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    if !J.str(card, "learn").isEmpty {
+                        Text(J.str(card, "learn"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(store.theme.accent)
+                    }
+                    Spacer()
+                    if !flipped {
+                        Text("À réviser")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                Text(J.str(card, "front"))
+                    .font(.title3.weight(.medium))
+                    .textSelection(.enabled)
+                if flipped {
+                    Divider()
+                    Text(J.str(card, "back"))
+                        .font(.body)
+                        .textSelection(.enabled)
+                    if !J.str(card, "hint").isEmpty {
+                        Text("Indice : \(J.str(card, "hint"))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !J.str(card, "ai_commentary").isEmpty {
+                        Text(J.str(card, "ai_commentary"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    // SM-2 grades — same mapping as the web reviewer
+                    HStack(spacing: 10) {
+                        gradeButton("Peu compris", q: 2, hint: "rév. demain", color: .orange)
+                        gradeButton("Compris", q: 4, hint: "intervalle normal", color: .blue)
+                        gradeButton("Parfait", q: 5, hint: "intervalle prolongé", color: .green)
+                    }
+                    .disabled(saving)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(store.theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+            .padding(.horizontal)
+
+            if !flipped {
+                Button("Afficher la réponse") { flipped = true }
+                    .buttonStyle(.borderedProminent)
+            }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            Spacer()
+        }
     }
 
     private func gradeButton(_ label: String, q: Int, hint: String, color: Color) -> some View {
