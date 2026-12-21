@@ -176,7 +176,9 @@ struct ConverterPane: View {
     @State private var to = "kilometer"
     @State private var valueText = "1"
     @State private var result: String?
+    @State private var resultText = ""
     @State private var converting = false
+    @State private var convertTask: Task<Void, Never>?
 
     private let types: [(String, String)] = [
         ("length", "Longueur"), ("volume", "Volume"),
@@ -204,85 +206,135 @@ struct ConverterPane: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
-                Picker("Type", selection: $type) {
-                    ForEach(types, id: \.0) { Text($0.1).tag($0.0) }
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: type) { _, t in
-                    let list = units[t] ?? []
-                    from = list.first?.0 ?? ""
-                    to = list.count > 1 ? list[1].0 : list.first?.0 ?? ""
-                    result = nil
-                }
-
-                VStack(spacing: 10) {
-                    TextField("Valeur", text: $valueText)
-                        .keyboardType(.decimalPad)
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.primary)
-                    if let result {
-                        Text("= \(result)")
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(store.theme.accent)
-                    } else {
-                        Text(" ")
-                            .font(.title3)
+            VStack(alignment: .leading, spacing: 14) {
+                // Types — pastilles .st-conv-type du site.
+                FlowLayout(spacing: 7) {
+                    ForEach(types, id: \.0) { t in
+                        Button {
+                            type = t.0
+                            let list = units[t.0] ?? []
+                            from = list.first?.0 ?? ""
+                            to = list.count > 1 ? list[1].0 : list.first?.0 ?? ""
+                            result = nil
+                            resultText = ""
+                            scheduleConvert()
+                        } label: {
+                            Text(t.1)
+                                .font(.system(size: 13, weight: .semibold))
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .background(type == t.0 ? AppTheme.uiAccent.opacity(0.14) : AppTheme.uiPanel,
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(type == t.0 ? AppTheme.uiAccent.opacity(0.35) : AppTheme.uiLine,
+                                            lineWidth: 1))
+                                .foregroundStyle(type == t.0 ? AppTheme.uiAccent : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 20)
-                .themeCard()
 
-                HStack(spacing: 10) {
-                    unitPicker($from)
+                // Grille De ⇄ Vers — .st-conv-grid du site.
+                HStack(alignment: .bottom, spacing: 10) {
+                    convGroup(label: "De", isResult: false)
                     Button {
                         swap(&from, &to)
-                        result = nil
+                        scheduleConvert()
                     } label: {
                         Image(systemName: "arrow.left.arrow.right")
-                            .font(.body.weight(.semibold))
-                            .frame(width: 44, height: 44)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(AppTheme.uiAccent)
+                            .frame(width: 38, height: 38)
+                            .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(store.theme.accent)
-                    .liquidGlass()
-                    unitPicker($to)
+                    convGroup(label: "Vers", isResult: true)
                 }
 
-                Button {
-                    Task { await convert() }
-                } label: {
-                    Text(converting ? "Conversion…" : "Convertir")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(store.theme.accent)
-                .disabled(converting || Double(valueText.replacingOccurrences(of: ",", with: ".")) == nil || from.isEmpty || to.isEmpty)
+                // Ligne résultat — .st-conv-result du site.
+                Text(resultText)
+                    .font(.callout)
+                    .foregroundStyle(AppTheme.uiAccent)
+                    .frame(minHeight: 18, alignment: .leading)
             }
-            .padding()
+            .padding(16)
         }
         .scrollContentBackground(.hidden)
+        .task { scheduleConvert() }
     }
 
+    /// Groupe « De » / « Vers » — label + champ valeur + select unité,
+    /// comme .st-conv-group (input/select panel + bordure --line).
+    private func convGroup(label: String, isResult: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+            if isResult {
+                Text(result ?? "—")
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+            } else {
+                TextField("Valeur", text: $valueText)
+                    .keyboardType(.decimalPad)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .onChange(of: valueText) { _, _ in scheduleConvert() }
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+            }
+            unitPicker(isResult ? $to : $from)
+                .onChange(of: isResult ? to : from) { _, _ in scheduleConvert() }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Select d'unité — .st-conv-group select : panel + bordure, menu.
     private func unitPicker(_ selection: Binding<String>) -> some View {
         Picker("Unité", selection: selection) {
-            ForEach(units[type] ?? [], id: \.0) { Text("\($0.1) (\($0.0))").tag($0.0) }
+            ForEach(units[type] ?? [], id: \.0) { u in
+                Text("\(u.0) (\(u.1))").tag(u.0)
+            }
         }
         .pickerStyle(.menu)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .liquidGlass()
+        .font(.system(size: 13, weight: .medium))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+    }
+
+    /// Conversion live comme le site — debounce pour ne pas spammer l'API.
+    private func scheduleConvert() {
+        convertTask?.cancel()
+        convertTask = Task {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            await convert()
+        }
     }
 
     private func convert() async {
-        guard let value = Double(valueText.replacingOccurrences(of: ",", with: ".")) else { return }
+        guard let value = Double(valueText.replacingOccurrences(of: ",", with: ".")), !from.isEmpty, !to.isEmpty else {
+            result = nil
+            resultText = ""
+            return
+        }
         converting = true
         defer { converting = false }
-        result = try? await store.api.convert(type: type, value: value, from: from, to: to)
+        do {
+            let r = try await store.api.convert(type: type, value: value, from: from, to: to)
+            result = r
+            let fLabel = units[type]?.first { $0.0 == from }?.1 ?? from
+            let tLabel = units[type]?.first { $0.0 == to }?.1 ?? to
+            resultText = "\(valueText) \(fLabel) = \(r) \(tLabel)"
+        } catch {
+            result = nil
+            resultText = "Échec de la conversion"
+        }
     }
 }

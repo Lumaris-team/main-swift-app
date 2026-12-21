@@ -40,23 +40,24 @@ struct GlassPicker: View {
     var accent: Color = AppTheme.uiAccent
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             ForEach(items.indices, id: \.self) { i in
                 Button {
                     withAnimation(.snappy(duration: 0.2)) { selection = i }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         if let icon = items[i].icon {
                             Image(systemName: icon)
                         }
                         Text(items[i].title)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                            .truncationMode(.tail)
+                            .minimumScaleFactor(0.6)
                     }
                     .id("\(i):\(items[i].icon ?? ""):\(items[i].title)")
                     .transition(.opacity)
                     .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .foregroundStyle(selection == i ? accent : .secondary)
                     .frame(maxWidth: .infinity)
@@ -80,7 +81,7 @@ struct NavActions<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             content()
         }
         // Pas de padding trailing : le bord droit de la capsule doit
@@ -334,5 +335,68 @@ struct FlowLayout: Layout {
         }
         if !current.isEmpty { rows.append((current, currentHeight)) }
         return rows
+    }
+}
+
+/// Réactive le geste de retour interactif (glisser depuis le bord gauche)
+/// sur les écrans poussés dont le bouton retour est masqué — le
+/// recognizer UIKit reste sinon désactivé avec navigationBarBackButtonHidden.
+/// Le delegate n'autorise le geste que s'il y a une vue à dépiler.
+struct InteractivePopEnabler: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> PopGestureHost { PopGestureHost() }
+
+    func updateUIViewController(_ vc: PopGestureHost, context: Context) {
+        vc.installIfNeeded()
+    }
+}
+
+final class PopGestureHost: UIViewController, UIGestureRecognizerDelegate {
+    private weak var nav: UINavigationController?
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        installIfNeeded()
+    }
+
+    func installIfNeeded() {
+        guard let n = navigationController, n !== nav else { return }
+        nav = n
+        n.interactivePopGestureRecognizer?.isEnabled = true
+        n.interactivePopGestureRecognizer?.delegate = self
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        (nav?.viewControllers.count ?? 0) > 1
+    }
+}
+
+/// Flou dégradé en haut d'une zone scrollable — le contenu passe dessous
+/// et s'efface en fondu (pas de bord sec). À poser en `.overlay(alignment: .top)`
+/// sur la List/ScrollView, AVANT le `.safeAreaInset` des barres/pilules pour
+/// que celles-ci restent au-dessus du flou.
+struct TopScrollFade: View {
+    var height: CGFloat = 150
+    /// Fraction haute du flou qui reste opaque — le fondu commence en dessous
+    /// (typiquement sous la barre/l'en-tête flottant).
+    var solidFraction: CGFloat = 0.45
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.0),
+                            .init(color: .black, location: solidFraction),
+                            .init(color: .clear, location: 1.0),
+                        ],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
+                .frame(height: height)
+            Spacer(minLength: 0)
+        }
+        .allowsHitTesting(false)
     }
 }

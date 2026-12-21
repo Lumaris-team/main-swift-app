@@ -154,44 +154,51 @@ struct TimetableView: View {
         }
     }
 
+    /// Barres supérieures (semaine + jours + bandeau données périmées).
+    private var topBars: some View {
+        VStack(spacing: 0) {
+            GlassPicker(items: [
+                (icon: "calendar", title: "Cette semaine"),
+                (icon: "calendar.badge.plus", title: "Semaine prochaine"),
+            ], selection: $week, accent: store.theme.accent)
+            .padding(.horizontal).padding(.top, 2)
+
+            HStack(spacing: 4) {
+                ForEach(days.indices, id: \.self) { i in
+                    Button {
+                        dayIndex = i
+                    } label: {
+                        Text(dayLabels[i])
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 8)
+                            .foregroundStyle(i == selectedDay ? store.theme.accent : .secondary)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(4)
+            .liquidGlass()
+            .padding(.horizontal).padding(.top, 6).padding(.bottom, 10)
+
+            if let staleAt {
+                Label("Données ÉcoleDirecte du \(staleAt) — session expirée, reconnecte-toi pour actualiser.",
+                      systemImage: "clock.arrow.circlepath")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal)
+                    .padding(.top, 6)
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                GlassPicker(items: [
-                    (icon: "calendar", title: "Cette semaine"),
-                    (icon: "calendar.badge.plus", title: "Semaine prochaine"),
-                ], selection: $week, accent: store.theme.accent)
-                .padding(.horizontal).padding(.top, 4)
-
-                HStack(spacing: 4) {
-                    ForEach(days.indices, id: \.self) { i in
-                        Button {
-                            dayIndex = i
-                        } label: {
-                            Text(dayLabels[i])
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.6)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 8)
-                                .foregroundStyle(i == selectedDay ? store.theme.accent : .secondary)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(4)
-                .liquidGlass()
-                .padding(.horizontal).padding(.top, 6).padding(.bottom, 10)
-
-                if let staleAt {
-                    Label("Données ÉcoleDirecte du \(staleAt) — session expirée, reconnecte-toi pour actualiser.",
-                          systemImage: "clock.arrow.circlepath")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal)
-                        .padding(.top, 6)
-                }
+                if loading || error != nil { topBars }
                 if loading {
                     ProgressView("Connexion à ÉcoleDirecte…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -225,6 +232,8 @@ struct TimetableView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
+                    .overlay(alignment: .top) { TopScrollFade(height: 240, solidFraction: 0.62) }
+                    .safeAreaInset(edge: .top, spacing: 0) { topBars }
                     .overlay {
                         if daySections.isEmpty {
                             ContentUnavailableView("Journée libre", systemImage: "calendar",
