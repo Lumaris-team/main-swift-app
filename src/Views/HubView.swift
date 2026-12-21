@@ -43,6 +43,7 @@ struct HubView: View {
                 }
                 .padding()
             }
+            .softTopScrollEdge()
             .background { store.theme.backgroundView() }
         }
     }

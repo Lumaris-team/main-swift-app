@@ -415,6 +415,7 @@ struct TaskDetailView: View {
                 }
                 .padding()
             }
+            .softTopScrollEdge()
             .frostedScrollSurface()
             .navigationTitle("Tâche")
             .navigationBarTitleDisplayMode(.inline)

@@ -81,6 +81,7 @@ struct FilesView: View {
                 }
 
                 content
+                    .softTopScrollEdge()
             }
             .background { store.theme.backgroundView() }
             .navigationTitle("Fichiers")

@@ -60,6 +60,7 @@ struct SubjectsView: View {
                 }
                 .padding(16)
             }
+            .softTopScrollEdge()
             .background(store.theme.backgroundView())
             .toolbar {
                 NavActionsToolbarItem(accent: store.theme.accent) {
@@ -627,6 +628,7 @@ struct SubjectDetailView: View {
                         .padding(.bottom, 16)
                     }
                     .scrollContentBackground(.hidden)
+                    .softTopScrollEdge()
                     .safeAreaInset(edge: .top, spacing: 0) {
                         headerArea
                     }
@@ -1192,6 +1194,7 @@ struct ChapterDetailView: View {
             }
             .padding(16)
         }
+        .softTopScrollEdge()
     }
 
     /// Barre de navigation du chapitre — extraite pour le type-check.
