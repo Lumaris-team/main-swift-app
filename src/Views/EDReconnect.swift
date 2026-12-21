@@ -384,15 +384,29 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         return out
     }
 
+    // UUID d'appareil stable pour l'auth « mobile » ED (sesouvenirdemoi) —
+    // comme l'app officielle : ED mémorise l'appareil et ne redemande le
+    // QCM 2FA qu'une fois par device. Persisté dans le Keychain.
+    private func edDeviceUUID() -> String {
+        if let u = Keychain.read("ed_device_uuid"), !u.isEmpty { return u }
+        let u = UUID().uuidString
+        Keychain.save("ed_device_uuid", u)
+        return u
+    }
+
     // Miroir de edLogin() : POST login.awp avec data={identifiant,motdepasse,
     // isRelogin:false,uuid[,fa]} + X-Gtk + Cookie explicites ; token = header
     // « x-token » sinon json.token (comme tokenFromHeader côté worker).
+    // sesouvenirdemoi+uuid = auth « mobile » de l'app officielle — le chemin
+    // « classique » (uuid vide) renvoie 70018 resCountNotes côté ED depuis
+    // que Aplim l'a cassé pour les clients tiers.
     private func edLoginAttempt(ED: String, V: String, gtk: String, user: String, pass: String, fa: [[String: Any]]?, cn: String? = nil, cv: String? = nil) async throws -> (json: [String: Any], token: String, twoFaToken: String) {
         var data: [String: Any] = [
             "identifiant": user,
             "motdepasse": pass,
             "isReLogin": false,
-            "uuid": "",
+            "sesouvenirdemoi": true,
+            "uuid": edDeviceUUID(),
         ]
         // cn/cv au niveau racine EN PLUS de fa[] — comme le client web ED.
         if let cn { data["cn"] = cn }
@@ -427,6 +441,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             var gtkRes = try await fetchGtk(ED: ED, V: V)
 
             status = "Connexion à ÉcoleDirecte…"
+            var loginStage = "login"
             var login = try await edLoginAttempt(ED: ED, V: V, gtk: gtkRes.gtk, user: user, pass: pass, fa: nil)
             var loginJSON = login.json
             var token = login.token
@@ -553,6 +568,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                     gtkRes = fresh
                 }
                 gtk = gtkRes.gtk; cookies = gtkRes.cookies
+                loginStage = "relogin 2FA"
                 let relogin = try await edLoginAttempt(ED: ED, V: V, gtk: gtk, user: user, pass: pass,
                                                        fa: [["cn": cn, "cv": cv, "uniq": false]],
                                                        cn: cn, cv: cv)
@@ -562,7 +578,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             }
 
             guard J.int(loginJSON, "code") == 200 else {
-                throw APIClient.APIError.workerError("Login failed with code \(J.int(loginJSON, "code")) — \(J.str(loginJSON, "message"))")
+                throw APIClient.APIError.workerError("Login failed (\(loginStage)) with code \(J.int(loginJSON, "code")) — \(J.str(loginJSON, "message"))")
             }
             // ED renvoie parfois `data` en string JSON — J.dict échouerait
             // dessus et eleveId resterait 0 (« Session ED incomplète »).
@@ -764,17 +780,9 @@ struct EDReconnectSheet: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(
-                        LinearGradient(colors: [AppTheme.uiAccent, AppTheme.uiAccentStrong],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing)
-                    )
-                    .frame(width: 52, height: 52)
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(AppTheme.uiAccent)
             VStack(alignment: .leading, spacing: 6) {
                 Text("ÉcoleDirecte bloque nos serveurs")
                     .font(.headline)
@@ -836,27 +844,19 @@ struct EDReconnectSheet: View {
             Button {
                 model.startFull()
             } label: {
-                ZStack {
+                Group {
                     if model.phase == .running {
-                        ProgressView().tint(.white)
+                        ProgressView()
                     } else {
                         Label("Tout connecter", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.headline)
-                            .foregroundStyle(.white)
                     }
                 }
+                .font(.headline)
                 .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .background(
-                    LinearGradient(colors: [AppTheme.uiAccent, AppTheme.uiAccentStrong],
-                                   startPoint: .leading, endPoint: .trailing)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .shadow(color: AppTheme.uiAccent.opacity(model.phase == .running ? 0.15 : 0.4),
-                        radius: 16, y: 6)
             }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
             .disabled(model.phase == .running || model.username.isEmpty || model.password.isEmpty)
-            .opacity(model.phase == .running || model.username.isEmpty || model.password.isEmpty ? 0.55 : 1)
         }
         .padding(16)
         .background {

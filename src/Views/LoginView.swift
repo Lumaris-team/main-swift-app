@@ -101,42 +101,9 @@ struct LoginView: View {
                 }
                 .padding(.vertical, 24)
             }
-            .background { brandBackground() }
+            .background { AppTheme.brandBackgroundView() }
             .scrollDismissesKeyboard(.interactively)
         }
-    }
-
-    /// Fond signature Lumaris : nuit profonde traversée de halos cyan/bleu,
-    /// dans les tons du logo (cyan #8cecff, bleu #6aa8ff sur fond nuit/violet).
-    private func brandBackground() -> some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.024, green: 0.024, blue: 0.086),  // nuit profonde
-                    Color(red: 0.075, green: 0.043, blue: 0.180),  // violet central
-                    Color(red: 0.016, green: 0.031, blue: 0.110)   // bleu nuit
-                ],
-                startPoint: .top, endPoint: .bottom
-            )
-
-            // Halo cyan en haut à gauche (couleur dominante du logo)
-            RadialGradient(
-                colors: [accent.opacity(0.20), .clear],
-                center: .init(x: 0.12, y: 0.18),
-                startRadius: 0, endRadius: 320
-            )
-
-            // Halo bleu en bas à droite
-            RadialGradient(
-                colors: [accentStrong.opacity(0.22), .clear],
-                center: .init(x: 0.88, y: 0.82),
-                startRadius: 0, endRadius: 340
-            )
-
-            // Voile subtil pour garder la lisibilité de la carte
-            Color.black.opacity(0.18)
-        }
-        .ignoresSafeArea()
     }
 
     /// Champ de saisie avec icône — style grouped des Réglages iOS.

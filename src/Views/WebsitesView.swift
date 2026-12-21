@@ -71,7 +71,6 @@ struct WebsitesView: View {
             }
                         .background { store.theme.backgroundView() }
             .navigationTitle("Websites")
-            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { showAdd = true } label: { Image(systemName: "plus") }
