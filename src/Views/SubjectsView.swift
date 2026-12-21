@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 /// Matières tab — subject cards → chapter list → chapter detail/editor.
 struct SubjectsView: View {
@@ -137,26 +138,59 @@ struct SubjectsView: View {
             return (m["avg"] as? Double) ?? (m["avg"] as? Int).map { Double($0) } ?? (m["avg"] as? NSNumber)?.doubleValue
         }
         let avgMastery = masteryVals.isEmpty ? nil : Int((masteryVals.reduce(0, +) / Double(masteryVals.count)).rounded())
+        // Pied de carte — mêmes infos que ws-subject-foot du site :
+        // cours rédigés, maîtrise, pièces jointes, attentes prof.
+        // (Le compteur « N chapitres » reste masqué, choix produit.)
+        let withBody = chs.filter { !J.str($0, "body").isEmpty }.count
+        let attCount = jsonIdArrayCount(s["attachements_id"])
         return Button { path.append(.subject(sid)) } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     SubjectIcon(subject: s, store: store)
-                    Text(J.str(s, "subject_name")).font(.headline).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(J.str(s, "subject_name")).font(.headline).lineLimit(1)
+                        if !J.str(s, "ed_subject_code").isEmpty {
+                            Text(J.str(s, "ed_subject_code"))
+                                .font(.system(size: 9, weight: .bold))
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(AppTheme.uiAccent.opacity(0.12), in: Capsule())
+                                .foregroundStyle(AppTheme.uiAccent)
+                        }
+                    }
                     Spacer()
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                 }
-                if let avg = avgMastery {
-                    Text("\(avg) %")
-                        .font(.system(size: 10, weight: .bold))
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background((avg < 40 ? AppTheme.uiDanger : avg < 65 ? Color.orange : AppTheme.uiAccent).opacity(0.15), in: Capsule())
-                        .foregroundStyle(avg < 40 ? AppTheme.uiDanger : avg < 65 ? Color.orange : AppTheme.uiAccent)
+                if !J.str(s, "ed_subject_name").isEmpty {
+                    Text("ED · \(J.str(s, "ed_subject_name"))")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                FlowLayout(spacing: 6) {
+                    if withBody > 0 {
+                        cardChip("\(withBody) cours")
+                    }
+                    if let avg = avgMastery {
+                        cardChip("\(avg) %", tint: avg < 40 ? AppTheme.uiDanger : avg < 65 ? Color.orange : AppTheme.uiAccent)
+                    }
+                    if attCount > 0 {
+                        cardChip("\(attCount) 📎")
+                    }
+                    if !J.str(s, "teacher_notes").isEmpty {
+                        cardChip("attentes prof", tint: .purple)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .themeCard()
         }
         .buttonStyle(.plain)
+    }
+
+    private func cardChip(_ text: String, tint: Color? = nil) -> some View {
+        let color = tint ?? .secondary
+        return Text(text).font(.system(size: 10, weight: .semibold))
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(tint == nil ? Color.white.opacity(0.10) : color.opacity(0.15), in: Capsule())
+            .foregroundStyle(color)
     }
 }
 
@@ -175,18 +209,34 @@ private struct SubjectIcon: View {
     let store: WorkspaceStore
     var size: CGFloat = 38
 
-    private var fileId: String? {
-        let digits = J.str(subject, "icon_id").filter(\.isNumber)
-        guard let n = Int(digits), (1...464).contains(n) else { return nil }
+    /// Ids affichés dans le picker — mêmes que SUBJECT_ICON_PICKER du site :
+    /// 58 glyphes canoniques (001-058) + icônes matières scolaires (349-464).
+    static let pickerFileIds: [String] =
+        (1...58).map { String(format: "%03d", $0) } + (349...464).map(String.init)
+
+    /// subjectIconId() du web : ids 1-58 et 349-464 directs, 59-348
+    /// canonisés par blocs de 58 vers 001-058.
+    static func fileId(forIconValue raw: Any?) -> String? {
+        let d = String(describing: raw ?? "").filter(\.isNumber)
+        guard let n = Int(d), (1...464).contains(n) else { return nil }
         if (59...348).contains(n) {
             return String(format: "%03d", (n - 59) % 58 + 1)
         }
         return String(format: "%03d", n)
     }
 
+    static func url(fileId: String, store: WorkspaceStore) -> URL? {
+        guard let user = store.api.auth.username else { return nil }
+        return URL(string: "\(Config.siteBase)/account/\(Config.encoded(user))/assets/subject-icons/\(fileId).svg")
+    }
+
+    private var fileId: String? {
+        Self.fileId(forIconValue: J.str(subject, "icon_id"))
+    }
+
     private var url: URL? {
-        guard let id = fileId, let user = store.api.auth.username else { return nil }
-        return URL(string: "\(Config.siteBase)/account/\(Config.encoded(user))/assets/subject-icons/\(id).svg")
+        guard let id = fileId else { return nil }
+        return Self.url(fileId: id, store: store)
     }
 
     private var initial: some View {
@@ -200,17 +250,86 @@ private struct SubjectIcon: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .fill(AppTheme.uiAccent.opacity(0.12))
             if let url {
-                AsyncImage(url: url) { img in
-                    img.resizable().scaledToFit().padding(7)
-                } placeholder: {
-                    initial
-                }
+                SVGRemoteIcon(url: url)
+                    .padding(5)
             } else {
                 initial
             }
         }
         .frame(width: size, height: size)
     }
+}
+
+/// Rendu d'un SVG distant via WKWebView — AsyncImage ne sait pas afficher
+/// le format SVG. Le glyph est blanc sur fond transparent : il hérite du
+/// fond teinte de la carte (sombre) comme sur le site.
+private struct SVGRemoteIcon: UIViewRepresentable {
+    let url: URL
+
+    func makeUIView(context: Context) -> WKWebView {
+        let wv = WKWebView()
+        wv.isOpaque = false
+        wv.backgroundColor = .clear
+        wv.underPageBackgroundColor = .clear
+        wv.scrollView.backgroundColor = .clear
+        wv.scrollView.isScrollEnabled = false
+        wv.isUserInteractionEnabled = false
+        load(into: wv)
+        return wv
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        if uiView.url?.absoluteString != url.absoluteString { load(into: uiView) }
+    }
+
+    private func load(into wv: WKWebView) {
+        // <img> en object-fit:contain → le SVG remplit le cadre sans être
+        // rogné, comme le <img class="ws-subject-icon-img"> du site.
+        let html = """
+        <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>html,body{margin:0;padding:0;background:transparent}img{width:100%;height:100%;object-fit:contain;display:block}</style>
+        </head><body><img src="\(url.absoluteString)"></body></html>
+        """
+        wv.loadHTMLString(html, baseURL: url)
+    }
+}
+
+/// Compte les ids dans une colonne JSON d'attachements (tableau de
+/// strings ou d'objets {id}) — attIds() côté site.
+private func jsonIdArrayCount(_ raw: Any?) -> Int {
+    var value = raw
+    if let s = value as? String, !s.isEmpty, let d = s.data(using: .utf8) {
+        value = try? JSONSerialization.jsonObject(with: d)
+    }
+    guard let arr = value as? [Any] else { return 0 }
+    return arr.compactMap { item -> String? in
+        if let s = item as? String { return s }
+        if let d = item as? [String: Any] { return J.optStr(d, "id") }
+        return nil
+    }.filter { !$0.isEmpty }.count
+}
+
+/// Nombre d'éléments dans une colonne JSON tableau (gaps, tests_results,
+/// methods, flashcards.cards…) — les compteurs des chips chapitre.
+private func jsonArrayCount(_ raw: Any?) -> Int {
+    var value = raw
+    if let s = value as? String, !s.isEmpty, let d = s.data(using: .utf8) {
+        value = try? JSONSerialization.jsonObject(with: d)
+    }
+    if let arr = value as? [Any] { return arr.count }
+    if let dict = value as? [String: Any] {
+        for key in ["cards", "sessions", "items", "results"] {
+            if let arr = dict[key] as? [Any] { return arr.count }
+        }
+    }
+    return 0
+}
+
+/// Item de sheet pour ouvrir une tâche depuis Matières/Chapitre.
+private struct TaskSheetItem: Identifiable {
+    let id: String
+    let table: String
+    let row: [String: Any]
 }
 
 private extension Dictionary where Key == String, Value == Any {
@@ -233,6 +352,7 @@ struct SubjectDetailView: View {
     @State private var showEvaluation = false
     @State private var showExamTemplates = false
     @State private var showQuiz = false
+    @State private var selectedTask: TaskSheetItem? = nil
     @State private var query = ""
     /// Onglet matière : content / readings / calculator / converter —
     /// comme state.subjectTab web, filtré par les flags has_*.
@@ -331,29 +451,28 @@ struct SubjectDetailView: View {
         return [:]
     }
 
-    private func masteryOf(_ c: [String: Any]) -> Int? {
-        var raw: Any? = c["mastery"]
-        if let str = raw as? String, let d = str.data(using: .utf8),
-           let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { raw = j }
-        guard let m = raw as? [String: Any] else { return nil }
-        let avg = (m["avg"] as? Double) ?? (m["avg"] as? Int).map { Double($0) } ?? (m["avg"] as? NSNumber)?.doubleValue
-        return avg.map { Int(min(100, max(0, $0.rounded()))) }
+    /// Pièces jointes de la matière (attachements_id, JSON) — compteur
+    /// pour le chip d'en-tête, comme attIds() côté site.
+    private var subjectAttachmentCount: Int {
+        jsonIdArrayCount(subject["attachements_id"])
     }
 
-    private func dueCards(_ c: [String: Any]) -> Int {
-        let raw = J.str(c, "flashcards")
-        guard !raw.isEmpty, raw != "[]", let data = raw.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) else { return 0 }
-        var cards: [[String: Any]] = []
-        if let dict = json as? [String: Any], let arr = dict["cards"] as? [[String: Any]] { cards = arr }
-        else if let arr = json as? [[String: Any]] { cards = arr }
-        let today = J.todayKey()
-        let iso = try? NSRegularExpression(pattern: #"^\d{4}-\d{2}-\d{2}$"#)
-        return cards.filter { card in
-            let d = J.str(card, "due")
-            guard !d.isEmpty, iso?.firstMatch(in: d, range: NSRange(d.startIndex..., in: d)) != nil else { return true }
-            return d <= today
-        }.count
+    /// Tâches liées à la matière — non terminées d'abord puis par date,
+    /// sous-tâches exclues (même tri que renderSubjectDetail).
+    private var subjectTasks: [(table: String, row: [String: Any])] {
+        let sid = J.int(subject, "subject_id")
+        return store.allRows()
+            .filter {
+                J.int($0.row, "subject_id") == sid && J.int($0.row, "parenttasks_id") == 0
+            }
+            .sorted { a, b in
+                let da = J.rowDone(a.row, a.table) ? 1 : 0
+                let db = J.rowDone(b.row, b.table) ? 1 : 0
+                if da != db { return da < db }
+                let ka = J.str(a.row, "next_date").isEmpty ? J.str(a.row, "remind_date") : J.str(a.row, "next_date")
+                let kb = J.str(b.row, "next_date").isEmpty ? J.str(b.row, "remind_date") : J.str(b.row, "next_date")
+                return ka.isEmpty ? kb.isEmpty ? true : false : (kb.isEmpty ? false : ka < kb)
+            }
     }
 
     /// En-tête fixe : identité matière, synthèse, onglets d'outillage.
@@ -361,16 +480,42 @@ struct SubjectDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             // En-tête matière
             VStack(alignment: .leading, spacing: 8) {
-                Text(J.str(subject, "subject_name")).font(.title2.weight(.bold))
-                HStack(spacing: 6) {
-                    Text("\(chapters.count) chapitre\(chapters.count > 1 ? "s" : "")")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if !J.str(subject, "ed_subject_code").isEmpty {
-                        Text(J.str(subject, "ed_subject_code"))
-                            .font(.system(size: 10, weight: .bold))
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(AppTheme.uiAccent.opacity(0.12), in: Capsule())
-                            .foregroundStyle(AppTheme.uiAccent)
+                HStack(alignment: .center, spacing: 12) {
+                    SubjectIcon(subject: subject, store: store, size: 42)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(J.str(subject, "subject_name")).font(.title2.weight(.bold))
+                        HStack(spacing: 6) {
+                            Text("\(chapters.count) chapitre\(chapters.count > 1 ? "s" : "")")
+                                .font(.caption).foregroundStyle(.secondary)
+                            if !J.str(subject, "ed_subject_code").isEmpty {
+                                Text(J.str(subject, "ed_subject_code"))
+                                    .font(.system(size: 10, weight: .bold))
+                                    .padding(.horizontal, 7).padding(.vertical, 3)
+                                    .background(AppTheme.uiAccent.opacity(0.12), in: Capsule())
+                                    .foregroundStyle(AppTheme.uiAccent)
+                            }
+                            if !J.str(subject, "ed_subject_name").isEmpty {
+                                Text("ED · \(J.str(subject, "ed_subject_name"))")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .padding(.horizontal, 7).padding(.vertical, 3)
+                                    .background(Color.white.opacity(0.10), in: Capsule())
+                                    .foregroundStyle(.secondary)
+                            }
+                            if subjectAttachmentCount > 0 {
+                                Label("\(subjectAttachmentCount)", systemImage: "paperclip")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .padding(.horizontal, 7).padding(.vertical, 3)
+                                    .background(Color.white.opacity(0.10), in: Capsule())
+                                    .foregroundStyle(.secondary)
+                            }
+                            if !J.str(subject, "teacher_notes").isEmpty {
+                                Label("attentes prof", systemImage: "graduationcap")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .padding(.horizontal, 7).padding(.vertical, 3)
+                                    .background(Color.white.opacity(0.10), in: Capsule())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
             }
@@ -399,6 +544,30 @@ struct SubjectDetailView: View {
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.uiAccent.opacity(0.35), lineWidth: 1))
             }
             .buttonStyle(.plain)
+
+            // Outils matière — mêmes boutons ghost que le site : quiz en
+            // direct + méthodes d'apprentissage (compteur de templates).
+            HStack(spacing: 10) {
+                Button { showQuiz = true } label: {
+                    Label("Quiz en direct", systemImage: "sparkles")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                let tplCount = EvaluationSheet.parseSubjectTemplates(subject).count
+                Button { showExamTemplates = true } label: {
+                    Label("Méthodes d'apprentissage\(tplCount > 0 ? " · \(tplCount)" : "")",
+                          systemImage: "list.clipboard")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+            }
 
             // Onglets outillage — visibles seulement si la matière active
             // au moins un flag (has_readings / has_calculator / has_converter).
@@ -453,6 +622,20 @@ struct SubjectDetailView: View {
             if activeTab == "readings" {
                 ForEach(bookChapters, id: \.self.lessonRowId) { c in
                     chapterRow(c)
+                }
+            }
+            // Tâches liées à la matière — section « Tâches » du site,
+            // uniquement dans l'onglet Chapitres.
+            if activeTab == "content" && !subjectTasks.isEmpty {
+                Text("TÂCHES")
+                    .font(.system(size: 10, weight: .bold)).tracking(0.8)
+                    .foregroundStyle(.secondary)
+                ForEach(Array(subjectTasks.enumerated()), id: \.offset) { _, entry in
+                    TaskRow(entry: entry, store: store, showDate: true) {
+                        selectedTask = TaskSheetItem(
+                            id: "\(entry.table)-\(J.int(entry.row, "task_id"))",
+                            table: entry.table, row: entry.row)
+                    }
                 }
             }
         }
@@ -530,48 +713,29 @@ struct SubjectDetailView: View {
             .sheet(isPresented: $showQuiz) {
                 LumaQuizSheet(store: store, subject: subject, chapters: chapters)
             }
+            .sheet(item: $selectedTask) { item in
+                TaskDetailView(store: store, table: item.table, row: item.row) {
+                    selectedTask = nil
+                }
+            }
         }
     }
 
     private func chapterRow(_ c: [String: Any]) -> some View {
-        let mastery = masteryOf(c)
-        let due = dueCards(c)
-        let hasCourse = !WorkspaceStore.courseDays(of: c).isEmpty
         return Button { onPickChapter(c) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
+                    SubjectIcon(subject: subject, store: store, size: 30)
                     Text(J.str(c, "lesson_name")).font(.subheadline.weight(.semibold))
                     Spacer()
-                    if J.bool(c, "awaiting_evaluation") {
-                        Text("Éval").font(.system(size: 9, weight: .bold))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.orange.opacity(0.15), in: Capsule())
-                            .foregroundStyle(.orange)
-                    }
-                    if J.str(c, "lesson_scope") == "global" {
-                        Text("Global").font(.system(size: 9, weight: .bold))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.yellow.opacity(0.18), in: Capsule())
-                            .foregroundStyle(.yellow)
-                    }
-                    if J.bool(c, "is_method") {
-                        Text("Méthode").font(.system(size: 9, weight: .bold))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.white.opacity(0.1), in: Capsule())
-                            .foregroundStyle(.secondary)
-                    }
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
                 }
-                HStack(spacing: 6) {
-                    if let m = mastery {
-                        chip("\(m) %", color: m < 40 ? AppTheme.uiDanger : m < 65 ? Color.orange : AppTheme.uiAccent)
-                    }
-                    if hasCourse { chip("cours ✓", color: AppTheme.uiAccent) }
-                    if due > 0 { chip("\(due) carte\(due > 1 ? "s" : "") due\(due > 1 ? "s" : "")", color: Color.orange) }
-                    if let d = J.date(c, "tests_date") {
-                        chip("test \(J.fmtDate(d))", color: .secondary)
-                    }
+                // chapterRowHTML() du site : description puis tous les chips.
+                let desc = J.str(c, "lesson_description")
+                if !desc.isEmpty {
+                    Text(desc).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
+                ChapterStatusChips(chapter: c)
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -580,11 +744,76 @@ struct SubjectDetailView: View {
         }
         .buttonStyle(.plain)
     }
+}
 
-    private func chip(_ text: String, color: Color) -> some View {
-        Text(text).font(.system(size: 10, weight: .semibold))
+/// Tous les chips de statut d'un chapitre — chapterChipsHTML() du site :
+/// portée, type, dates, cours, flashcards, maîtrise, lacunes, séances,
+/// tests, pièces jointes, méthodes, attentes prof. Utilisé dans les
+/// lignes de la liste matière et dans l'en-tête du chapitre.
+private struct ChapterStatusChips: View {
+    let chapter: [String: Any]
+
+    private var mastery: Int? {
+        var raw: Any? = chapter["mastery"]
+        if let s = raw as? String, let d = s.data(using: .utf8),
+           let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { raw = j }
+        guard let m = raw as? [String: Any] else { return nil }
+        let avg = (m["avg"] as? Double) ?? (m["avg"] as? Int).map { Double($0) } ?? (m["avg"] as? NSNumber)?.doubleValue
+        return avg.map { Int(min(100, max(0, $0.rounded()))) }
+    }
+
+    private var flashcardCounts: (total: Int, due: Int) {
+        let today = J.todayKey()
+        let cards = ChapterDetailView.flashcards(of: chapter).filter { !J.str($0, "front").isEmpty }
+        let due = cards.filter { card in
+            let d = J.str(card, "due")
+            return d.isEmpty || !d.hasPrefix("20") || d <= today
+        }.count
+        return (cards.count, due)
+    }
+
+    private var attachmentCount: Int {
+        jsonIdArrayCount(chapter["linked_files"]) + jsonIdArrayCount(chapter["attachements_id"])
+    }
+
+    var body: some View {
+        FlowLayout(spacing: 6) {
+            if J.str(chapter, "lesson_scope") == "global" { chip("leçon globale", tint: .yellow) }
+            if J.bool(chapter, "is_method") { chip("méthode") }
+            if J.bool(chapter, "is_yearly") { chip("annuel") }
+            if J.bool(chapter, "is_book") { chip("lecture") }
+            if J.bool(chapter, "awaiting_evaluation") { chip("éval en attente", tint: .orange) }
+            if let d = J.date(chapter, "tests_date") { chip("test \(J.fmtDate(d))", tint: AppTheme.uiAccent) }
+            if let d = J.date(chapter, "session_date") { chip("séance \(J.fmtDate(d))") }
+            if !WorkspaceStore.courseDays(of: chapter).isEmpty {
+                chip("cours ✓", tint: AppTheme.uiAccent)
+            } else {
+                chip("pas de cours")
+            }
+            let fc = flashcardCounts
+            if fc.total > 0 { chip("flashcards", tint: fc.due > 0 ? .orange : nil) }
+            if fc.due > 0 { chip("\(fc.due) ⚡", tint: .orange) }
+            if let m = mastery {
+                chip("\(m) %", tint: m < 40 ? AppTheme.uiDanger : m < 65 ? .orange : AppTheme.uiAccent)
+            }
+            let gaps = jsonArrayCount(chapter["gaps"])
+            if gaps > 0 { chip("\(gaps) lacune\(gaps > 1 ? "s" : "") ⚠", tint: AppTheme.uiDanger) }
+            let plan = jsonArrayCount(chapter["review_plan"])
+            if plan > 0 { chip("\(plan) ↻") }
+            let results = jsonArrayCount(chapter["tests_results"])
+            if results > 0 { chip("\(results) ✎") }
+            if attachmentCount > 0 { chip("\(attachmentCount) 📎") }
+            let methods = jsonArrayCount(chapter["methods"])
+            if methods > 0 { chip("\(methods) 🧠") }
+            if !J.str(chapter, "teacher_notes").isEmpty { chip("🎓", tint: .purple) }
+        }
+    }
+
+    private func chip(_ text: String, tint: Color? = nil) -> some View {
+        let color = tint ?? .secondary
+        return Text(text).font(.system(size: 10, weight: .semibold))
             .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(color.opacity(0.15), in: Capsule())
+            .background(tint == nil ? Color.white.opacity(0.10) : color.opacity(0.15), in: Capsule())
             .foregroundStyle(color)
     }
 }
@@ -633,6 +862,7 @@ struct ChapterDetailView: View {
     @State private var attFiles: [String: [String: Any]] = [:] // nodeId -> {name,size,path,source,remote_path}
     @State private var attShareURL: URL? = nil
     @State private var restorableJobId: Int? = nil
+    @State private var selectedTask: TaskSheetItem? = nil
 
     private var courseDaysEmpty: Bool {
         WorkspaceStore.courseDays(of: chapter).isEmpty
@@ -657,6 +887,40 @@ struct ChapterDetailView: View {
     // MARK: - AI actions (learning worker)
 
     private func chapterId() -> Int { J.int(chapter, "lesson_id") }
+
+    /// Tâches liées au chapitre — même filtre/triest que la section
+    /// « Tâches » de la page chapitre du site.
+    private var chapterTasks: [(table: String, row: [String: Any])] {
+        let cid = chapterId()
+        return store.allRows()
+            .filter {
+                J.int($0.row, "chapter_id") == cid && J.int($0.row, "parenttasks_id") == 0
+            }
+            .sorted { a, b in
+                let da = J.rowDone(a.row, a.table) ? 1 : 0
+                let db = J.rowDone(b.row, b.table) ? 1 : 0
+                if da != db { return da < db }
+                let ka = J.str(a.row, "next_date").isEmpty ? J.str(a.row, "remind_date") : J.str(a.row, "next_date")
+                let kb = J.str(b.row, "next_date").isEmpty ? J.str(b.row, "remind_date") : J.str(b.row, "next_date")
+                return ka.isEmpty ? kb.isEmpty : ka < kb
+            }
+    }
+
+    private var chapterTasksPanel: some View {
+        Group {
+            if !chapterTasks.isEmpty {
+                ChapterPanel(eyebrow: "SUIVI", title: "Tâches liées") {
+                    ForEach(Array(chapterTasks.enumerated()), id: \.offset) { _, entry in
+                        TaskRow(entry: entry, store: store, showDate: true) {
+                            selectedTask = TaskSheetItem(
+                                id: "\(entry.table)-\(J.int(entry.row, "task_id"))",
+                                table: entry.table, row: entry.row)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     /// Même flux que runCourseGeneration() web : reprise de job, with_diagram
     /// selon le flag matière, regenerate si un cours généré existe, puis
@@ -928,6 +1192,7 @@ struct ChapterDetailView: View {
                 methodPanel
                 helpPanel
                 infoPanel
+                chapterTasksPanel
                 ForEach(Array(chapterLinks.enumerated()), id: \.offset) { _, link in
                     linksPanel(link.0, link.1)
                 }
@@ -1118,6 +1383,11 @@ struct ChapterDetailView: View {
             )) { item in
                 ActivityView(activityItems: [item.url])
             }
+            .sheet(item: $selectedTask) { item in
+                TaskDetailView(store: store, table: item.table, row: item.row) {
+                    selectedTask = nil
+                }
+            }
     }
 
     /// Titre de l'écran de chargement IA selon l'opération en cours
@@ -1148,13 +1418,10 @@ struct ChapterDetailView: View {
             HStack(alignment: .top) {
                 Text(J.str(chapter, "lesson_name")).font(.title2.weight(.bold))
                 Spacer()
-                if J.bool(chapter, "awaiting_evaluation") {
-                    Text("Évaluation attendue").font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Color.orange.opacity(0.15), in: Capsule())
-                        .foregroundStyle(.orange)
-                }
             }
+            // Chips de statut — chapterChipsHTML() du site : portée, type,
+            // dates, compteurs flashcards/lacunes/séances/tests/pièces.
+            ChapterStatusChips(chapter: chapter)
             let desc = J.str(chapter, "lesson_description")
             if !desc.isEmpty {
                 Text(desc).font(.callout).foregroundStyle(.secondary)
@@ -1696,7 +1963,7 @@ struct FlashcardReviewSheet: View {
                             }
                             // SM-2 grades — same mapping as the web reviewer
                             HStack(spacing: 10) {
-                                gradeButton("Peu compris", q: 2, hint: "rév. demain", color: .orange)
+                                gradeButton("Peu compris", q: 2, hint: "rév. demain", tint: .orange)
                                 gradeButton("Compris", q: 4, hint: "intervalle normal", color: .blue)
                                 gradeButton("Parfait", q: 5, hint: "intervalle prolongé", color: .green)
                             }
@@ -1859,6 +2126,10 @@ struct SubjectEditorView: View {
     @State private var teacherNotes = ""
     @State private var aiComments = ""
     @State private var isForeignLanguage = false
+    @State private var foreignLanguage = ""
+    @State private var chaptersDiagram = false
+    @State private var iconId = ""
+    @State private var showIconPicker = false
     @State private var hasCalculator = false
     @State private var hasConverter = false
     @State private var hasReadings = false
@@ -1881,16 +2152,34 @@ struct SubjectEditorView: View {
                     TextField("Code ED", text: $edCode)
                         .autocorrectionDisabled().textInputAutocapitalization(.characters)
                     TextField("Nom ED", text: $edName)
+                    Button { showIconPicker = true } label: {
+                        HStack(spacing: 10) {
+                            iconPreview
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Icône de la matière").font(.body)
+                                Text(iconId.isEmpty ? "Aucune — initiale du nom" : "Icône \(iconId)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }
+                    }
+                    .buttonStyle(.plain)
                     Toggle("Matière de langue étrangère", isOn: $isForeignLanguage)
+                    if isForeignLanguage {
+                        TextField("Langue de la matière (ex. anglais, espagnol…)", text: $foreignLanguage)
+                            .autocorrectionDisabled()
+                    }
                 }
                 Section {
                     Toggle("Onglet Lectures (livres)", isOn: $hasReadings)
                     Toggle("Onglet Calculatrice", isOn: $hasCalculator)
                     Toggle("Onglet Convertisseur", isOn: $hasConverter)
+                    Toggle("Schéma dans les chapitres", isOn: $chaptersDiagram)
                 } header: {
                     Text("Onglets de la matière")
                 } footer: {
-                    Text("Active des onglets d'outils dans la page de la matière — livres (chapitres marqués « Lecture »), calculatrice et convertisseur.")
+                    Text("Active des onglets d'outils dans la page de la matière — livres (chapitres marqués « Lecture »), calculatrice et convertisseur — et le schéma animé dans les chapitres.")
                 }
                 Section {
                     if !store.methodOptions().isEmpty {
@@ -1956,10 +2245,16 @@ struct SubjectEditorView: View {
                 teacherNotes = J.str(s, "teacher_notes")
                 aiComments = J.str(s, "ai_comments")
                 isForeignLanguage = J.bool(s, "is_foreign_language")
+                foreignLanguage = J.str(s, "foreign_language")
+                chaptersDiagram = WorkspaceStore.flagOn(s["chapters_diagram"])
+                iconId = SubjectIcon.fileId(forIconValue: s["icon_id"]) ?? ""
                 hasCalculator = WorkspaceStore.flagOn(s["has_calculator"])
                 hasConverter = WorkspaceStore.flagOn(s["has_converter"])
                 hasReadings = WorkspaceStore.flagOn(s["has_readings"])
                 methods = methodIdSet(s["methods"])
+            }
+            .sheet(isPresented: $showIconPicker) {
+                SubjectIconPickerSheet(store: store, selection: $iconId)
             }
             .alert("Nom du modèle", isPresented: $showSaveTemplate) {
                 TextField("ex. Matière type", text: $templateName)
@@ -1988,10 +2283,28 @@ struct SubjectEditorView: View {
         if !s("teacher_notes").isEmpty { teacherNotes = s("teacher_notes") }
         if !s("ai_comments").isEmpty { aiComments = s("ai_comments") }
         isForeignLanguage = J.bool(p, "is_foreign_language")
+        foreignLanguage = J.str(p, "foreign_language")
+        chaptersDiagram = WorkspaceStore.flagOn(p["chapters_diagram"])
+        iconId = SubjectIcon.fileId(forIconValue: p["icon_id"]) ?? ""
         hasCalculator = WorkspaceStore.flagOn(p["has_calculator"])
         hasConverter = WorkspaceStore.flagOn(p["has_converter"])
         hasReadings = WorkspaceStore.flagOn(p["has_readings"])
         methods = methodIdSet(p["methods"])
+    }
+
+    /// Aperçu de l'icône choisie dans la ligne « Icône de la matière ».
+    private var iconPreview: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(AppTheme.uiAccent.opacity(0.12))
+            if !iconId.isEmpty, let url = SubjectIcon.url(fileId: iconId, store: store) {
+                SVGRemoteIcon(url: url).padding(4)
+            } else {
+                Text(String(name.prefix(1)).uppercased())
+                    .font(.headline.weight(.bold)).foregroundStyle(AppTheme.uiAccent)
+            }
+        }
+        .frame(width: 34, height: 34)
     }
 
     private func saveTemplate() async {
@@ -2007,6 +2320,9 @@ struct SubjectEditorView: View {
             "tests_comments": testsComments,
             "teacher_notes": teacherNotes,
             "is_foreign_language": isForeignLanguage ? 1 : 0,
+            "foreign_language": foreignLanguage,
+            "chapters_diagram": chaptersDiagram ? 1 : 0,
+            "icon_id": iconId,
             "has_calculator": hasCalculator ? 1 : 0,
             "has_converter": hasConverter ? 1 : 0,
             "has_readings": hasReadings ? 1 : 0,
@@ -2067,6 +2383,9 @@ struct SubjectEditorView: View {
             "tests_comments": testsComments,
             "teacher_notes": teacherNotes,
             "is_foreign_language": isForeignLanguage ? 1 : 0,
+            "foreign_language": foreignLanguage,
+            "chapters_diagram": chaptersDiagram ? 1 : 0,
+            "icon_id": iconId,
             "has_calculator": hasCalculator ? 1 : 0,
             "has_converter": hasConverter ? 1 : 0,
             "has_readings": hasReadings ? 1 : 0,
@@ -2525,6 +2844,59 @@ struct ChapterEditorView: View {
 }
 
 /// Multi-select sheet for parents/childs chapter links (CSV id columns).
+/// Sélecteur d'icône matière — même liste que SUBJECT_ICON_PICKER du site
+/// (58 glyphes canoniques + 116 icônes scolaires), « — » = aucune.
+private struct SubjectIconPickerSheet: View {
+    @ObservedObject var store: WorkspaceStore
+    @Binding var selection: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], spacing: 8) {
+                    iconCell(fileId: nil)
+                    ForEach(SubjectIcon.pickerFileIds, id: \.self) { id in
+                        iconCell(fileId: id)
+                    }
+                }
+                .padding(16)
+            }
+            .background(store.theme.backgroundView())
+            .navigationTitle("Icône de la matière")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("OK") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func iconCell(fileId: String?) -> some View {
+        let selected = (fileId ?? "") == selection
+        return Button {
+            selection = fileId ?? ""
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(AppTheme.uiAccent.opacity(selected ? 0.25 : 0.10))
+                if let fileId, let url = SubjectIcon.url(fileId: fileId, store: store) {
+                    SVGRemoteIcon(url: url).padding(6)
+                } else {
+                    Text("—").font(.title3.weight(.bold)).foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(selected ? AppTheme.uiAccent : AppTheme.uiLine, lineWidth: selected ? 2 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 private struct ChapterPickSheet: View {
     @ObservedObject var store: WorkspaceStore
     let title: String

@@ -499,7 +499,7 @@ private extension Dictionary where Key == String, Value == Any {
 
 // MARK: - Row
 
-private struct TaskRow: View {
+struct TaskRow: View {
     let entry: (table: String, row: [String: Any])
     @ObservedObject var store: WorkspaceStore
     var showDate = true
