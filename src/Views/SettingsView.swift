@@ -24,8 +24,6 @@ struct SettingsView: View {
     @State private var stats: [String: Any]?
     @State private var statsLoading = false
     @State private var showWorkspaceAdmin = false
-    /// Distance de scroll vers le bas — pilote le flou du haut.
-    @State private var scrollDistance: CGFloat = 0
     @State private var showAIPrefs = false
     @State private var showExamTemplate = false
     @State private var sessionBusy = false
@@ -163,10 +161,6 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                ScrollOffsetProbe()
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
                 personalizationSection
 
                 storageSection
@@ -191,8 +185,6 @@ struct SettingsView: View {
                 securitySection
             }
             .scrollContentBackground(.hidden)
-            .trackScrollDistance($scrollDistance)
-            .overlay(alignment: .top) { TopScrollFade(opacity: min(1, scrollDistance / 24)) }
                         .background { store.theme.backgroundView() }
             .navigationTitle("Réglages")
             .task {

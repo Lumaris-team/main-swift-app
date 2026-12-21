@@ -27,9 +27,6 @@ struct TimetableView: View {
     /// Pull-to-refresh en cours : overlay « connexion ED » pendant le
     /// login natif complet (plusieurs requêtes ED + envoi session/full).
     @State private var edRefreshing = false
-    /// Distance de scroll vers le bas — pilote l'opacité du flou d'en-tête.
-    @State private var scrollDistance: CGFloat = 0
-
     private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
     private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
     private let weekKeys = ["semaineA", "semaineB"]
@@ -215,10 +212,6 @@ struct TimetableView: View {
                     }
                 } else {
                     List {
-                        ScrollOffsetProbe()
-                            .listRowInsets(EdgeInsets())
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
                         ForEach(daySections) { section in
                             Section {
                                 ForEach(section.entries) { entry in
@@ -238,12 +231,9 @@ struct TimetableView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
-                    .trackScrollDistance($scrollDistance)
+                    .contentMargins(.top, 0)
                     .safeAreaInset(edge: .top, spacing: 0) {
                         topBars
-                            .background(alignment: .top) {
-                                HeaderScrollBlur(height: 210, opacity: min(1, scrollDistance / 24))
-                            }
                     }
                     .overlay {
                         if daySections.isEmpty {

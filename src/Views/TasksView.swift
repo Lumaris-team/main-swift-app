@@ -16,8 +16,6 @@ struct TasksView: View {
     @AppStorage("taskGroupBy") private var groupBy = "due"
     @AppStorage("taskSortBy") private var sortBy = "date"
     @AppStorage("taskSortDir") private var sortDir = 1 // 1 asc, -1 desc
-    /// Distance de scroll vers le bas — pilote l'opacité du flou d'en-tête.
-    @State private var scrollDistance: CGFloat = 0
     /// Posé par TimetableView : les cours adjacents ont disparu à
     /// l'actualisation → le premier filtre fond de « Aujourd'hui » vers
     /// « Après-cours » et désigne l'affichage après-cours.
@@ -314,10 +312,6 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             List {
-                    ScrollOffsetProbe()
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
                     ForEach(groups) { group in
                         if !group.title.isEmpty {
                             Section {
@@ -347,6 +341,7 @@ struct TasksView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .contentMargins(.top, 0)
                 .animation(.easeInOut(duration: 0.25), value: taskListAnimationKey)
                 .overlay {
                     if groups.isEmpty && !store.isLoading {
@@ -368,7 +363,6 @@ struct TasksView: View {
                         }
                     }
                 }
-                .trackScrollDistance($scrollDistance)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     GlassPicker(
                         items: pickerEntries.map { (icon: $0.icon as String?, title: $0.title) },
@@ -378,9 +372,6 @@ struct TasksView: View {
                     .padding(.horizontal)
                     .padding(.top, -4)
                     .padding(.bottom, 4)
-                    .background(alignment: .top) {
-                        HeaderScrollBlur(height: 110, opacity: min(1, scrollDistance / 24))
-                    }
                 }
             .background { store.theme.backgroundView() }
             .toolbar {

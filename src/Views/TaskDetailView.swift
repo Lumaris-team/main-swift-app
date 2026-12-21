@@ -65,8 +65,6 @@ struct TaskDetailView: View {
     @State private var aiLaunching = false
     @State private var aiLaunchTitle = ""
     @State private var aiLaunchStatus = ""
-    /// Distance de scroll vers le bas — pilote le flou du haut.
-    @State private var scrollDistance: CGFloat = 0
 
     private var currentRow: [String: Any] {
         store.taskEntry(taskId: J.int(row, "task_id"))?.row ?? row
@@ -277,7 +275,6 @@ struct TaskDetailView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    ScrollOffsetProbe()
                     VStack(alignment: .leading, spacing: 8) {
                         Text(J.str(currentRow, "title").isEmpty ? "Sans titre" : J.str(currentRow, "title"))
                             .font(.title2.weight(.semibold))
@@ -418,8 +415,6 @@ struct TaskDetailView: View {
                 }
                 .padding()
             }
-            .trackScrollDistance($scrollDistance)
-            .overlay(alignment: .top) { TopScrollFade(opacity: min(1, scrollDistance / 24)) }
             .frostedScrollSurface()
             .navigationTitle("Tâche")
             .navigationBarTitleDisplayMode(.inline)
