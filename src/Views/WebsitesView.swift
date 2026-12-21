@@ -12,8 +12,6 @@ struct WebsitesView: View {
     @State private var showAdd = false
     @State private var editing: [String: Any]?
     @State private var query = ""
-    /// Distance de scroll vers le bas — pilote le flou du haut.
-    @State private var scrollDistance: CGFloat = 0
 
     /// Sites filtrés par la recherche de la barre du haut.
     private var visibleWebsites: [[String: Any]] {
@@ -27,8 +25,6 @@ struct WebsitesView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 0) {
-                    ScrollOffsetProbe()
                 if visibleWebsites.isEmpty && !loading {
                     ContentUnavailableView("Aucun website",
                                            systemImage: "globe",
@@ -71,11 +67,8 @@ struct WebsitesView: View {
                         }
                     }
                     .padding()
-                    }
                 }
             }
-            .trackScrollDistance($scrollDistance)
-            .overlay(alignment: .top) { TopScrollFade(opacity: min(1, scrollDistance / 24)) }
                         .background { store.theme.backgroundView() }
             .navigationTitle("Websites")
             .toolbar {
