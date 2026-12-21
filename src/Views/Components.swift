@@ -396,7 +396,7 @@ struct HeaderScrollBlur: View {
     var height: CGFloat
     /// Fraction haute du flou qui reste plein — la fondu est courte,
     /// uniquement sur la fin de la zone.
-    var solidFraction: CGFloat = 0.75
+    var solidFraction: CGFloat = 0.85
     var opacity: CGFloat = 1
 
     var body: some View {
@@ -473,7 +473,9 @@ struct TopScrollFade: View {
     var height: CGFloat = 150
     /// Fraction haute du flou qui reste opaque — le fondu commence en dessous
     /// (typiquement sous la barre/l'en-tête flottant).
-    var solidFraction: CGFloat = 0.3
+    var solidFraction: CGFloat = 0.85
+    /// Visibilité globale (0→1) — pilotée par le scroll pour une apparition douce.
+    var opacity: CGFloat = 1
 
     var body: some View {
         VStack(spacing: 0) {
@@ -489,7 +491,7 @@ struct TopScrollFade: View {
                         startPoint: .top, endPoint: .bottom
                     )
                 )
-                .opacity(0.55)
+                .opacity(0.55 * opacity)
             Spacer(minLength: 0)
         }
         .allowsHitTesting(false)

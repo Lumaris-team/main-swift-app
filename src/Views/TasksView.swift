@@ -340,7 +340,7 @@ struct TasksView: View {
                                 // qu'occuperait le texte de la pastille —
                                 // sinon les tâches décollent trop de la
                                 // barre en « après-cours » sans regroupement.
-                                Color.clear.frame(height: 12)
+                                Color.clear.frame(height: 6)
                             }
                         }
                     }
@@ -377,7 +377,7 @@ struct TasksView: View {
                     )
                     .padding(.horizontal)
                     .padding(.top, -4)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 4)
                     .background(alignment: .top) {
                         HeaderScrollBlur(height: 110, opacity: min(1, scrollDistance / 24))
                     }

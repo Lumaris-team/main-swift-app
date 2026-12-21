@@ -7,6 +7,8 @@ struct HomeView: View {
     @EnvironmentObject var auth: AuthManager
 
     @State private var now = Date()
+    /// Distance de scroll vers le bas — pilote le flou du haut.
+    @State private var scrollDistance: CGFloat = 0
     private let timer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     private var todayCount: Int {
@@ -20,6 +22,7 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    ScrollOffsetProbe()
                     // Hero
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
@@ -58,6 +61,8 @@ struct HomeView: View {
                 }
                 .padding()
             }
+            .trackScrollDistance($scrollDistance)
+            .overlay(alignment: .top) { TopScrollFade(opacity: min(1, scrollDistance / 24)) }
             .navigationTitle("Accueil")
             .onReceive(timer) { now = $0 }
         }
