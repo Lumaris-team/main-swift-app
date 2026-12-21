@@ -80,11 +80,13 @@ struct NavActions<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 8) {
             content()
         }
         .padding(4)
-        .liquidGlass()
+        // iOS 26 : pas de capsule commune — chaque NavActionLabel porte
+        // son propre glass, le fond partagé du ToolbarItem est masqué.
+        .sharedBackgroundHidden()
     }
 }
 
@@ -96,9 +98,10 @@ struct NavActionLabel: View {
 
     var body: some View {
         Image(systemName: icon)
-            .font(.title3.weight(.semibold))
+            .font(.callout.weight(.semibold))
             .frame(width: 36, height: 36)
             .foregroundStyle(accent)
+            .liquidGlass()
     }
 }
 
@@ -123,7 +126,7 @@ struct NavSearchField: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .frame(width: 120)
-        .liquidGlass()
+        .toolbarItemGlass()
     }
 }
 
@@ -165,6 +168,31 @@ extension View {
     func liquidGlass() -> some View {
         if #available(iOS 26.0, *) {
             glassEffect(.regular, in: Capsule())
+        } else {
+            background(.ultraThinMaterial)
+                .clipShape(Capsule())
+        }
+    }
+
+    /// Masque le fond glass partagé d'un ToolbarItem sur iOS 26 — chaque
+    /// sous-vue peut alors porter son propre glass sans doublon.
+    /// No-op en dessous d'iOS 26 (API inexistante).
+    @ViewBuilder
+    func sharedBackgroundHidden() -> some View {
+        if #available(iOS 26.0, *) {
+            sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+    }
+
+    /// Capsule matériau UNIQUEMENT sous iOS 26 — dans un ToolbarItem, iOS 26
+    /// rend déjà le contenu en Liquid Glass système : ajouter glassEffect
+    /// produirait un double glass. En dessous, capsule matériau maison.
+    @ViewBuilder
+    func toolbarItemGlass() -> some View {
+        if #available(iOS 26.0, *) {
+            self
         } else {
             background(.ultraThinMaterial)
                 .clipShape(Capsule())
