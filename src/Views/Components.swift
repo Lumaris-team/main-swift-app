@@ -417,6 +417,55 @@ struct HeaderScrollBlur: View {
     }
 }
 
+// MARK: - Scroll offset (iOS 17)
+
+/// `onScrollGeometryChange` exige iOS 18 — cette sonde + ce tracker
+/// donnent le décalage de scroll sur iOS 17 via les preferences.
+private struct ScrollTopKey: PreferenceKey {
+    static let defaultValue: CGFloat = -.greatestFiniteMagnitude
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// Sonde invisible à placer en PREMIER dans le contenu scrollable
+/// (ScrollView ou List). Dans une List, ajouter les modifiers de ligne
+/// pour la rendre invisible.
+struct ScrollOffsetProbe: View {
+    var body: some View {
+        GeometryReader { geo in
+            Color.clear.preference(
+                key: ScrollTopKey.self,
+                value: geo.frame(in: .named("lumarisScrollTop")).minY)
+        }
+        .frame(height: 0)
+    }
+}
+
+/// Suit le défilement : `distance` = points scrollés vers le bas depuis
+/// le sommet (0 au repos, croît avec le scroll, retombe à 0 en haut).
+private struct ScrollOffsetTracker: ViewModifier {
+    @Binding var distance: CGFloat
+    /// Position Y de la sonde au sommet — la plus haute valeur vue.
+    @State private var restY: CGFloat = -.greatestFiniteMagnitude
+
+    func body(content: Content) -> some View {
+        content
+            .coordinateSpace(name: "lumarisScrollTop")
+            .onPreferenceChange(ScrollTopKey.self) { y in
+                if y >= restY - 0.5 { restY = y }
+                distance = max(0, restY - y)
+            }
+    }
+}
+
+extension View {
+    /// distance de scroll vers le bas en points (≥ 0) — iOS 17 compatible.
+    func trackScrollDistance(_ distance: Binding<CGFloat>) -> some View {
+        modifier(ScrollOffsetTracker(distance: distance))
+    }
+}
+
 /// Flou dégradé en haut d'une zone scrollable — le contenu passe dessous
 /// et s'efface en fondu (pas de bord sec). À poser en `.overlay(alignment: .top)`
 /// APRÈS le `.safeAreaInset` des barres/pilules pour que le flou les recouvre.

@@ -27,8 +27,8 @@ struct TimetableView: View {
     /// Pull-to-refresh en cours : overlay « connexion ED » pendant le
     /// login natif complet (plusieurs requêtes ED + envoi session/full).
     @State private var edRefreshing = false
-    /// Opacité du flou d'en-tête — suit le scroll.
-    @State private var topBlurOpacity: CGFloat = 0
+    /// Distance de scroll vers le bas — pilote l'opacité du flou d'en-tête.
+    @State private var scrollDistance: CGFloat = 0
 
     private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
     private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
@@ -215,6 +215,10 @@ struct TimetableView: View {
                     }
                 } else {
                     List {
+                        ScrollOffsetProbe()
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
                         ForEach(daySections) { section in
                             Section {
                                 ForEach(section.entries) { entry in
@@ -234,15 +238,11 @@ struct TimetableView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
-                    .onScrollGeometryChange(for: CGFloat.self) { geo in
-                        geo.contentOffset.y + geo.contentInsets.top
-                    } action: { _, scrolled in
-                        topBlurOpacity = min(1, max(0, scrolled / 24))
-                    }
+                    .trackScrollDistance($scrollDistance)
                     .safeAreaInset(edge: .top, spacing: 0) {
                         topBars
                             .background(alignment: .top) {
-                                HeaderScrollBlur(height: 210, opacity: topBlurOpacity)
+                                HeaderScrollBlur(height: 210, opacity: min(1, scrollDistance / 24))
                             }
                     }
                     .overlay {
