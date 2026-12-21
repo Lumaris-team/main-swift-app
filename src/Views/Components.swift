@@ -83,7 +83,12 @@ struct NavActions<Content: View>: View {
         HStack(spacing: 8) {
             content()
         }
-        .padding(4)
+        // Pas de padding trailing : le bord droit de la capsule doit
+        // tomber à 16 pt du bord écran — la marge système des bar buttons
+        // iOS 26 — comme les barres de sélection en dessous.
+        .padding(.top, 4)
+        .padding(.bottom, 4)
+        .padding(.leading, 4)
         // Pas de capsule ici : chaque NavActionLabel porte son propre
         // glass. Le fond partagé du ToolbarItem est masqué en amont par
         // NavActionsToolbarItem (sharedBackgroundVisibility, iOS 26).

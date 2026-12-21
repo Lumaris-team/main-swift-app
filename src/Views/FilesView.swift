@@ -84,7 +84,6 @@ struct FilesView: View {
             }
             .background { store.theme.backgroundView() }
             .navigationTitle("Fichiers")
-            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if source == .edCloud && !edReadonly {

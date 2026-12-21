@@ -18,6 +18,10 @@ struct AppTheme {
     var accentStrong = AppTheme.uiAccentStrong
     var fontWeightName = "500"
     var fontSize: CGFloat = 16
+    /// Vrai tant qu'aucun réglage customization n'a été appliqué (ni miroir
+    /// disque ni réseau) — le fond affiché est alors le brand background de
+    /// la page de login, pas le dégradé par défaut.
+    private(set) var isDefault = true
 
     private var c1 = Color(red: 0.110, green: 0.278, blue: 0.753)   // #1C1C20
     private var c2 = Color(red: 0.145, green: 0.282, blue: 0.847)   // #2548D8
@@ -62,6 +66,7 @@ struct AppTheme {
             ? J.str(settings, "background_font_size") : Self.settingValue(settings, "font_size")
         let size = Double(sizeStr) ?? 0
         if size >= 14 && size <= 28 { fontSize = CGFloat(size) }
+        isDefault = false
     }
 
     static func hex(_ s: String) -> Color? {
@@ -86,10 +91,48 @@ struct AppTheme {
         return .system(size: fontSize, weight: w)
     }
 
+    /// Fond signature Lumaris — identique à la page de login globale :
+    /// nuit profonde traversée de halos cyan/bleu dans les tons du logo.
+    /// Utilisé comme fond par défaut tant que le fond d'écran de l'user
+    /// n'a pas été récupéré (customization pas encore chargée).
+    @ViewBuilder
+    static func brandBackgroundView() -> some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.024, green: 0.024, blue: 0.086),  // nuit profonde
+                    Color(red: 0.075, green: 0.043, blue: 0.180),  // violet central
+                    Color(red: 0.016, green: 0.031, blue: 0.110)   // bleu nuit
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+
+            // Halo cyan en haut à gauche (couleur dominante du logo)
+            RadialGradient(
+                colors: [uiAccent.opacity(0.20), .clear],
+                center: .init(x: 0.12, y: 0.18),
+                startRadius: 0, endRadius: 320
+            )
+
+            // Halo bleu en bas à droite
+            RadialGradient(
+                colors: [uiAccentStrong.opacity(0.22), .clear],
+                center: .init(x: 0.88, y: 0.82),
+                startRadius: 0, endRadius: 340
+            )
+
+            // Voile subtil pour garder la lisibilité de la carte
+            Color.black.opacity(0.18)
+        }
+        .ignoresSafeArea()
+    }
+
     /// Full-bleed background identical to the website's body background.
     @ViewBuilder
     func backgroundView() -> some View {
-        if let solid = solidColor {
+        if isDefault {
+            Self.brandBackgroundView()
+        } else if let solid = solidColor {
             solid.ignoresSafeArea()
         } else {
             let stops: [Color] = [c1, c2, c3]

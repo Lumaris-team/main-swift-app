@@ -59,7 +59,6 @@ struct HomeView: View {
                 .padding()
             }
             .navigationTitle("Accueil")
-            .toolbarBackground(.hidden, for: .navigationBar)
             .onReceive(timer) { now = $0 }
         }
     }

@@ -187,7 +187,6 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
                         .background { store.theme.backgroundView() }
             .navigationTitle("Réglages")
-            .toolbarBackground(.hidden, for: .navigationBar)
             .task {
                 await load()
                 await loadStats()

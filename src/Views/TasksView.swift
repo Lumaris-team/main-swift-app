@@ -297,8 +297,8 @@ struct TasksView: View {
                     accent: store.theme.accent
                 )
                 .padding(.horizontal)
-                .padding(.top, 0)
-                .padding(.bottom, 2)
+                .padding(.top, 4)
+                .padding(.bottom, 10)
 
                 List {
                     ForEach(groups.indices, id: \.self) { gi in
@@ -345,7 +345,6 @@ struct TasksView: View {
                 }
             }
             .background { store.theme.backgroundView() }
-            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 NavActionsToolbarItem(accent: store.theme.accent) {
                     sortFilterMenu

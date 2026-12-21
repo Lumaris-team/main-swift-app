@@ -60,7 +60,6 @@ struct SubjectsView: View {
                 .padding(16)
             }
             .background(store.theme.backgroundView())
-            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 NavActionsToolbarItem(accent: store.theme.accent) {
                     let tpls = store.templatesOfKind("subject")
@@ -482,7 +481,6 @@ struct SubjectDetailView: View {
             .navigationTitle(J.str(subject, "subject_name"))
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
-            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 NavBackToolbarItem { onPickChapter(nil) }
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -962,7 +960,6 @@ struct ChapterDetailView: View {
             .navigationTitle("Chapitre")
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
-            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 NavBackToolbarItem { onClose() }
                 ToolbarItem(placement: .topBarTrailing) {

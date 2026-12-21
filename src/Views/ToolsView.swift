@@ -23,7 +23,6 @@ struct ToolsView: View {
             }
                         .background { store.theme.backgroundView() }
             .navigationTitle("Outils")
-            .toolbarBackground(.hidden, for: .navigationBar)
         }
     }
 }

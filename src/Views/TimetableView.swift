@@ -161,7 +161,7 @@ struct TimetableView: View {
                     (icon: "calendar", title: "Cette semaine"),
                     (icon: "calendar.badge.plus", title: "Semaine prochaine"),
                 ], selection: $week, accent: store.theme.accent)
-                .padding(.horizontal).padding(.top, 10)
+                .padding(.horizontal).padding(.top, 4)
 
                 HStack(spacing: 4) {
                     ForEach(days.indices, id: \.self) { i in
@@ -182,7 +182,7 @@ struct TimetableView: View {
                 }
                 .padding(4)
                 .liquidGlass()
-                .padding(.horizontal).padding(.top, 6).padding(.bottom, 4)
+                .padding(.horizontal).padding(.top, 6).padding(.bottom, 10)
 
                 if let staleAt {
                     Label("Données ÉcoleDirecte du \(staleAt) — session expirée, reconnecte-toi pour actualiser.",
@@ -234,7 +234,6 @@ struct TimetableView: View {
                 }
             }
             .background { store.theme.backgroundView() }
-            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 NavActionsToolbarItem(accent: store.theme.accent) {
                     Button {
