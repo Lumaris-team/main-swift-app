@@ -906,13 +906,15 @@ struct ChapterDetailView: View {
 
 
     var body: some View {
-        chapterList
-            .chapterChrome()
-            .chapterAlerts()
-            .chapterSheets()
-            .chapterSheets2()
-            .aiLoading(aiBusy != nil, title: aiBusyTitle,
-                       status: aiStatus.isEmpty ? nil : aiStatus)
+        chapterSheets2(
+            chapterSheets(
+                chapterAlerts(
+                    chapterChrome(chapterList)
+                )
+            )
+        )
+        .aiLoading(aiBusy != nil, title: aiBusyTitle,
+                   status: aiStatus.isEmpty ? nil : aiStatus)
     }
 
     /// Liste déroulante du chapitre — extraite du body pour le type-check.
