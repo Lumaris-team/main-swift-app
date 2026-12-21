@@ -215,6 +215,21 @@ struct TasksView: View {
                 buckets[k].map { Group(title: dueTitles[k] ?? k, color: "", rows: sortRows($0)) }
             }
         }
+
+        // Les tâches cochées coulent en bas dans « Terminées », comme avant —
+        // sinon elles restaient noyées dans leur section d'origine.
+        if effectiveFilterKey != "trash" {
+            var doneRows: [Entry] = []
+            result = result.compactMap { g in
+                var rows = g.rows
+                doneRows.append(contentsOf: rows.filter { J.rowDone($0.row, $0.table) })
+                rows.removeAll { J.rowDone($0.row, $0.table) }
+                return rows.isEmpty ? nil : Group(title: g.title, color: g.color, rows: rows)
+            }
+            if !doneRows.isEmpty {
+                result.append(Group(title: "Terminées", color: "", rows: sortRows(doneRows)))
+            }
+        }
         return result
     }
 
@@ -290,17 +305,7 @@ struct TasksView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                GlassPicker(
-                    items: pickerEntries.map { (icon: $0.icon as String?, title: $0.title) },
-                    selection: filterSelection,
-                    accent: store.theme.accent
-                )
-                .padding(.horizontal)
-                .padding(.top, 4)
-                .padding(.bottom, 10)
-
-                List {
+            List {
                     ForEach(groups.indices, id: \.self) { gi in
                         let group = groups[gi]
                         if !group.title.isEmpty {
@@ -314,8 +319,17 @@ struct TasksView: View {
                                     .padding(.vertical, 3)
                             }
                         } else {
-                            ForEach(identifiedRows(group.rows)) { item in
-                                taskRow(item.entry)
+                            Section {
+                                ForEach(identifiedRows(group.rows)) { item in
+                                    taskRow(item.entry)
+                                }
+                            } header: {
+                                // Patch invisible : juste l'écart vertical
+                                // d'un en-tête de groupe, sans la hauteur
+                                // qu'occuperait le texte de la pastille —
+                                // sinon les tâches décollent trop de la
+                                // barre en « après-cours » sans regroupement.
+                                Color.clear.frame(height: 12)
                             }
                         }
                     }
@@ -343,7 +357,17 @@ struct TasksView: View {
                         }
                     }
                 }
-            }
+                .overlay(alignment: .top) { TopScrollFade() }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    GlassPicker(
+                        items: pickerEntries.map { (icon: $0.icon as String?, title: $0.title) },
+                        selection: filterSelection,
+                        accent: store.theme.accent
+                    )
+                    .padding(.horizontal)
+                    .padding(.top, 2)
+                    .padding(.bottom, 10)
+                }
             .background { store.theme.backgroundView() }
             .toolbar {
                 NavActionsToolbarItem(accent: store.theme.accent) {

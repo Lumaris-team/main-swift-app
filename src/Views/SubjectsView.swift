@@ -60,6 +60,7 @@ struct SubjectsView: View {
                 }
                 .padding(16)
             }
+            .overlay(alignment: .top) { TopScrollFade() }
             .background(store.theme.backgroundView())
             .toolbar {
                 NavActionsToolbarItem(accent: store.theme.accent) {
@@ -129,68 +130,17 @@ struct SubjectsView: View {
 
     private func subjectCard(_ s: [String: Any]) -> some View {
         let sid = J.int(s, "subject_id")
-        let chs = store.chaptersOf(sid)
-        let masteryVals = chs.compactMap { c -> Double? in
-            var raw: Any? = c["mastery"]
-            if let str = raw as? String, let d = str.data(using: .utf8),
-               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { raw = j }
-            guard let m = raw as? [String: Any] else { return nil }
-            return (m["avg"] as? Double) ?? (m["avg"] as? Int).map { Double($0) } ?? (m["avg"] as? NSNumber)?.doubleValue
-        }
-        let avgMastery = masteryVals.isEmpty ? nil : Int((masteryVals.reduce(0, +) / Double(masteryVals.count)).rounded())
-        // Pied de carte — mêmes infos que ws-subject-foot du site :
-        // cours rédigés, maîtrise, pièces jointes, attentes prof.
-        // (Le compteur « N chapitres » reste masqué, choix produit.)
-        let withBody = chs.filter { !J.str($0, "body").isEmpty }.count
-        let attCount = jsonIdArrayCount(s["attachements_id"])
         return Button { path.append(.subject(sid)) } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    SubjectIcon(subject: s, store: store)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(J.str(s, "subject_name")).font(.headline).lineLimit(1)
-                        if !J.str(s, "ed_subject_code").isEmpty {
-                            Text(J.str(s, "ed_subject_code"))
-                                .font(.system(size: 9, weight: .bold))
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(AppTheme.uiAccent.opacity(0.12), in: Capsule())
-                                .foregroundStyle(AppTheme.uiAccent)
-                        }
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                }
-                if !J.str(s, "ed_subject_name").isEmpty {
-                    Text("ED · \(J.str(s, "ed_subject_name"))")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                FlowLayout(spacing: 6) {
-                    if withBody > 0 {
-                        cardChip("\(withBody) cours")
-                    }
-                    if let avg = avgMastery {
-                        cardChip("\(avg) %", tint: avg < 40 ? AppTheme.uiDanger : avg < 65 ? Color.orange : AppTheme.uiAccent)
-                    }
-                    if attCount > 0 {
-                        cardChip("\(attCount) 📎")
-                    }
-                    if !J.str(s, "teacher_notes").isEmpty {
-                        cardChip("attentes prof", tint: .purple)
-                    }
-                }
+            HStack(spacing: 10) {
+                SubjectIcon(subject: s, store: store)
+                Text(J.str(s, "subject_name")).font(.headline).lineLimit(1)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .themeCard()
         }
         .buttonStyle(.plain)
-    }
-
-    private func cardChip(_ text: String, tint: Color? = nil) -> some View {
-        let color = tint ?? .secondary
-        return Text(text).font(.system(size: 10, weight: .semibold))
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(tint == nil ? Color.white.opacity(0.10) : color.opacity(0.15), in: Capsule())
-            .foregroundStyle(color)
     }
 }
 
@@ -545,28 +495,20 @@ struct SubjectDetailView: View {
             }
             .buttonStyle(.plain)
 
-            // Outils matière — mêmes boutons ghost que le site : quiz en
-            // direct + méthodes d'apprentissage (compteur de templates).
+            // Outils matière — mêmes blocs que « Synthèse de la matière »
+            // (fond accent, contour, icône), deux par ligne.
             HStack(spacing: 10) {
                 Button { showQuiz = true } label: {
-                    Label("Quiz en direct", systemImage: "sparkles")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                    subjectToolBlock(icon: "sparkles", title: "Quiz en direct")
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.plain)
                 let tplCount = EvaluationSheet.parseSubjectTemplates(subject).count
                 Button { showExamTemplates = true } label: {
-                    Label("Méthodes d'apprentissage\(tplCount > 0 ? " · \(tplCount)" : "")",
-                          systemImage: "list.clipboard")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                    subjectToolBlock(
+                        icon: "list.clipboard",
+                        title: "Méthodes d'apprentissage\(tplCount > 0 ? " · \(tplCount)" : "")")
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.plain)
             }
 
             // Onglets outillage — visibles seulement si la matière active
@@ -584,6 +526,27 @@ struct SubjectDetailView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
+    }
+
+    /// Bloc outil matière — même habillage que « Synthèse de la matière » :
+    /// icône sur fond accent, titre, carte teintée + contour.
+    private func subjectToolBlock(icon: String, title: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.uiAccent)
+                .frame(width: 30, height: 30)
+                .background(AppTheme.uiAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.uiAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .stroke(AppTheme.uiAccent.opacity(0.35), lineWidth: 1))
     }
 
     /// Section « CHAPITRES » — leçons globales puis chapitres datés.
@@ -644,24 +607,32 @@ struct SubjectDetailView: View {
     var body: some View {
         Group {
             VStack(spacing: 0) {
-                headerArea
                 if activeTab == "calculator" {
+                    headerArea
                     CalculatorPane(store: store)
+                        .padding(.top, 12)
                 } else if activeTab == "converter" {
+                    headerArea
                     ConverterPane(store: store)
+                        .padding(.top, 12)
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 16) {
                             chaptersSection
                         }
                         .padding(.horizontal, 16)
+                        .padding(.top, 12)
                         .padding(.bottom, 16)
                     }
                     .scrollContentBackground(.hidden)
+                    .overlay(alignment: .top) { TopScrollFade(height: 380, solidFraction: 0.72) }
+                    .safeAreaInset(edge: .top, spacing: 0) { headerArea }
                 }
             }
             .background(store.theme.backgroundView())
-            .navigationTitle(J.str(subject, "subject_name"))
+            // Titre vide : le nom de la matière est déjà affiché dans
+            // l'en-tête juste en dessous (icône + nom).
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
             .toolbar {
@@ -718,6 +689,7 @@ struct SubjectDetailView: View {
                     selectedTask = nil
                 }
             }
+            .background { InteractivePopEnabler() }
         }
     }
 
@@ -1177,6 +1149,7 @@ struct ChapterDetailView: View {
         )
         .aiLoading(aiBusy != nil, title: aiBusyTitle,
                    status: aiStatus.isEmpty ? nil : aiStatus)
+        .background { InteractivePopEnabler() }
     }
 
     /// Liste déroulante du chapitre — extraite du body pour le type-check.
@@ -1216,6 +1189,7 @@ struct ChapterDetailView: View {
             }
             .padding(16)
         }
+        .overlay(alignment: .top) { TopScrollFade() }
     }
 
     /// Barre de navigation du chapitre — extraite pour le type-check.
