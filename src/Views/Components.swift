@@ -1,4 +1,21 @@
 import SwiftUI
+import UIKit
+
+/// Vrai flou « verre dépoli » — UIVisualEffectView comme les barres
+/// système iOS (le contenu derrière est réellement brouillé, pas grisé).
+struct BlurView: UIViewRepresentable {
+    var style: UIBlurEffect.Style = .systemUltraThinMaterial
+
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let v = UIVisualEffectView(effect: UIBlurEffect(style: style))
+        v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        return v
+    }
+
+    func updateUIView(_ uiView: UIVisualEffectView, context: Context) {
+        uiView.effect = UIBlurEffect(style: style)
+    }
+}
 
 /// Capsule filter bar — pill selector styled after the web accent.
 struct PillPicker: View {
@@ -382,8 +399,7 @@ struct TopScrollFade: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Rectangle()
-                .fill(.ultraThinMaterial)
+            BlurView(style: .systemUltraThinMaterial)
                 .mask(
                     LinearGradient(
                         stops: [

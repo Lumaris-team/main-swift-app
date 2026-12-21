@@ -161,7 +161,7 @@ struct TimetableView: View {
                 (icon: "calendar", title: "Cette semaine"),
                 (icon: "calendar.badge.plus", title: "Semaine prochaine"),
             ], selection: $week, accent: store.theme.accent)
-            .padding(.horizontal).padding(.top, 2)
+            .padding(.horizontal).padding(.top, -4)
 
             HStack(spacing: 4) {
                 ForEach(days.indices, id: \.self) { i in
@@ -232,8 +232,8 @@ struct TimetableView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
-                    .overlay(alignment: .top) { TopScrollFade(height: 240, solidFraction: 0.62) }
                     .safeAreaInset(edge: .top, spacing: 0) { topBars }
+                    .overlay(alignment: .top) { TopScrollFade(height: 240, solidFraction: 0.62) }
                     .overlay {
                         if daySections.isEmpty {
                             ContentUnavailableView("Journée libre", systemImage: "calendar",

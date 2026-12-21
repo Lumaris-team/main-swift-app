@@ -357,7 +357,6 @@ struct TasksView: View {
                         }
                     }
                 }
-                .overlay(alignment: .top) { TopScrollFade() }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     GlassPicker(
                         items: pickerEntries.map { (icon: $0.icon as String?, title: $0.title) },
@@ -365,9 +364,10 @@ struct TasksView: View {
                         accent: store.theme.accent
                     )
                     .padding(.horizontal)
-                    .padding(.top, 2)
+                    .padding(.top, -4)
                     .padding(.bottom, 10)
                 }
+                .overlay(alignment: .top) { TopScrollFade() }
             .background { store.theme.backgroundView() }
             .toolbar {
                 NavActionsToolbarItem(accent: store.theme.accent) {
@@ -398,6 +398,7 @@ struct TasksView: View {
                     } label: {
                         NavActionLabel(icon: "plus", accent: store.theme.accent)
                     }
+                    .menuIndicator(.hidden)
                 }
             }
             .refreshable {
@@ -469,6 +470,7 @@ struct TasksView: View {
             NavActionLabel(icon: "arrow.up.arrow.down", accent: store.theme.accent,
                            font: .footnote.weight(.semibold))
         }
+        .menuIndicator(.hidden)
         .onChange(of: sortBy) { _, new in
             if let d = sortDefaultDir[new] { sortDir = d }
         }

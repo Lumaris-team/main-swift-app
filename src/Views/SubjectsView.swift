@@ -92,6 +92,7 @@ struct SubjectsView: View {
                         } label: {
                             NavActionLabel(icon: "plus", accent: store.theme.accent)
                         }
+                        .menuIndicator(.hidden)
                     }
                 }
             }
@@ -625,8 +626,8 @@ struct SubjectDetailView: View {
                         .padding(.bottom, 16)
                     }
                     .scrollContentBackground(.hidden)
-                    .overlay(alignment: .top) { TopScrollFade(height: 380, solidFraction: 0.72) }
                     .safeAreaInset(edge: .top, spacing: 0) { headerArea }
+                    .overlay(alignment: .top) { TopScrollFade(height: 420, solidFraction: 0.8) }
                 }
             }
             .background(store.theme.backgroundView())
