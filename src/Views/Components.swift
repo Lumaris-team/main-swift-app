@@ -112,16 +112,43 @@ struct NavActionsToolbarItem<Content: View>: ToolbarContent {
     }
 }
 
+/// Bouton retour à gauche — même capsule glass que les actions en haut
+/// à droite (NavActionLabel), pour les vues poussées en navigation.
+struct NavBackToolbarItem: ToolbarContent {
+    var accent: Color = AppTheme.uiAccent
+    let action: () -> Void
+
+    var body: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: action) {
+                    NavActionLabel(icon: "chevron.left", accent: accent)
+                }
+                .buttonStyle(.plain)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: action) {
+                    NavActionLabel(icon: "chevron.left", accent: accent)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
 /// Libellé d'action dans NavActions — icône accent sur cadre fixe,
 /// pour les Button comme pour les Menu de la barre d'actions.
 struct NavActionLabel: View {
     let icon: String
     var accent: Color = AppTheme.uiAccent
+    var font: Font = .callout.weight(.semibold)
 
     var body: some View {
         Image(systemName: icon)
-            .font(.callout.weight(.semibold))
-            .frame(width: 36, height: 36)
+            .font(font)
+            .frame(width: 44, height: 44)
             .foregroundStyle(accent)
             .liquidGlass()
     }
@@ -149,6 +176,38 @@ struct NavSearchField: View {
         .padding(.vertical, 7)
         .frame(width: 120)
         .toolbarItemGlass()
+    }
+}
+
+/// Pastille d'en-tête de section — même style partout (Tâches, Planning…) :
+/// capsule matériau, point couleur optionnel, titre et compteur accent.
+struct SectionChip: View {
+    let title: String
+    var color: String = ""
+    var count = 0
+    var accent: Color = AppTheme.uiAccent
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if !color.isEmpty, let c = AppTheme.hex(color) {
+                Circle().fill(c).frame(width: 8, height: 8)
+            }
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+            if count > 0 {
+                Text("\(count)")
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(accent.opacity(0.22))
+                    .foregroundStyle(accent)
+                    .clipShape(Capsule())
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.ultraThinMaterial)
+        .clipShape(Capsule())
     }
 }
 

@@ -18,14 +18,11 @@ private struct TaskDetailFact: Identifiable {
 private enum TaskDetailSheet: Identifiable {
     case editor(table: String, row: [String: Any]?, parentTaskId: Int?, closeDetailOnDone: Bool)
     case detail(table: String, row: [String: Any])
-    case chapter([String: Any])
-    case subject([String: Any])
     case learnMaterial(chapter: [String: Any], key: String)
     case spaced(chapter: [String: Any])
     case flashcards(chapter: [String: Any])
     case testSetup(chapter: [String: Any])
     case synthesis(subjectId: Int)
-    case chapterTool(chapter: [String: Any], tool: String)
 
     var id: String {
         switch self {
@@ -33,16 +30,20 @@ private enum TaskDetailSheet: Identifiable {
             return "editor-\(table)-\(J.int(row ?? [:], "task_id"))-\(parentTaskId ?? 0)"
         case .detail(let table, let row):
             return "detail-\(table)-\(J.int(row, "task_id"))"
-        case .chapter(let c): return "chapter-\(J.int(c, "lesson_id"))"
-        case .subject(let s): return "subject-\(J.int(s, "subject_id"))"
         case .learnMaterial(let c, let k): return "learnmat-\(J.int(c, "lesson_id"))-\(k)"
         case .spaced(let c): return "spaced-\(J.int(c, "lesson_id"))"
         case .flashcards(let c): return "flash-\(J.int(c, "lesson_id"))"
         case .testSetup(let c): return "test-\(J.int(c, "lesson_id"))"
         case .synthesis(let sid): return "synthesis-\(sid)"
-        case .chapterTool(let c, let t): return "tool-\(J.int(c, "lesson_id"))-\(t)"
         }
     }
+}
+
+/// Routes de la pile interne : matière/chapitre liés poussés en
+/// navigation (slide depuis la droite) au lieu d'une sheet.
+private enum TaskDetailRoute: Hashable {
+    case subject(Int)
+    case chapter(Int)
 }
 
 struct TaskDetailView: View {
@@ -51,6 +52,9 @@ struct TaskDetailView: View {
     let row: [String: Any]
     let onClose: () -> Void
     @State private var activeSheet: TaskDetailSheet?
+    /// Pile matière/chapitre liés — poussés en navigation (slide depuis
+    /// la droite) plutôt qu'en sheet, comme dans l'onglet Matières.
+    @State private var path: [TaskDetailRoute] = []
     @State private var confirmPurge = false
     @State private var trashBusy = false
     @State private var runnerSession: [String: Any]? = nil
@@ -268,7 +272,7 @@ struct TaskDetailView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -473,12 +477,6 @@ struct TaskDetailView: View {
                     TaskDetailView(store: store, table: detailTable, row: detailRow) {
                         activeSheet = nil
                     }
-                case .chapter(let ch):
-                    ChapterDetailView(store: store, chapter: ch) { activeSheet = nil }
-                case .subject(let subj):
-                    SubjectDetailView(store: store, subject: subj, onPickChapter: { picked in
-                        if let picked { activeSheet = .chapter(picked) }
-                    })
                 case .learnMaterial(let ch, let key):
                     LearnMaterialView(store: store, chapter: ch, methodKey: key)
                 case .spaced(let ch):
@@ -513,8 +511,26 @@ struct TaskDetailView: View {
                     }
                 case .synthesis(let sid):
                     GlobalSynthesisView(store: store, subjectId: sid)
-                case .chapterTool(let ch, _):
-                    ChapterDetailView(store: store, chapter: ch) { activeSheet = nil }
+                }
+            }
+            .navigationDestination(for: TaskDetailRoute.self) { route in
+                switch route {
+                case .subject(let id):
+                    if let subj = store.subjects.first(where: { J.int($0, "subject_id") == id }) {
+                        SubjectDetailView(store: store, subject: subj, onPickChapter: { picked in
+                            if let picked {
+                                path.append(.chapter(J.int(picked, "lesson_id")))
+                            } else {
+                                path.removeLast()
+                            }
+                        })
+                    }
+                case .chapter(let id):
+                    if let ch = store.chapters.first(where: { J.int($0, "lesson_id") == id }) {
+                        ChapterDetailView(store: store, chapter: ch) {
+                            path.removeLast()
+                        }
+                    }
                 }
             }
             .sheet(isPresented: Binding(
@@ -647,14 +663,14 @@ struct TaskDetailView: View {
                         .tint(AppTheme.uiAccent)
                     }
                     if let ch {
-                        Button { activeSheet = .chapter(ch) } label: {
+                        Button { path.append(.chapter(J.int(ch, "lesson_id"))) } label: {
                             Label("Ouvrir le chapitre — \(J.str(ch, "lesson_name"))", systemImage: "book")
                                 .font(.subheadline)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .buttonStyle(.bordered)
                     } else if let subj {
-                        Button { activeSheet = .subject(subj) } label: {
+                        Button { path.append(.subject(J.int(subj, "subject_id"))) } label: {
                             Label("Ouvrir la matière — \(J.str(subj, "subject_name"))", systemImage: "books.vertical")
                                 .font(.subheadline)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -662,7 +678,7 @@ struct TaskDetailView: View {
                         .buttonStyle(.bordered)
                     }
                     if !act.isEmpty, let ch {
-                        Button { activeSheet = .chapterTool(chapter: ch, tool: act) } label: {
+                        Button { path.append(.chapter(J.int(ch, "lesson_id"))) } label: {
                             Label("\(actionLabel(act)) — \(J.str(ch, "lesson_name"))", systemImage: "bolt")
                                 .font(.subheadline)
                                 .frame(maxWidth: .infinity, alignment: .leading)

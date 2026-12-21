@@ -98,9 +98,8 @@ struct TasksView: View {
         let base: [Entry]
         switch effectiveFilterKey {
         case "afterclass":
-            // Après-cours = tâches marquées « après le cours » (la semaine)
-            // + toutes les tâches prévues aujourd'hui.
-            base = allEntries.filter { J.int($0.row, "after_class") == 1 || isToday($0) }
+            // Après-cours = uniquement les tâches prévues aujourd'hui.
+            base = allEntries.filter(isToday)
         case "trash": base = trashEntries
         case "today": base = allEntries.filter(isToday)
         case "recurring": base = allEntries.filter { $0.table.hasPrefix("repeat") }
@@ -183,7 +182,8 @@ struct TasksView: View {
 
         var result: [Group]
 
-        if groupBy == "none" {
+        if groupBy == "none" || (groupBy == "due" && effectiveFilterKey == "afterclass") {
+            // « Après-cours » + échéance → liste plate, pas de sections par jour.
             result = [Group(title: "", color: "", rows: sortRows(entries))]
         } else if ["subject", "priority", "label", "type", "path"].contains(groupBy) {
             var buckets: [String: Group] = [:]
@@ -298,7 +298,7 @@ struct TasksView: View {
                 )
                 .padding(.horizontal)
                 .padding(.top, 0)
-                .padding(.bottom, 6)
+                .padding(.bottom, 2)
 
                 List {
                     ForEach(groups.indices, id: \.self) { gi in
@@ -309,25 +309,9 @@ struct TasksView: View {
                                     taskRow(item.entry)
                                 }
                             } header: {
-                                HStack(spacing: 6) {
-                                    if !group.color.isEmpty, let c = AppTheme.hex(group.color) {
-                                        Circle().fill(c).frame(width: 8, height: 8)
-                                    }
-                                    Text(group.title)
-                                        .font(.subheadline.weight(.semibold))
-                                    Text("\(group.rows.count)")
-                                        .font(.caption.weight(.bold))
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(store.theme.accent.opacity(0.22))
-                                        .foregroundStyle(store.theme.accent)
-                                        .clipShape(Capsule())
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(.ultraThinMaterial)
-                                .clipShape(Capsule())
-                                .padding(.vertical, 3)
+                                SectionChip(title: group.title, color: group.color,
+                                            count: group.rows.count, accent: store.theme.accent)
+                                    .padding(.vertical, 3)
                             }
                         } else {
                             ForEach(identifiedRows(group.rows)) { item in
@@ -361,6 +345,7 @@ struct TasksView: View {
                 }
             }
             .background { store.theme.backgroundView() }
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 NavActionsToolbarItem(accent: store.theme.accent) {
                     sortFilterMenu
@@ -458,7 +443,8 @@ struct TasksView: View {
                 }
             }
         } label: {
-            NavActionLabel(icon: "arrow.up.arrow.down", accent: store.theme.accent)
+            NavActionLabel(icon: "arrow.up.arrow.down", accent: store.theme.accent,
+                           font: .footnote.weight(.semibold))
         }
         .onChange(of: sortBy) { _, new in
             if let d = sortDefaultDir[new] { sortDir = d }
@@ -467,7 +453,7 @@ struct TasksView: View {
 
     @ViewBuilder
     private func taskRow(_ entry: Entry) -> some View {
-        TaskRow(entry: entry, store: store) {
+        TaskRow(entry: entry, store: store, showDate: effectiveFilterKey != "afterclass") {
             selected = entry
         }
         .listRowBackground(Color.clear)
@@ -517,6 +503,7 @@ private extension Dictionary where Key == String, Value == Any {
 private struct TaskRow: View {
     let entry: (table: String, row: [String: Any])
     @ObservedObject var store: WorkspaceStore
+    var showDate = true
     let onTap: () -> Void
 
     private var dueBucket: String {
@@ -531,14 +518,13 @@ private struct TaskRow: View {
 
     private var checkIcon: some View {
         Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-            .foregroundStyle(isDone ? .green : .secondary)
+            .foregroundStyle(isDone ? store.theme.accent : .secondary)
             .font(.title3)
-            .frame(width: 40, height: 40, alignment: .top)
-            .contentTransition(.symbolEffect(.replace))
+            .frame(width: 40, height: 40)
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             if entry.table.hasPrefix("trash") {
                 Button(action: onTap) { checkIcon }
                     .buttonStyle(.plain)
@@ -559,7 +545,7 @@ private struct TaskRow: View {
                         .strikethrough(isDone)
                         .foregroundStyle(isDone ? .secondary : .primary)
                     HStack(spacing: 8) {
-                        if let d = J.rowDate(entry.row, entry.table) {
+                        if showDate, let d = J.rowDate(entry.row, entry.table) {
                             Label(J.fmtDate(d), systemImage: "calendar")
                                 .font(.caption)
                                 .foregroundStyle(dueBucket == "overdue" ? .red : .secondary)
