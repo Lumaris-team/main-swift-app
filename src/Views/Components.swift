@@ -286,3 +286,53 @@ extension View {
         }
     }
 }
+
+/// En-tête de section de liste — pastille glass (matière du site) :
+/// point couleur optionnel, titre, badge compteur teinté accent.
+/// Utilisé pour les groupes de Tâches et de Planning.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(proposal: proposal, subviews: subviews)
+        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: proposal.width ?? 0, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(proposal: proposal, subviews: subviews) {
+            var x = bounds.minX
+            for idx in row.indices {
+                let size = subviews[idx].sizeThatFits(.unspecified)
+                subviews[idx].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private func arrange(proposal: ProposedViewSize, subviews: Subviews) -> [(indices: [Int], height: CGFloat)] {
+        let maxWidth = proposal.width ?? .infinity
+        var rows: [(indices: [Int], height: CGFloat)] = []
+        var current: [Int] = []
+        var currentWidth: CGFloat = 0
+        var currentHeight: CGFloat = 0
+        for (i, sub) in subviews.enumerated() {
+            let size = sub.sizeThatFits(.unspecified)
+            let needed = current.isEmpty ? size.width : currentWidth + spacing + size.width
+            if !current.isEmpty && needed > maxWidth {
+                rows.append((current, currentHeight))
+                current = [i]
+                currentWidth = size.width
+                currentHeight = size.height
+            } else {
+                current.append(i)
+                currentWidth = needed
+                currentHeight = max(currentHeight, size.height)
+            }
+        }
+        if !current.isEmpty { rows.append((current, currentHeight)) }
+        return rows
+    }
+}

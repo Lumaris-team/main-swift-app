@@ -149,8 +149,10 @@ final class EDReconnectModel: ObservableObject, Identifiable {
 
     private struct EDCredentials { var user: String; var pass: String }
 
-    // Même User-Agent que le worker ED (edUserAgent() dans informations.ts).
-    private let edUA = "Lumaris-Dashboard/1.0"
+    // Empreinte de l'app mobile officielle — le token est lié au
+    // User-Agent et l'auth « mobile » exige ce fingerprint sur toutes les
+    // requêtes (sinon ED répond « Accès par relais non autorisé »).
+    private let edUA = "EDMOBILE"
 
     private struct EDHTTPResult {
         var json: [String: Any]
@@ -189,8 +191,6 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         var req = URLRequest(url: URL(string: url)!)
         req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         req.setValue(edUA, forHTTPHeaderField: "User-Agent")
-        req.setValue("https://www.ecoledirecte.com/", forHTTPHeaderField: "Referer")
-        req.setValue("https://www.ecoledirecte.com", forHTTPHeaderField: "Origin")
         if let token { req.setValue(token, forHTTPHeaderField: "X-Token") }
         let cookie = cookieHeader()
         if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
@@ -255,8 +255,6 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         if browserHeaders {
             req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
-            req.setValue("https://www.ecoledirecte.com/", forHTTPHeaderField: "Referer")
-            req.setValue("https://www.ecoledirecte.com", forHTTPHeaderField: "Origin")
         }
         req.setValue(edUA, forHTTPHeaderField: "User-Agent")
         if let token { req.setValue(token, forHTTPHeaderField: "X-Token") }
@@ -432,7 +430,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         let ED = "https://api.ecoledirecte.com/v3"
         // Version de l'app mobile ED — doit être récente : doubleauth refuse
         // les tokens émis sous une version trop ancienne (code 520).
-        let V = "4.101.4"
+        let V = "6.15.1"
         do {
             // Jar propre à chaque tentative — comme le worker qui repart
             // d'un fetchGtk frais (pas de cookies d'un essai précédent).
