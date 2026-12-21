@@ -93,6 +93,8 @@ struct SubjectsView: View {
                             NavActionLabel(icon: "plus", accent: store.theme.accent)
                         }
                         .menuIndicator(.hidden)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                     }
                 }
             }
@@ -308,6 +310,8 @@ struct SubjectDetailView: View {
     /// Onglet matière : content / readings / calculator / converter —
     /// comme state.subjectTab web, filtré par les flags has_*.
     @State private var subjectTab = "content"
+    /// Opacité du flou d'en-tête — suit le scroll des chapitres.
+    @State private var topBlurOpacity: CGFloat = 0
 
     // Flags outillage par matière (settings → toggles, synchronisés web).
     private var hasReadings: Bool { WorkspaceStore.flagOn(subject["has_readings"]) }
@@ -626,8 +630,18 @@ struct SubjectDetailView: View {
                         .padding(.bottom, 16)
                     }
                     .scrollContentBackground(.hidden)
-                    .safeAreaInset(edge: .top, spacing: 0) { headerArea }
-                    .overlay(alignment: .top) { TopScrollFade(height: 420, solidFraction: 0.8) }
+                    .onScrollGeometryChange(for: CGFloat.self) { geo in
+                        geo.contentOffset.y + geo.contentInsets.top
+                    } action: { _, scrolled in
+                        topBlurOpacity = min(1, max(0, scrolled / 24))
+                    }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        headerArea
+                            .background(alignment: .top) {
+                                HeaderScrollBlur(height: 400, solidFraction: 0.8,
+                                                 opacity: topBlurOpacity)
+                            }
+                    }
                 }
             }
             .background(store.theme.backgroundView())

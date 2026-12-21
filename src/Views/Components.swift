@@ -387,19 +387,49 @@ final class PopGestureHost: UIViewController, UIGestureRecognizerDelegate {
     }
 }
 
+/// Fond flouté derrière un en-tête flottant (safeAreaInset) — posé en
+/// `.background` du contenu de l'inset : il reste SOUS l'en-tête mais
+/// AU-DESSUS des lignes qui défilent. `opacity` est piloté par le scroll
+/// (0 = rien ne passe derrière, 1 = flou plein) pour une apparition douce.
+/// Dégradé : flou plein puis courte fondu en bas, pas de fondu progressif.
+struct HeaderScrollBlur: View {
+    var height: CGFloat
+    /// Fraction haute du flou qui reste plein — la fondu est courte,
+    /// uniquement sur la fin de la zone.
+    var solidFraction: CGFloat = 0.75
+    var opacity: CGFloat = 1
+
+    var body: some View {
+        BlurView(style: .systemUltraThinMaterial)
+            .frame(height: height)
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0.0),
+                        .init(color: .black, location: solidFraction),
+                        .init(color: .clear, location: 1.0),
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
+            .opacity(opacity)
+            .allowsHitTesting(false)
+    }
+}
+
 /// Flou dégradé en haut d'une zone scrollable — le contenu passe dessous
 /// et s'efface en fondu (pas de bord sec). À poser en `.overlay(alignment: .top)`
-/// sur la List/ScrollView, AVANT le `.safeAreaInset` des barres/pilules pour
-/// que celles-ci restent au-dessus du flou.
+/// APRÈS le `.safeAreaInset` des barres/pilules pour que le flou les recouvre.
 struct TopScrollFade: View {
     var height: CGFloat = 150
     /// Fraction haute du flou qui reste opaque — le fondu commence en dessous
     /// (typiquement sous la barre/l'en-tête flottant).
-    var solidFraction: CGFloat = 0.45
+    var solidFraction: CGFloat = 0.3
 
     var body: some View {
         VStack(spacing: 0) {
             BlurView(style: .systemUltraThinMaterial)
+                .frame(height: height)
                 .mask(
                     LinearGradient(
                         stops: [
@@ -410,7 +440,7 @@ struct TopScrollFade: View {
                         startPoint: .top, endPoint: .bottom
                     )
                 )
-                .frame(height: height)
+                .opacity(0.55)
             Spacer(minLength: 0)
         }
         .allowsHitTesting(false)

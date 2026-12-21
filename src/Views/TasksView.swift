@@ -16,6 +16,9 @@ struct TasksView: View {
     @AppStorage("taskGroupBy") private var groupBy = "due"
     @AppStorage("taskSortBy") private var sortBy = "date"
     @AppStorage("taskSortDir") private var sortDir = 1 // 1 asc, -1 desc
+    /// Opacité du flou d'en-tête — suit le scroll (0 au sommet, 1 dès
+    /// que du contenu passe derrière la barre de filtre).
+    @State private var topBlurOpacity: CGFloat = 0
     /// Posé par TimetableView : les cours adjacents ont disparu à
     /// l'actualisation → le premier filtre fond de « Aujourd'hui » vers
     /// « Après-cours » et désigne l'affichage après-cours.
@@ -65,10 +68,15 @@ struct TasksView: View {
 
     // MARK: - Grouping
 
-    private struct Group {
+    /// Identifiable par `sid` (clé de bucket stable) — pas par index :
+    /// sinon une section qui apparaît/disparaît décale les identités et
+    /// une ligne déplacée vers « Terminées » peut être perdue par le List.
+    private struct Group: Identifiable {
         var title: String
         var color: String
         var rows: [Entry]
+        var sid: String = ""
+        var id: String { sid.isEmpty ? title : sid }
     }
 
     /// Filtre fixes : Après-cours · Toutes · Corbeille.
@@ -184,14 +192,14 @@ struct TasksView: View {
 
         if groupBy == "none" || (groupBy == "due" && effectiveFilterKey == "afterclass") {
             // « Après-cours » + échéance → liste plate, pas de sections par jour.
-            result = [Group(title: "", color: "", rows: sortRows(entries))]
+            result = [Group(title: "", color: "", sid: "_flat", rows: sortRows(entries))]
         } else if ["subject", "priority", "label", "type", "path"].contains(groupBy) {
             var buckets: [String: Group] = [:]
             var order: [String] = []
             for e in entries {
                 let g = attrGroup(e)
                 if buckets[g.key] == nil {
-                    buckets[g.key] = Group(title: g.title, color: g.color, rows: [])
+                    buckets[g.key] = Group(title: g.title, color: g.color, sid: g.key, rows: [])
                     order.append(g.key)
                 }
                 buckets[g.key]!.rows.append(e)
@@ -203,7 +211,7 @@ struct TasksView: View {
                     if aEmpty != bEmpty { return !aEmpty }
                     return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
                 }
-                .map { Group(title: $0.title, color: $0.color, rows: sortRows($0.rows)) }
+                .map { Group(title: $0.title, color: $0.color, sid: $0.sid, rows: sortRows($0.rows)) }
         } else if effectiveFilterKey == "all" {
             // « Toutes » + échéance → sections par jour (comportement d'origine)
             result = dayGroups(entries)
@@ -212,7 +220,7 @@ struct TasksView: View {
             var buckets: [String: [Entry]] = [:]
             for e in entries { buckets[dueBucket(e), default: []].append(e) }
             result = dueOrder.compactMap { k in
-                buckets[k].map { Group(title: dueTitles[k] ?? k, color: "", rows: sortRows($0)) }
+                buckets[k].map { Group(title: dueTitles[k] ?? k, color: "", sid: "due-\(k)", rows: sortRows($0)) }
             }
         }
 
@@ -224,10 +232,10 @@ struct TasksView: View {
                 var rows = g.rows
                 doneRows.append(contentsOf: rows.filter { J.rowDone($0.row, $0.table) })
                 rows.removeAll { J.rowDone($0.row, $0.table) }
-                return rows.isEmpty ? nil : Group(title: g.title, color: g.color, rows: rows)
+                return rows.isEmpty ? nil : Group(title: g.title, color: g.color, sid: g.sid, rows: rows)
             }
             if !doneRows.isEmpty {
-                result.append(Group(title: "Terminées", color: "", rows: sortRows(doneRows)))
+                result.append(Group(title: "Terminées", color: "", sid: "done", rows: sortRows(doneRows)))
             }
         }
         return result
@@ -263,9 +271,10 @@ struct TasksView: View {
             return f.string(from: day).capitalized
         }
         var groups = buckets.keys.sorted().map { day in
-            Group(title: title(for: day), color: "", rows: sortRows(buckets[day]!))
+            Group(title: title(for: day), color: "", sid: "day-\(day.timeIntervalSince1970)",
+                  rows: sortRows(buckets[day]!))
         }
-        if !undated.isEmpty { groups.append(Group(title: "Sans date", color: "", rows: sortRows(undated))) }
+        if !undated.isEmpty { groups.append(Group(title: "Sans date", color: "", sid: "day-nodate", rows: sortRows(undated))) }
         return groups
     }
 
@@ -306,8 +315,7 @@ struct TasksView: View {
     var body: some View {
         NavigationStack {
             List {
-                    ForEach(groups.indices, id: \.self) { gi in
-                        let group = groups[gi]
+                    ForEach(groups) { group in
                         if !group.title.isEmpty {
                             Section {
                                 ForEach(identifiedRows(group.rows)) { item in
@@ -357,6 +365,11 @@ struct TasksView: View {
                         }
                     }
                 }
+                .onScrollGeometryChange(for: CGFloat.self) { geo in
+                    geo.contentOffset.y + geo.contentInsets.top
+                } action: { _, scrolled in
+                    topBlurOpacity = min(1, max(0, scrolled / 24))
+                }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     GlassPicker(
                         items: pickerEntries.map { (icon: $0.icon as String?, title: $0.title) },
@@ -366,8 +379,10 @@ struct TasksView: View {
                     .padding(.horizontal)
                     .padding(.top, -4)
                     .padding(.bottom, 10)
+                    .background(alignment: .top) {
+                        HeaderScrollBlur(height: 110, opacity: topBlurOpacity)
+                    }
                 }
-                .overlay(alignment: .top) { TopScrollFade() }
             .background { store.theme.backgroundView() }
             .toolbar {
                 NavActionsToolbarItem(accent: store.theme.accent) {
@@ -399,6 +414,8 @@ struct TasksView: View {
                         NavActionLabel(icon: "plus", accent: store.theme.accent)
                     }
                     .menuIndicator(.hidden)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
                 }
             }
             .refreshable {
@@ -471,6 +488,8 @@ struct TasksView: View {
                            font: .footnote.weight(.semibold))
         }
         .menuIndicator(.hidden)
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
         .onChange(of: sortBy) { _, new in
             if let d = sortDefaultDir[new] { sortDir = d }
         }
