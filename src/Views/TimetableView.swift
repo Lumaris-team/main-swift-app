@@ -27,6 +27,8 @@ struct TimetableView: View {
     /// Pull-to-refresh en cours : overlay « connexion ED » pendant le
     /// login natif complet (plusieurs requêtes ED + envoi session/full).
     @State private var edRefreshing = false
+    /// Opacité du flou d'en-tête — suit le scroll.
+    @State private var topBlurOpacity: CGFloat = 0
 
     private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
     private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
@@ -232,8 +234,17 @@ struct TimetableView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
-                    .safeAreaInset(edge: .top, spacing: 0) { topBars }
-                    .overlay(alignment: .top) { TopScrollFade(height: 240, solidFraction: 0.62) }
+                    .onScrollGeometryChange(for: CGFloat.self) { geo in
+                        geo.contentOffset.y + geo.contentInsets.top
+                    } action: { _, scrolled in
+                        topBlurOpacity = min(1, max(0, scrolled / 24))
+                    }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        topBars
+                            .background(alignment: .top) {
+                                HeaderScrollBlur(height: 210, opacity: topBlurOpacity)
+                            }
+                    }
                     .overlay {
                         if daySections.isEmpty {
                             ContentUnavailableView("Journée libre", systemImage: "calendar",
@@ -251,6 +262,8 @@ struct TimetableView: View {
                         NavActionLabel(icon: "alarm", accent: store.theme.accent)
                     }
                     .buttonStyle(.plain)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
                     .accessibilityLabel("Réveils")
                     Button {
                         showSlotEditor = true
@@ -258,6 +271,8 @@ struct TimetableView: View {
                         NavActionLabel(icon: "plus", accent: store.theme.accent)
                     }
                     .buttonStyle(.plain)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
                     .accessibilityLabel("Ajouter une tâche ou un événement")
                 }
             }
