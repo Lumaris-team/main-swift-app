@@ -219,6 +219,20 @@ struct SectionChip: View {
 }
 
 extension View {
+    /// Assouplit le flou de bord de scroll automatique (iOS 26) : la fondu
+    /// s'étend plus bas et reste un flou pur, sans teinte marquée.
+    /// Sans effet sous iOS 26 — le comportement système reste.
+    @ViewBuilder
+    func softTopScrollEdge() -> some View {
+        if #available(iOS 26.0, *) {
+            scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            self
+        }
+    }
+}
+
+extension View {
     func frostedSheet() -> some View {
         presentationBackground(.thickMaterial)
     }

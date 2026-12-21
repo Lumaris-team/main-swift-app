@@ -185,6 +185,7 @@ struct SettingsView: View {
                 securitySection
             }
             .scrollContentBackground(.hidden)
+            .softTopScrollEdge()
                         .background { store.theme.backgroundView() }
             .navigationTitle("Réglages")
             .task {

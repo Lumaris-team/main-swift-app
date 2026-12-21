@@ -232,6 +232,7 @@ struct TimetableView: View {
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .contentMargins(.top, 0)
+                    .softTopScrollEdge()
                     .safeAreaInset(edge: .top, spacing: 0) {
                         topBars
                     }

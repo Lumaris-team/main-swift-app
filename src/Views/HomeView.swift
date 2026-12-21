@@ -58,6 +58,7 @@ struct HomeView: View {
                 }
                 .padding()
             }
+            .softTopScrollEdge()
             .navigationTitle("Accueil")
             .onReceive(timer) { now = $0 }
         }

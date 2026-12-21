@@ -342,6 +342,7 @@ struct TasksView: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .contentMargins(.top, 0)
+                .softTopScrollEdge()
                 .animation(.easeInOut(duration: 0.25), value: taskListAnimationKey)
                 .overlay {
                     if groups.isEmpty && !store.isLoading {

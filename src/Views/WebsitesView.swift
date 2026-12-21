@@ -69,6 +69,7 @@ struct WebsitesView: View {
                     .padding()
                 }
             }
+            .softTopScrollEdge()
                         .background { store.theme.backgroundView() }
             .navigationTitle("Websites")
             .toolbar {

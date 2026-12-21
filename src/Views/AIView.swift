@@ -56,6 +56,7 @@ struct AIView: View {
                     .onChange(of: sending) { _, s in
                         if s { withAnimation { proxy.scrollTo("loading", anchor: .bottom) } }
                     }
+                    .softTopScrollEdge()
                 }
 
                 // Input bar
