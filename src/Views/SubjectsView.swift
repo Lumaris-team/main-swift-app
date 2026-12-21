@@ -310,8 +310,8 @@ struct SubjectDetailView: View {
     /// Onglet matière : content / readings / calculator / converter —
     /// comme state.subjectTab web, filtré par les flags has_*.
     @State private var subjectTab = "content"
-    /// Opacité du flou d'en-tête — suit le scroll des chapitres.
-    @State private var topBlurOpacity: CGFloat = 0
+    /// Distance de scroll vers le bas — pilote l'opacité du flou d'en-tête.
+    @State private var scrollDistance: CGFloat = 0
 
     // Flags outillage par matière (settings → toggles, synchronisés web).
     private var hasReadings: Bool { WorkspaceStore.flagOn(subject["has_readings"]) }
@@ -623,6 +623,7 @@ struct SubjectDetailView: View {
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 16) {
+                            ScrollOffsetProbe()
                             chaptersSection
                         }
                         .padding(.horizontal, 16)
@@ -630,16 +631,12 @@ struct SubjectDetailView: View {
                         .padding(.bottom, 16)
                     }
                     .scrollContentBackground(.hidden)
-                    .onScrollGeometryChange(for: CGFloat.self) { geo in
-                        geo.contentOffset.y + geo.contentInsets.top
-                    } action: { _, scrolled in
-                        topBlurOpacity = min(1, max(0, scrolled / 24))
-                    }
+                    .trackScrollDistance($scrollDistance)
                     .safeAreaInset(edge: .top, spacing: 0) {
                         headerArea
                             .background(alignment: .top) {
                                 HeaderScrollBlur(height: 400, solidFraction: 0.8,
-                                                 opacity: topBlurOpacity)
+                                                 opacity: min(1, scrollDistance / 24))
                             }
                     }
                 }
