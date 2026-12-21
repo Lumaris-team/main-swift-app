@@ -84,9 +84,31 @@ struct NavActions<Content: View>: View {
             content()
         }
         .padding(4)
-        // iOS 26 : pas de capsule commune — chaque NavActionLabel porte
-        // son propre glass, le fond partagé du ToolbarItem est masqué.
-        .sharedBackgroundHidden()
+        // Pas de capsule ici : chaque NavActionLabel porte son propre
+        // glass. Le fond partagé du ToolbarItem est masqué en amont par
+        // NavActionsToolbarItem (sharedBackgroundVisibility, iOS 26).
+    }
+}
+
+/// ToolbarItem d'actions NavActions — sur iOS 26, masque le fond glass
+/// partagé du groupe pour que chaque bouton garde sa propre capsule
+/// (NavActionLabel.liquidGlass) au lieu d'un glass global + glass
+/// imbriqués. En dessous d'iOS 26, le matériau de liquidGlass() suffit.
+struct NavActionsToolbarItem<Content: View>: ToolbarContent {
+    var accent: Color = AppTheme.uiAccent
+    @ViewBuilder var content: () -> Content
+
+    var body: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavActions(accent: accent) { content() }
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavActions(accent: accent) { content() }
+            }
+        }
     }
 }
 
@@ -171,18 +193,6 @@ extension View {
         } else {
             background(.ultraThinMaterial)
                 .clipShape(Capsule())
-        }
-    }
-
-    /// Masque le fond glass partagé d'un ToolbarItem sur iOS 26 — chaque
-    /// sous-vue peut alors porter son propre glass sans doublon.
-    /// No-op en dessous d'iOS 26 (API inexistante).
-    @ViewBuilder
-    func sharedBackgroundHidden() -> some View {
-        if #available(iOS 26.0, *) {
-            sharedBackgroundVisibility(.hidden)
-        } else {
-            self
         }
     }
 

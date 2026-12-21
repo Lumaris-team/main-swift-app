@@ -362,35 +362,33 @@ struct TasksView: View {
             }
             .background { store.theme.backgroundView() }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavActions(accent: store.theme.accent) {
-                        sortFilterMenu
-                        let tpls = store.templatesOfKind("task")
-                        Menu {
-                            Button { newTemplatePayload = nil; editingNew = true } label: {
-                                Label("Nouvelle tâche", systemImage: "plus")
-                            }
-                            Button { showEvaluation = true } label: {
-                                Label("Nouvelle évaluation", systemImage: "checklist")
-                            }
-                            if !tpls.isEmpty {
-                                Divider()
-                                ForEach(tpls, id: \.self.templateRowId) { t in
-                                    Button(J.str(t, "name")) {
-                                        newTemplatePayload = templatePayload(t)
-                                        editingNew = true
-                                    }
-                                }
-                                Divider()
-                                ForEach(tpls, id: \.self.templateRowId) { t in
-                                    Button(J.str(t, "name"), role: .destructive) {
-                                        Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
-                                    }
-                                }
-                            }
-                        } label: {
-                            NavActionLabel(icon: "plus", accent: store.theme.accent)
+                NavActionsToolbarItem(accent: store.theme.accent) {
+                    sortFilterMenu
+                    let tpls = store.templatesOfKind("task")
+                    Menu {
+                        Button { newTemplatePayload = nil; editingNew = true } label: {
+                            Label("Nouvelle tâche", systemImage: "plus")
                         }
+                        Button { showEvaluation = true } label: {
+                            Label("Nouvelle évaluation", systemImage: "checklist")
+                        }
+                        if !tpls.isEmpty {
+                            Divider()
+                            ForEach(tpls, id: \.self.templateRowId) { t in
+                                Button(J.str(t, "name")) {
+                                    newTemplatePayload = templatePayload(t)
+                                    editingNew = true
+                                }
+                            }
+                            Divider()
+                            ForEach(tpls, id: \.self.templateRowId) { t in
+                                Button(J.str(t, "name"), role: .destructive) {
+                                    Task { await store.templateDelete(templateId: J.int(t, "template_id")) }
+                                }
+                            }
+                        }
+                    } label: {
+                        NavActionLabel(icon: "plus", accent: store.theme.accent)
                     }
                 }
             }

@@ -239,23 +239,21 @@ struct TimetableView: View {
             .background { store.theme.backgroundView() }
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavActions(accent: store.theme.accent) {
-                        Button {
-                            showWakeUps = true
-                        } label: {
-                            NavActionLabel(icon: "alarm", accent: store.theme.accent)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Réveils")
-                        Button {
-                            showSlotEditor = true
-                        } label: {
-                            NavActionLabel(icon: "plus", accent: store.theme.accent)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Ajouter une tâche ou un événement")
+                NavActionsToolbarItem(accent: store.theme.accent) {
+                    Button {
+                        showWakeUps = true
+                    } label: {
+                        NavActionLabel(icon: "alarm", accent: store.theme.accent)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Réveils")
+                    Button {
+                        showSlotEditor = true
+                    } label: {
+                        NavActionLabel(icon: "plus", accent: store.theme.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Ajouter une tâche ou un événement")
                 }
             }
             .refreshable { await refreshAll() }
