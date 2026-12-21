@@ -59,6 +59,21 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
+    /// Cache disque du fond (settings/customization, une ligne {setting, active}
+    /// par préférence) : hydrateFromMirror le relit au lancement, avant le réseau.
+    private func persistTheme(_ settings: [String: Any]) {
+        var rows: [[String: Any]] = []
+        for (key, raw) in settings {
+            let value = (raw as? [String: Any]).map { J.str($0, "value") } ?? J.str(settings, key)
+            if !value.isEmpty { rows.append(["setting": key, "active": value]) }
+        }
+        guard !rows.isEmpty else { return }
+        let mirror = LocalMirror.shared
+        Task.detached(priority: .utility) {
+            mirror.save(database: "settings", table: "customization", rows: rows)
+        }
+    }
+
     /// Rewrite the core tables to the mirror, then fetch /api/dump in the
     /// background to mirror every other D1 table (emails, school_data, …).
     private func persistAndDump(tasksTables: [String: [[String: Any]]],
@@ -131,6 +146,7 @@ final class WorkspaceStore: ObservableObject {
         if let resp = try? await settingsResp,
            let settings = J.dict(J.dict(resp)?["settings"]) {
             theme = AppTheme(settings: settings)
+            persistTheme(settings)
         }
         persistAndDump(tasksTables: tables, subjectsRows: subjects, chapterRows: chapters)
         // Refresh home-screen widgets with the fresh data (throttled).

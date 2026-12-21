@@ -514,7 +514,8 @@ struct TimetableView: View {
             guard bits.count == 2, let h = Int(bits[0]), let m = Int(bits[1]), h < 24, m < 60 else { return nil }
             return (h, m)
         }
-        if let (h, m) = parseHM(parts[0]) {
+        // "-" ou "--" donnent zéro segment : ne jamais indexer parts[0] sans garde.
+        if let first = parts.first, let (h, m) = parseHM(first) {
             let startMin = h * 60 + m
             var endMin: Int? = nil
             var label = String(format: "%02d:%02d", h, m)
