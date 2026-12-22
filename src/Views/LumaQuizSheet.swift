@@ -58,7 +58,7 @@ struct LumaQuizSheet: View {
         let key = J.str(quiz, "fetch_key")
         return (
             code: code,
-            host: "\(lumaquizBase)/host?code=\(code)&key=\(key)",
+            host: "\(lumaquizBase)/host?code=\(code)#key=\(key)",
             join: "\(Config.siteBase)/lumaquiz?code=\(code)",
             direct: "\(lumaquizBase)/?code=\(code)"
         )
@@ -129,7 +129,7 @@ struct LumaQuizSheet: View {
         } header: {
             Text("Réponses rédigées")
         } footer: {
-            Text("L'IA génère les questions depuis le contenu du cours. Le quiz n'est enregistré nulle part — il expire après 6 h. Les joueurs rejoignent via lumaris.fr.eu.org/lumaquiz avec ton code à 6 chiffres ; toi tu gardes l'affichage hôte.")
+            Text("L'IA génère les questions depuis le contenu du cours. Le quiz est conservé pendant 6 h. Les joueurs rejoignent via lumaris.fr.eu.org/lumaquiz avec ton code à 6 chiffres. Garde le lien de l’hôte pour toi.")
         }
 
         if let error {
@@ -193,7 +193,7 @@ struct LumaQuizSheet: View {
         }
 
         Section {
-            Text("Valide 6 h — le quiz n'est stocké nulle part.")
+            Text("Le code et les questions expirent après 6 h.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

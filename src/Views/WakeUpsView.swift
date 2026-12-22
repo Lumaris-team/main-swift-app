@@ -80,7 +80,7 @@ struct WakeUpsView: View {
         var parts = [WakeUpManager.modeLabel(w.mode)]
         if w.mode == "custom", !w.days.isEmpty {
             let names = ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"]
-            parts.append(w.days.sorted().map { names[$0] }.joined(separator: ", "))
+            parts.append(w.days.sorted().compactMap { names.indices.contains($0) ? names[$0] : nil }.joined(separator: ", "))
         }
         if w.mode == "once", let d = w.date { parts.append(d) }
         if w.skipHolidays { parts.append("hors fériés") }

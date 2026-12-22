@@ -1,3 +1,4 @@
+#if os(iOS)
 import ActivityKit
 import Foundation
 
@@ -21,3 +22,4 @@ struct CourseActivityAttributes: ActivityAttributes {
         var ongoing: Bool
     }
 }
+#endif

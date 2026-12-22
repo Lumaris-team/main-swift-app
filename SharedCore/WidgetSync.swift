@@ -17,6 +17,7 @@ enum WidgetSync {
     private static let dayOrder = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 
     static func refresh(store: WorkspaceStore, force: Bool = false) async {
+        guard store.api.isCurrentAccount else { return }
         if !force, Date().timeIntervalSince(lastRun) < minInterval { return }
         lastRun = Date()
 
@@ -81,7 +82,7 @@ enum WidgetSync {
         ])
 
         // --- Flashcards SM-2 ---
-        if let status = try? await store.api.learning("review-status") {
+        if let status = try? await store.api.learning("review-status"), store.api.isCurrentAccount {
             snap.cardsDue = J.int(status, "due")
             snap.cardsTotal = J.int(status, "total")
             saveJSON("flashcards", [
@@ -91,7 +92,9 @@ enum WidgetSync {
         }
 
         // --- ÉcoleDirecte (best effort — may be slow or need QCM) ---
+        guard store.api.isCurrentAccount else { return }
         await refreshED(store: store, snap: &snap)
+        guard store.api.isCurrentAccount else { return }
 
         WidgetSnapshotStore.save(snap)
         WidgetCenter.shared.reloadAllTimelines()
@@ -105,6 +108,7 @@ enum WidgetSync {
         async let hwResp = try? store.api.ed("homeworks", headers: ["filter": "true"])
         async let ttResp = try? store.api.ed("timetable", headers: ["filter": "true"])
         let (grades, averages, homeworks, timetable) = await (gradesResp, averagesResp, hwResp, ttResp)
+        guard store.api.isCurrentAccount else { return }
 
         // ----- Grades -----
         var gradeItems: [[String: Any]] = []
@@ -136,16 +140,17 @@ enum WidgetSync {
         var avgPayload: [String: Any] = [:]
         if let a = averages, !J.bool(a, "qcm_required") {
             for (key, term) in a {
-                guard let t = J.dict(term), let avg = t["moyenne_generale"] as? Double, avg > 0 else { continue }
+                guard let t = J.dict(term), let avg = t["moyenne_generale"] as? Double, avg.isFinite, avg >= 0 else { continue }
                 avgPayload[key] = (avg * 100).rounded() / 100
             }
             // Widget: prefer "annee"
             if let year = avgPayload["annee"] as? Double {
                 snap.average = year
                 snap.averageLabel = "Moyenne année"
-            } else if let first = avgPayload.values.compactMap({ $0 as? Double }).first {
-                snap.average = first
-                snap.averageLabel = "Moyenne"
+            } else if let term = ["trimestre3", "trimestre2", "trimestre1", "examen_blanc"].first(where: { avgPayload[$0] != nil }),
+                      let average = avgPayload[term] as? Double {
+                snap.average = average
+                snap.averageLabel = "Moyenne " + (termLabels[term] ?? term)
             }
         }
         saveJSON("averages", avgPayload)

@@ -17,7 +17,7 @@ struct LoginView: View {
                     .foregroundStyle(.cyan)
                 Text("Lumaris")
                     .font(.largeTitle.bold())
-                Text("Workspace, matières et révisions")
+                Text("Vos cours et révisions, au même endroit.")
                     .foregroundStyle(.secondary)
 
                 VStack(spacing: 14) {
@@ -50,9 +50,15 @@ struct LoginView: View {
                             .foregroundStyle(.black)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
+                    .keyboardShortcut(.defaultAction)
                     .disabled(busy || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
                 }
+                .frame(maxWidth: 380)
                 .padding(.horizontal, 32)
+                HStack(spacing: 24) {
+                    Link("Découvrir sans compte", destination: URL(string: Config.siteBase + "/#fonctionnalites")!)
+                    Link("Rejoindre un quiz", destination: URL(string: Config.siteBase + "/lumaquiz")!)
+                }
                 Spacer()
             }
             .background(Color(nsColor: .windowBackgroundColor))

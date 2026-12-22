@@ -7,7 +7,13 @@ import Foundation
 final class APIClient {
     let auth: AuthManager
 
-    init(auth: AuthManager) { self.auth = auth }
+    private let account: String?
+    var isCurrentAccount: Bool { account != nil && account == auth.username && auth.isAuthenticated }
+
+    init(auth: AuthManager) {
+        self.auth = auth
+        account = auth.username
+    }
 
     enum APIError: LocalizedError {
         case notAuthenticated
@@ -30,23 +36,25 @@ final class APIClient {
     @discardableResult
     func call(_ path: String, method: String = "POST", body: [String: Any]? = nil,
               extraHeaders: [String: String] = [:]) async throws -> Any? {
-        guard let base = auth.workerBase else { throw APIError.notAuthenticated }
+        guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
         guard let token = auth.jwt else { throw APIError.notAuthenticated }
         var request = try makeRequest(base: base, path: path, method: method, body: body, token: token, extraHeaders: extraHeaders)
         var (data, response) = try await URLSession.shared.data(for: request)
 
         if let http = response as? HTTPURLResponse, http.statusCode == 401 {
             // JWT rejected — rotate and retry once.
-            if await auth.exchange(), let fresh = auth.jwt {
+            guard auth.workerBase == base else { throw APIError.notAuthenticated }
+            let renewed = auth.jwt != token ? auth.isJWTValid : await auth.exchange()
+            if renewed, let fresh = auth.jwt, auth.workerBase == base {
                 request = try makeRequest(base: base, path: path, method: method, body: body, token: fresh, extraHeaders: extraHeaders)
                 (data, response) = try await URLSession.shared.data(for: request)
             }
             if let retryResponse = response as? HTTPURLResponse, retryResponse.statusCode == 401 {
-                auth.signOut()
-                throw APIError.notAuthenticated
+                throw APIError.http(401, "Impossible de renouveler la session. Réessayez ou reconnectez-vous.")
             }
         }
 
+        guard isCurrentAccount else { throw APIError.notAuthenticated }
         guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         if http.statusCode >= 400 {
@@ -64,7 +72,8 @@ final class APIClient {
     private func makeRequest(base: URL, path: String, method: String,
                              body: [String: Any]?, token: String,
                              extraHeaders: [String: String]) throws -> URLRequest {
-        var req = URLRequest(url: base.appendingPathComponent(path))
+        guard let url = URL(string: path, relativeTo: base)?.absoluteURL, url.host == base.host, url.scheme == base.scheme else { throw APIError.badResponse }
+        var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")

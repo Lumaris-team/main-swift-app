@@ -440,7 +440,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
 
             status = "Connexion à ÉcoleDirecte…"
             var loginStage = "login"
-            var login = try await edLoginAttempt(ED: ED, V: V, gtk: gtkRes.gtk, user: user, pass: pass, fa: nil)
+            let login = try await edLoginAttempt(ED: ED, V: V, gtk: gtkRes.gtk, user: user, pass: pass, fa: nil)
             var loginJSON = login.json
             var token = login.token
             var twoFaToken = login.twoFaToken
@@ -630,12 +630,13 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                 token: token, fields: [("data", edDataJSON(["anneeScolaire": ""]))]) {
                 payloads["homeworks"] = hw
             }
-            async let notesFetch = edPayload("\(ED)/eleves/\(eleveId)/notes.awp?verbe=get&v=\(V)",
-                token: token, fields: [("data", edDataJSON(["anneeScolaire": ""]))])
+            let gradeStudent = eleveId, gradeToken = token
+            async let notesFetch = edPayload("\(ED)/eleves/\(gradeStudent)/notes.awp?verbe=get&v=\(V)",
+                token: gradeToken, fields: [("data", edDataJSON(["anneeScolaire": ""]))])
             // timeline.awp is a GET with a JSON `data` body on the web — emulate
             // with a POST form call which ED also accepts for verbe=get.
-            async let timelineFetch = edPayload("\(ED)/eleves/\(eleveId)/timeline.awp?verbe=get&v=\(V)",
-                token: token, fields: [("data", "{}")])
+            async let timelineFetch = edPayload("\(ED)/eleves/\(gradeStudent)/timeline.awp?verbe=get&v=\(V)",
+                token: gradeToken, fields: [("data", "{}")])
             let notes = await notesFetch
             let timeline = await timelineFetch
             var grades: [String: Any] = [:]

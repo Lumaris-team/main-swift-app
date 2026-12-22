@@ -6,7 +6,7 @@ struct AIView: View {
     @ObservedObject var store: WorkspaceStore
 
     @State private var categories: [String: Any] = [:]
-    @State private var category = "ai"
+    @State private var category = "basic"
     @State private var model = ""
     @State private var messages: [(role: String, text: String)] = []
     @State private var input = ""
@@ -94,23 +94,13 @@ struct AIView: View {
             .pickerStyle(.menu)
 
             if let models = modelsForCategory, !models.isEmpty {
-                HStack(spacing: 4) {
-                    ForEach(models, id: \.name) { m in
-                        Button { model = m.id } label: {
-                            Text(m.name)
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .foregroundStyle(model == m.id || (model.isEmpty && m.id == models.first?.id)
-                                                 ? store.theme.accent : .secondary)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                Picker("Modèle", selection: Binding(
+                    get: { effectiveModel() ?? "" },
+                    set: { model = $0 }
+                )) {
+                    ForEach(models, id: \.id) { m in Text(m.name).tag(m.id) }
                 }
-                .padding(4)
-                .liquidGlass()
+                .pickerStyle(.menu)
                 .frame(maxWidth: .infinity)
             }
         }
@@ -120,7 +110,7 @@ struct AIView: View {
 
     private var categoryNames: [String] {
         let cats = J.dict(categories["categorizedModels"]) ?? [:]
-        return cats.keys.sorted()
+        return cats.keys.filter { !J.array(cats[$0]).isEmpty }.sorted()
     }
 
     private var modelsForCategory: [(name: String, id: String)]? {
@@ -134,17 +124,17 @@ struct AIView: View {
 
     private func label(for category: String) -> String {
         ["ai": "IA", "search-web": "Recherche web", "reasoning": "Raisonnement",
-         "pictures": "Images", "basic": "Standard"][category] ?? category
+         "reasonning": "Raisonnement", "search_web": "Recherche web", "pictures": "Images", "basic": "Standard"][category] ?? category
     }
 
     private func effectiveModel() -> String? {
-        if !model.isEmpty { return model }
+        if modelsForCategory?.contains(where: { $0.id == model }) == true { return model }
         return modelsForCategory?.first?.id
     }
 
     private func loadCategories() async {
         categories = (try? await store.api.aiCategories()) ?? [:]
-        if !categoryNames.isEmpty { category = categoryNames[0] }
+        category = categoryNames.first ?? "basic"
     }
 
     private func send() async {
@@ -175,11 +165,10 @@ struct AIView: View {
             if m.role == "user" { Spacer(minLength: 40) }
             Text(m.text)
                 .font(.subheadline)
-                .foregroundStyle(.primary)
                 .textSelection(.enabled)
                 .padding(12)
                 .background(m.role == "user" ? store.theme.accent : Color(.secondarySystemFill))
-                .foregroundStyle(m.role == "user" ? Color.white : Color.primary)
+                .foregroundStyle(m.role == "user" ? Color.black : Color.primary)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             if m.role != "user" { Spacer(minLength: 40) }
         }

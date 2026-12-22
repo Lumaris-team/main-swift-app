@@ -2205,9 +2205,9 @@ struct SubjectEditorView: View {
                         TextField("Commentaire IA", text: $aiComments, axis: .vertical).lineLimit(3...8)
                     }
                 }
-                if !isNew, let s = subject {
-                    Section("Templates") {
-                        Button("Templates d'évaluation…") { showExamTemplates = true }
+                if !isNew, subject != nil {
+                    Section("Modèles") {
+                        Button("Modèles d’évaluation…") { showExamTemplates = true }
                     }
                 }
                 if isNew {
@@ -2806,7 +2806,7 @@ struct ChapterEditorView: View {
         } else {
             courseDays[selectedCourseDay] = bodyText
         }
-        var fields: [String: Any] = [
+        let fields: [String: Any] = [
             "lesson_name": name.trimmingCharacters(in: .whitespaces),
             "subject_id": subject,
             "lesson_description": desc,

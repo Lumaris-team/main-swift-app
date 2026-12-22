@@ -228,9 +228,9 @@ struct TaskDetailView: View {
         switch freq {
         case "daily": base = "Quotidien"
         case "weekly":
-            let names = ["", "Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
+            let names = ["Dim", "Lun", "Mar", "Mer", "Jeu", "Ven", "Sam"]
             let days = (rec["days"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
-            let label = days.isEmpty ? "Chaque jour" : days.sorted().map { names[$0] ?? "?" }.joined(separator: ", ")
+            let label = days.isEmpty ? "Jour de départ" : days.sorted().compactMap { names.indices.contains($0) ? names[$0] : nil }.joined(separator: ", ")
             base = "Hebdomadaire (\(label))"
         case "monthly":
             let dom = J.int(rec, "dom")
@@ -891,7 +891,7 @@ struct TaskEditorView: View {
     private var isSchoolTask: Bool { !isEvent }
     private var taskTable: String {
         if isNew {
-            if let parentTaskId { return "tasks" }
+            if parentTaskId != nil { return "tasks" }
             return entityTable
         }
         return table
@@ -1491,7 +1491,7 @@ struct TaskEditorView: View {
             var days = Set<Int>()
             for (name, js) in names {
                 for wk in ["semaineA", "semaineB"] {
-                    let courses = J.array(J.dict(grid[wk])?[name]) ?? []
+                    let courses = J.array(J.dict(grid[wk])?[name])
                     let has = courses.contains { c in
                         let v = c["isAnnule"]
                         return !(v as? Bool == true || (v as? NSNumber)?.intValue == 1 || (v as? String) == "true")

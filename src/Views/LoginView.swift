@@ -1,142 +1,145 @@
 import SwiftUI
 
 struct LoginView: View {
-    @EnvironmentObject var auth: AuthManager
-
+    @EnvironmentObject private var auth: AuthManager
     @State private var username = ""
     @State private var password = ""
     @State private var busy = false
     @State private var error: String?
-
-    private let accent = AppTheme.uiAccent
-    private let accentStrong = AppTheme.uiAccentStrong
+    @State private var discover = false
+    @FocusState private var focus: Field?
+    private enum Field { case username, password }
+    private var identifier: String { username.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSubmit: Bool { !busy && !identifier.isEmpty && !password.isEmpty }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 28) {
-                    Spacer(minLength: 32)
-
-                    // Logo officiel Lumaris
-                    Image("LumarisLogo")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 110, height: 110)
-                        .shadow(color: accent.opacity(0.5), radius: 28, y: 10)
-
-                    VStack(spacing: 6) {
-                        Text("Lumaris")
-                            .font(.system(size: 34, weight: .bold, design: .rounded))
-                            .foregroundStyle(AppTheme.uiText)
-                        Text("Workspace, matières et révisions")
-                            .font(.subheadline)
-                            .foregroundStyle(AppTheme.uiMuted)
-                    }
-
-                    // Carte de connexion
-                    VStack(spacing: 14) {
-                        field(icon: "person.fill", placeholder: "Identifiant") {
-                            TextField("", text: $username)
-                                .textContentType(.username)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .foregroundStyle(AppTheme.uiText)
-                        }
-                        field(icon: "lock.fill", placeholder: "Mot de passe") {
-                            SecureField("", text: $password)
-                                .textContentType(.password)
-                                .foregroundStyle(AppTheme.uiText)
-                        }
-
-                        if let error {
-                            HStack(spacing: 8) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .font(.caption)
-                                Text(error)
-                                    .font(.footnote)
-                                    .multilineTextAlignment(.leading)
-                            }
-                            .foregroundStyle(AppTheme.uiDanger)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 4)
-                        }
-
-                        Button {
-                            Task { await performLogin() }
-                        } label: {
-                            ZStack {
-                                if busy {
-                                    ProgressView().tint(.white)
-                                } else {
-                                    Text("Se connecter")
-                                        .font(.headline)
-                                        .foregroundStyle(.white)
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 52)
-                            .background(
-                                LinearGradient(colors: [accent, accentStrong],
-                                               startPoint: .leading, endPoint: .trailing)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .shadow(color: accent.opacity(busy ? 0.15 : 0.4), radius: 16, y: 6)
-                        }
-                        .disabled(busy || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
-                        .opacity(busy || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty ? 0.55 : 1)
-                    }
-                    .padding(20)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .strokeBorder(AppTheme.uiLine, lineWidth: 1)
-                    )
-                    .padding(.horizontal, 28)
-
-                    Spacer(minLength: 24)
-
-                    Text("lumaris.fr.eu.org")
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.uiMuted.opacity(0.7))
+        ScrollView {
+            VStack(spacing: 24) {
+                VStack(spacing: 10) {
+                    Image("LumarisLogo").resizable().scaledToFit().frame(width: 76, height: 76)
+                        .shadow(color: .indigo.opacity(0.65), radius: 24).accessibilityHidden(true)
+                    Text("Lumaris").font(.largeTitle.bold())
+                    Text("Vos cours et révisions, au même endroit.")
+                        .font(.headline).multilineTextAlignment(.center).foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 24)
+                VStack(alignment: .leading, spacing: 18) {
+                    field("Identifiant", icon: "person", active: focus == .username) {
+                        TextField("Votre identifiant", text: $username)
+                            .textContentType(.username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($focus, equals: .username)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .password }
+                    }
+                    field("Mot de passe", icon: "lock", active: focus == .password) {
+                        SecureField("Votre mot de passe", text: $password)
+                            .textContentType(.password)
+                            .focused($focus, equals: .password)
+                            .submitLabel(.go)
+                            .onSubmit { submit() }
+                    }
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.callout).foregroundStyle(Color(red: 1, green: 0.72, blue: 0.74))
+                    }
+                    Button(action: submit) {
+                        HStack(spacing: 10) {
+                            if busy { ProgressView().tint(.white) }
+                            Text(busy ? "Connexion…" : "Se connecter").font(.headline)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(Color(red: 0.36, green: 0.27, blue: 0.83), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSubmit)
+                    .opacity(canSubmit || busy ? 1 : 0.65)
+                }
+                .disabled(busy)
+                .padding(22)
+                .background(Color(red: 0.064, green: 0.08, blue: 0.17).opacity(0.92), in: .rect(cornerRadius: 28))
+                .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.16)) }
+
+                Button {
+                    focus = nil
+                    discover = true
+                } label: {
+                    Label("Découvrir sans compte", systemImage: "sparkles")
+                        .font(.headline).frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                Link("Rejoindre un LumaQuiz", destination: URL(string: Config.siteBase + "/lumaquiz")!)
+                    .font(.callout.weight(.medium)).tint(.white).frame(minHeight: 44)
             }
-            .background { AppTheme.brandBackgroundView() }
-            .scrollDismissesKeyboard(.interactively)
+            .frame(maxWidth: 450)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20).padding(.vertical, 44)
         }
+        .background { TwilightBackground() }
+        .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $discover) { DiscoveryView() }
     }
 
-    /// Champ de saisie avec icône — style grouped des Réglages iOS.
-    private func field<Content: View>(icon: String, placeholder: String,
+    private func field<Content: View>(_ title: String, icon: String, active: Bool,
                                       @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(accent)
-                .frame(width: 22)
-            content()
-                .font(.body)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.subheadline.weight(.semibold)).accessibilityHidden(true)
+            HStack(spacing: 12) {
+                Image(systemName: icon).foregroundStyle(AppTheme.uiAccent).accessibilityHidden(true)
+                content().accessibilityLabel(title)
+            }
+            .padding(.horizontal, 16).frame(minHeight: 52)
+            .background(.white.opacity(0.07), in: .rect(cornerRadius: 14))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14).strokeBorder(active ? AppTheme.uiAccent : AppTheme.uiLine)
+            }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 52)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(AppTheme.uiLine, lineWidth: 1)
-        )
     }
 
-    private func performLogin() async {
+    private func submit() {
+        guard canSubmit else { return }
+        focus = nil
         busy = true
         error = nil
-        defer { busy = false }
-        do {
-            try await auth.login(
-                username: username.trimmingCharacters(in: .whitespaces),
-                password: password
-            )
-        } catch {
-            self.error = error.localizedDescription
+        Task {
+            defer { busy = false }
+            do { try await auth.login(username: identifier, password: password) }
+            catch {
+                self.error = error.localizedDescription
+                AccessibilityNotification.Announcement(error.localizedDescription).post()
+            }
         }
+    }
+}
+
+private struct TwilightBackground: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.025, green: 0.04, blue: 0.11),
+                                    Color(red: 0.12, green: 0.16, blue: 0.37), .indigo, .purple],
+                           startPoint: .top, endPoint: .bottom)
+            Canvas { context, size in
+                for index in 1...105 {
+                    let x = CGFloat(index * 47 % 107) / 107 * size.width
+                    let y = CGFloat(index * index * 19 % 193) / 193 * size.height
+                    let r: CGFloat = index.isMultiple(of: 7) ? 2 : 1
+                    context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r, height: r)), with: .color(.white.opacity(0.52)))
+                }
+                for layer in 0..<3 {
+                    var path = Path()
+                    path.move(to: CGPoint(x: 0, y: size.height))
+                    for i in 0...48 {
+                        let t = CGFloat(i) / 48
+                        let slope = abs(t - 0.5) * 0.4
+                        let peaks = 0.04 * sin(t * 27 + CGFloat(layer)) + CGFloat((i*i+layer) % 7) / 160
+                        let y = (0.82 + CGFloat(layer) * 0.08 - slope - peaks) * size.height
+                        path.addLine(to: CGPoint(x: t * size.width, y: y))
+                    }
+                    path.addLine(to: CGPoint(x: size.width, y: size.height))
+                    path.closeSubpath()
+                    context.fill(path, with: .color(Color(red: 0.03, green: 0.05, blue: 0.13).opacity(0.56 + Double(layer) * 0.21)))
+                }
+            }
+        }.ignoresSafeArea().accessibilityHidden(true)
     }
 }

@@ -347,7 +347,7 @@ struct TimetableView: View {
         let suppressPrompt = suppressReconnectPrompt
         suppressReconnectPrompt = false
         do {
-            var resp = try await store.api.ed("timetable", headers: ["filter": "true"])
+            let resp = try await store.api.ed("timetable", headers: ["filter": "true"])
             if J.bool(resp, "qcm_required") {
                 let props = (resp["propositions"] as? [String]) ?? []
                 qcm = (J.str(resp, "question"), props)
@@ -589,7 +589,7 @@ struct TimetableView: View {
         let day = (h + l - 7 * m + 114) % 31 + 1
         return (month, day)
     }
-    private static let frHolidayFixed: Set<String> = ["1-1", "5-1", "8-5", "14-7", "15-8", "1-11", "11-11", "25-12"]
+    private static let frHolidayFixed: Set<String> = ["1-1", "5-1", "5-8", "7-14", "8-15", "11-1", "11-11", "12-25"]
     static func isFrenchHoliday(_ date: Date, cal: Calendar) -> Bool {
         let y = cal.component(.year, from: date)
         let m = cal.component(.month, from: date)

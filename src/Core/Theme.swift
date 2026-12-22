@@ -23,9 +23,9 @@ struct AppTheme {
     /// la page de login, pas le dégradé par défaut.
     private(set) var isDefault = true
 
-    private var c1 = Color(red: 0.110, green: 0.278, blue: 0.753)   // #1C1C20
-    private var c2 = Color(red: 0.145, green: 0.282, blue: 0.847)   // #2548D8
-    private var c3 = Color(red: 1.0, green: 0.541, blue: 0.122)     // #FF8A1F
+    private var c1 = Color(red: 0.035, green: 0.051, blue: 0.122)   // #090D1F
+    private var c2 = Color(red: 0.098, green: 0.137, blue: 0.263)   // #192343
+    private var c3 = Color(red: 0.173, green: 0.125, blue: 0.322)     // #2C2052
     private var solidColor: Color?
     private var gradientStyle = "linear"
     private var gradientOrientation = "135deg"

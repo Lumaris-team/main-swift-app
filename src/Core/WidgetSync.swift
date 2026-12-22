@@ -21,6 +21,7 @@ enum WidgetSync {
         // quand la sync data est throttlée — la fenêtre T-20min/T+5min peut
         // s'ouvrir ou se fermer entre deux refreshs.
         await LiveActivityManager.refresh()
+        guard store.api.isCurrentAccount else { return }
         if !force, Date().timeIntervalSince(lastRun) < minInterval { return }
         lastRun = Date()
 
@@ -85,7 +86,7 @@ enum WidgetSync {
         ])
 
         // --- Flashcards SM-2 ---
-        if let status = try? await store.api.learning("review-status") {
+        if let status = try? await store.api.learning("review-status"), store.api.isCurrentAccount {
             snap.cardsDue = J.int(status, "due")
             snap.cardsTotal = J.int(status, "total")
             saveJSON("flashcards", [
@@ -95,7 +96,9 @@ enum WidgetSync {
         }
 
         // --- ÉcoleDirecte (best effort — may be slow or need QCM) ---
+        guard store.api.isCurrentAccount else { return }
         await refreshED(store: store, snap: &snap)
+        guard store.api.isCurrentAccount else { return }
 
         WidgetSnapshotStore.save(snap)
         WidgetCenter.shared.reloadAllTimelines()
@@ -111,6 +114,7 @@ enum WidgetSync {
         async let hwReq = try? store.api.ed("homeworks", headers: ["filter": "true"])
         async let ttReq = try? store.api.ed("timetable", headers: ["filter": "true"])
         let (gradesResp, averagesResp, hwResp, ttResp) = await (gradesReq, averagesReq, hwReq, ttReq)
+        guard store.api.isCurrentAccount else { return }
 
         // Cold ED session: responses carry {ed_session_cold, cached} — the
         // cached D1 snapshot feeds the widgets instead of wiping them.
@@ -177,16 +181,17 @@ enum WidgetSync {
         var avgPayload: [String: Any] = [:]
         if let a = averagesResp, !J.bool(a, "qcm_required"), !isCold(averagesResp) {
             for (key, term) in a {
-                guard let t = J.dict(term), let avg = t["moyenne_generale"] as? Double, avg > 0 else { continue }
+                guard let t = J.dict(term), let avg = t["moyenne_generale"] as? Double, avg.isFinite, avg >= 0 else { continue }
                 avgPayload[key] = (avg * 100).rounded() / 100
             }
             // Widget: prefer "annee"
             if let year = avgPayload["annee"] as? Double {
                 snap.average = year
                 snap.averageLabel = "Moyenne année"
-            } else if let first = avgPayload.values.compactMap({ $0 as? Double }).first {
-                snap.average = first
-                snap.averageLabel = "Moyenne"
+            } else if let term = ["trimestre3", "trimestre2", "trimestre1", "examen_blanc"].first(where: { avgPayload[$0] != nil }),
+                      let average = avgPayload[term] as? Double {
+                snap.average = average
+                snap.averageLabel = "Moyenne " + (termLabels[term] ?? term)
             }
         }
         if !(isCold(averagesResp) && avgPayload.isEmpty) {

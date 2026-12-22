@@ -1,0 +1,563 @@
+[
+  {
+    "title": "Organisation",
+    "icon": "calendar",
+    "intro": "De la première heure au dernier devoir",
+    "items": [
+      [
+        "Tableau de bord",
+        "Repérez les retards, les devoirs du jour, les prochaines évaluations et la charge des sept prochains jours."
+      ],
+      [
+        "Tâches et événements",
+        "Ajoutez des sous-tâches, des pièces jointes, une matière, une échéance et un temps de travail. Filtrez par jour, durée ou priorité."
+      ],
+      [
+        "Routines et modèles",
+        "Programmez les tâches et événements récurrents, préparez des modèles et récupérez les éléments supprimés dans la corbeille."
+      ],
+      [
+        "Après les cours",
+        "Retrouvez les séances de la journée pour reprendre un chapitre à chaud et préparer le travail du soir."
+      ],
+      [
+        "Contrôles et examens",
+        "Reliez les chapitres à une évaluation, précisez le barème et la durée, puis planifiez les séances de révision avec votre modèle."
+      ]
+    ]
+  },
+  {
+    "title": "ÉcoleDirecte",
+    "icon": "school",
+    "intro": "Votre établissement dans Lumaris",
+    "items": [
+      [
+        "Emploi du temps",
+        "Consultez les deux semaines de cours, les horaires, les salles et les cours annulés."
+      ],
+      [
+        "Cahier de textes",
+        "Retrouvez les devoirs par date et par matière, leur contenu et leur état d’avancement. Importez-les dans vos tâches."
+      ],
+      [
+        "Notes et moyennes",
+        "Consultez vos résultats par période et par matière. Ajoutez une note manuelle dans Lumaris sans modifier le bulletin de l’établissement."
+      ],
+      [
+        "Alertes scolaires",
+        "Sur un appareil configuré pour les notifications, recevez une alerte pour une nouvelle note, un cours annulé ou un devoir modifié ou supprimé."
+      ],
+      [
+        "Synchronisation",
+        "Connectez votre compte ÉcoleDirecte, répondez au questionnaire de vérification si nécessaire et choisissez de conserver ou de retirer vos identifiants."
+      ],
+      [
+        "Espace parents",
+        "Avec un accès parent configuré, suivez en lecture seule les tâches terminées, le travail restant, les durées estimées et les résultats."
+      ]
+    ]
+  },
+  {
+    "title": "Cours",
+    "icon": "book",
+    "intro": "Du cahier à la fiche de révision",
+    "items": [
+      [
+        "Matières et chapitres",
+        "Classez vos leçons, personnalisez les matières et rattachez des fichiers aux chapitres."
+      ],
+      [
+        "Import de leçons",
+        "Collez un texte ou un lien, dictez votre cours, importez un PDF ou photographiez une page. La reconnaissance de caractères extrait le texte des images."
+      ],
+      [
+        "Brouillons et retouches",
+        "Reprenez un import en cours, corrigez la transcription et demandez à l’IA de reformuler un passage selon vos consignes."
+      ],
+      [
+        "Lexique et langues",
+        "Conservez les définitions et les traductions du chapitre et entraînez-vous sur le vocabulaire."
+      ],
+      [
+        "Supports visuels",
+        "Organisez les notions en cartes mentales et en schémas animés. Retrouvez-les par matière."
+      ],
+      [
+        "Export de chapitre",
+        "Choisissez le cours, les visuels, le lexique, les exercices avec ou sans corrigés et les flashcards. Sur le web, exportez en PDF, DOCX, PNG ou JPG."
+      ]
+    ]
+  },
+  {
+    "title": "Révisions",
+    "icon": "cards",
+    "intro": "Une séance adaptée à vos réponses",
+    "items": [
+      [
+        "Flashcards et répétition espacée",
+        "Retournez la carte et évaluez votre réponse. L’algorithme SM-2 ajuste la prochaine date de révision de chaque carte."
+      ],
+      [
+        "Parcours et lacunes",
+        "Reprenez une séance, retrouvez les notions qui vous posent problème et obtenez des ressources ciblées."
+      ],
+      [
+        "Activités et corrections",
+        "Entraînez-vous sur un ou plusieurs chapitres. Passez un test chronométré et reprenez les réponses avec leur correction."
+      ],
+      [
+        "LumaQuiz en direct",
+        "L’hôte choisit le cours et la difficulté. L’IA prépare les questions. Les joueurs entrent un pseudo et un code à six chiffres, sans compte, pour participer au classement."
+      ],
+      [
+        "Formats de jeu",
+        "Alternez vrai ou faux, choix unique ou multiple et réponses rédigées. Suivez les points, les séries et le podium de la partie."
+      ]
+    ]
+  },
+  {
+    "title": "Assistant IA",
+    "icon": "sparkles",
+    "intro": "Des explications à partir de vos cours",
+    "items": [
+      [
+        "Conversation",
+        "Posez une question, demandez un exemple ou reprenez un passage du chapitre avec l’assistant."
+      ],
+      [
+        "Modes et modèles",
+        "Selon les modèles disponibles, choisissez la conversation, le raisonnement, la recherche web ou les images."
+      ],
+      [
+        "Préférences IA",
+        "Ordonnez les modèles selon l’usage, de la préparation du cours à la correction. Configurez les fournisseurs disponibles, dont Gemini et Groq."
+      ],
+      [
+        "Suivi de consommation",
+        "Retrouvez les requêtes et la consommation du jour par fournisseur dans les réglages."
+      ]
+    ]
+  },
+  {
+    "title": "Fichiers et outils",
+    "icon": "folder",
+    "intro": "Tout garder à portée de main",
+    "items": [
+      [
+        "Stockage MEGA",
+        "Avec un compte MEGA relié, créez des dossiers, importez, renommez, téléchargez et supprimez vos fichiers."
+      ],
+      [
+        "Cloud ÉcoleDirecte",
+        "Parcourez le cloud élève, importez et téléchargez des documents, gérez les dossiers et consultez les espaces de travail partagés en lecture seule."
+      ],
+      [
+        "Sites favoris",
+        "Enregistrez une page web sous un nom facile à retrouver et ouvrez-la depuis votre espace."
+      ],
+      [
+        "Minuteur Pomodoro",
+        "Sur le web et sur iPhone, lancez 25 minutes de travail puis 5 minutes de pause. Vous pouvez suspendre le compte à rebours et le reprendre sur le même appareil."
+      ],
+      [
+        "Calculatrice scientifique",
+        "Utilisez les fonctions trigonométriques, puissances, racines et logarithmes. Retrouvez ou effacez l’historique de calcul."
+      ],
+      [
+        "Convertisseur",
+        "Convertissez longueurs, volumes, capacités et devises. Les taux de change nécessitent une connexion."
+      ],
+      [
+        "JavaScript",
+        "Sur le web, testez un exercice de programmation et lisez les résultats et les erreurs dans la console intégrée."
+      ]
+    ]
+  },
+  {
+    "title": "Compte et données",
+    "icon": "settings",
+    "intro": "Un espace à votre façon",
+    "items": [
+      [
+        "Apparence",
+        "Personnalisez le thème, les couleurs, les dégradés, la police, la graisse et la taille du texte."
+      ],
+      [
+        "Paramètres de travail",
+        "Adaptez les étiquettes, les priorités, les listes de choix et les modèles d’évaluation à vos habitudes."
+      ],
+      [
+        "Profil et notifications",
+        "Modifiez votre nom et votre mot de passe, consultez vos notifications et marquez-les comme lues."
+      ],
+      [
+        "Sauvegarde et restauration",
+        "Exportez les données structurées au format JSON et réimportez-les pour les fusionner. Les fichiers MEGA restent dans leur stockage."
+      ],
+      [
+        "Stockage et connexions",
+        "Consultez la répartition des données et les quotas. Gérez les services associés et votre session."
+      ]
+    ]
+  },
+  {
+    "title": "Apps Apple",
+    "icon": "phone",
+    "intro": "Du bureau au poignet",
+    "items": [
+      [
+        "iPhone",
+        "Retrouvez tâches, chapitres, planning, révisions, quiz, assistant, fichiers et outils dans l’app native."
+      ],
+      [
+        "Calendrier Apple",
+        "Avec votre accord, synchronisez les cours, tâches et événements à venir dans un calendrier Lumaris dédié."
+      ],
+      [
+        "Réveils",
+        "Programmez une alarme dans Calendrier pour les jours de cours, le week-end, une date ou les jours de votre choix. Vous pouvez exclure les jours fériés."
+      ],
+      [
+        "Accès hors ligne",
+        "Sur iPhone, retrouvez les dernières tâches, matières et leçons chargées. Le guide de découverte reste accessible avant la connexion."
+      ],
+      [
+        "Écran verrouillé et widgets",
+        "Consultez le prochain cours et sa salle avec les activités en direct sur appareil compatible. Ajoutez les widgets Lumaris à votre écran."
+      ],
+      [
+        "Raccourcis",
+        "Créez des automatisations avec les notes, moyennes, cours du jour ou annulés, devoirs, tâches, flashcards ou prochain contrôle."
+      ],
+      [
+        "Mac et Apple Watch",
+        "Le projet Mac propose une navigation latérale et des widgets. La version montre donne accès aux listes et aux complications. Les fonctions varient selon l’appareil."
+      ]
+    ]
+  },
+  {
+    "title": "Apprendre un cours",
+    "icon": "cards",
+    "intro": "Méthodes de révision",
+    "items": [
+      [
+        "Méthode Feynman",
+        "Explique une notion avec tes mots — l'IA traque les incompréhensions"
+      ],
+      [
+        "Apprentissage guidé",
+        "Notion par notion, avec vérification à chaque étape"
+      ],
+      [
+        "Segmentation",
+        "Petits blocs logiques de 3-5 idées, vérifiés un par un"
+      ],
+      [
+        "Par les exemples",
+        "Des exemples concrets pour illustrer chaque notion"
+      ],
+      [
+        "Par les analogies",
+        "Relie chaque notion abstraite au quotidien"
+      ],
+      [
+        "Questionnement socratique",
+        "L'IA te guide par questions, sans jamais donner la réponse"
+      ],
+      [
+        "Dual coding",
+        "Texte + schémas décrits pour chaque notion"
+      ],
+      [
+        "Rappel actif",
+        "Questions sans indices — tu dois retrouver l'info de mémoire"
+      ]
+    ]
+  },
+  {
+    "title": "Réviser un cours",
+    "icon": "cards",
+    "intro": "Méthodes de révision",
+    "items": [
+      [
+        "Répétition espacée",
+        "Plan J0 → J+N : choisis semaines et intervalles"
+      ],
+      [
+        "Révision ciblée",
+        "Uniquement tes notions les plus fragiles (selon ta maîtrise)"
+      ],
+      [
+        "Révision cumulative",
+        "Mélange tout le cours, le plus ancien d'abord — anti-oubli"
+      ],
+      [
+        "Révision intercalée",
+        "Mélange les types de notions au lieu de bloquer par sujet"
+      ],
+      [
+        "Leitner",
+        "Cartes mémoire notées easy/hard — l'IA reprogramme la prochaine revue"
+      ],
+      [
+        "Plan de révision intelligent",
+        "Document : quoi réviser, dans quel ordre, à quel rythme"
+      ]
+    ]
+  },
+  {
+    "title": "Relecture rapide",
+    "icon": "cards",
+    "intro": "Méthodes de révision",
+    "items": [
+      [
+        "Skimming",
+        "Guide de lecture rapide : structure et grandes idées"
+      ],
+      [
+        "Scanning",
+        "Fiche de repérage : dates, définitions, formules, noms"
+      ],
+      [
+        "Mots-clés",
+        "Les termes essentiels avec définition en une ligne"
+      ],
+      [
+        "Titres & sous-titres",
+        "Le squelette du cours pour parcourir vite"
+      ],
+      [
+        "Lecture synthétique",
+        "Version courte (~300 mots) de l'essentiel"
+      ],
+      [
+        "Réactivation",
+        "Rappels ultra-courts en rafale sur tout le cours"
+      ]
+    ]
+  },
+  {
+    "title": "Tester ses connaissances",
+    "icon": "cards",
+    "intro": "Méthodes de révision",
+    "items": [
+      [
+        "Mini-test",
+        "3-5 questions — les notions clés sont-elles comprises ?"
+      ],
+      [
+        "Questions ouvertes",
+        "Tu formules ta réponse, l'IA évalue sa complétude"
+      ],
+      [
+        "Vrai ou faux",
+        "Affirmations à vérifier, une par une"
+      ],
+      [
+        "Texte à trous",
+        "Retrouve les mots manquants des phrases du cours"
+      ],
+      [
+        "Questions inversées",
+        "L'IA donne la réponse, tu retrouves la question"
+      ],
+      [
+        "Test de restitution",
+        "Reformule une section sans notes — l'IA compare"
+      ],
+      [
+        "Test diagnostique",
+        "Évalue ton niveau initial et liste les lacunes"
+      ],
+      [
+        "QCM · Examen blanc",
+        "Test chronométré, note /x, remarque de progression"
+      ]
+    ]
+  },
+  {
+    "title": "Structurer le cours",
+    "icon": "cards",
+    "intro": "Méthodes de révision",
+    "items": [
+      [
+        "Plan hiérarchique",
+        "Chapitres → parties → notions, avec descriptions"
+      ],
+      [
+        "Carte mentale",
+        "La structure du cours en arborescence"
+      ],
+      [
+        "Concept map",
+        "Réseau de concepts et leurs relations logiques"
+      ],
+      [
+        "Tableau comparatif",
+        "Notion | définition | exemple | erreur fréquente"
+      ],
+      [
+        "Frise chronologique",
+        "Tous les événements datés dans l'ordre"
+      ],
+      [
+        "Arbre logique",
+        "Cause → conséquence → dépendance entre notions"
+      ],
+      [
+        "Glossaire",
+        "Tous les termes importants définis"
+      ],
+      [
+        "Hiérarchisation",
+        "Notions classées : fondamental / secondaire / complémentaire"
+      ]
+    ]
+  },
+  {
+    "title": "Approfondir en s'exerçant",
+    "icon": "cards",
+    "intro": "Méthodes de révision",
+    "items": [
+      [
+        "Exercices progressifs",
+        "Du plus simple au plus dur, corrigé à chaque étape"
+      ],
+      [
+        "Application directe",
+        "Chaque exercice applique UNE notion immédiatement"
+      ],
+      [
+        "Résolution de problèmes",
+        "Problèmes concrets avec indices avant la solution"
+      ],
+      [
+        "Transfert",
+        "Applique une notion du cours à un contexte nouveau"
+      ],
+      [
+        "Apprentissage par problèmes",
+        "Tu découvres les notions en résolvant un problème ouvert"
+      ],
+      [
+        "Apprentissage par erreurs",
+        "Repère et corrige les erreurs plantées par l'IA"
+      ],
+      [
+        "Exercices de synthèse",
+        "Mobilise plusieurs sections du cours à la fois"
+      ],
+      [
+        "Cas pratiques",
+        "Scénarios réels à analyser avec le cours"
+      ],
+      [
+        "Interrogation orale",
+        "Examen oral simulé — question par question, verdict final"
+      ]
+    ]
+  },
+  {
+    "title": "Fiches de révision",
+    "icon": "cards",
+    "intro": "Méthodes de révision",
+    "items": [
+      [
+        "Fiche synthétique",
+        "Résumé structuré : notions clés, définitions, formules"
+      ],
+      [
+        "Fiches recto-verso",
+        "15-30 cartes Q/R couvrant tout le cours"
+      ],
+      [
+        "Fiches thématiques",
+        "Une fiche par notion : points clés + exemple + erreur"
+      ],
+      [
+        "Fiche définitions",
+        "Toutes les définitions importantes regroupées"
+      ],
+      [
+        "Fiche formules",
+        "Formules, propriétés et conditions d'utilisation"
+      ],
+      [
+        "Fiche méthode",
+        "Les démarches pas à pas pour résoudre"
+      ],
+      [
+        "Fiche erreurs",
+        "Erreurs fréquentes et leurs corrections"
+      ],
+      [
+        "Fiche chronologique",
+        "Dates et événements importants"
+      ]
+    ]
+  },
+  {
+    "title": "Flashcards",
+    "icon": "cards",
+    "intro": "Méthodes de révision",
+    "items": [
+      [
+        "Flashcards",
+        "Cartes dues d'abord, notées Encore/Dur/Bien/Facile — l'IA reprogramme chaque carte (SM-2)"
+      ]
+    ]
+  },
+  {
+    "title": "Revoir le cours du jour",
+    "icon": "cards",
+    "intro": "Méthodes de révision",
+    "items": [
+      [
+        "Rappel actif immédiat",
+        "Questions juste après le cours pour consolider"
+      ],
+      [
+        "Blurting",
+        "Note tout ce dont tu te souviens, puis compare au cours"
+      ],
+      [
+        "Mini-test de compréhension",
+        "3-5 questions + verdict sur les notions fragiles"
+      ],
+      [
+        "Fiche automatique du jour",
+        "Synthèse de la séance la plus récente"
+      ],
+      [
+        "Révision des prérequis",
+        "Les connaissances antérieures nécessaires au nouveau cours"
+      ]
+    ]
+  },
+  {
+    "title": "Fonctionnalités intelligentes",
+    "icon": "cards",
+    "intro": "Méthodes de révision",
+    "items": [
+      [
+        "Analyse des erreurs",
+        "Détecte tes erreurs récurrentes et leurs causes"
+      ],
+      [
+        "Prédiction des lacunes",
+        "Les notions futures qui te poseront problème"
+      ]
+    ]
+  },
+  {
+    "title": "Révision globale",
+    "icon": "cards",
+    "intro": "Méthodes de révision",
+    "items": [
+      [
+        "Révision globale",
+        "Synthèse datée de toutes les matières, par exercices rapides ou flashcards"
+      ]
+    ]
+  }
+]
