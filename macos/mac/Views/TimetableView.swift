@@ -105,7 +105,7 @@ struct TimetableView: View {
         error = nil
         defer { loading = false }
         do {
-            var resp = try await store.api.ed("timetable", headers: ["filter": "true"])
+            let resp = try await store.api.ed("timetable", headers: ["filter": "true"])
             if J.bool(resp, "qcm_required") {
                 let props = (resp["propositions"] as? [String]) ?? []
                 qcm = (J.str(resp, "question"), props)

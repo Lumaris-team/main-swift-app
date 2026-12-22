@@ -37,6 +37,7 @@ final class AuthManager: ObservableObject {
 
     private func restore() {
         guard let user = Keychain.read("username"),
+              Self.validUsername(user),
               let token = Keychain.read("oneTimeToken"),
               let expStr = Keychain.read("jwtExp"),
               let exp = Double(expStr) else { return }
@@ -60,10 +61,12 @@ final class AuthManager: ObservableObject {
 
     // MARK: - Login (authentication-client-worker)
 
-    /// POST /api/login. The worker intentionally never responds on failure —
-    /// a timeout surfaces as the generic credentials error, like the web.
-    /// The app authenticates with `appKey` instead of a Turnstile token.
+    private static func validUsername(_ value: String) -> Bool {
+        value.range(of: #"^[a-zA-Z0-9_-]{1,64}$"#, options: .regularExpression) != nil
+    }
+
     func login(username: String, password: String) async throws {
+        guard Self.validUsername(username) else { throw AuthError.invalidUsername }
         let url = Config.authWorkerBase(username: username).appendingPathComponent("api/login")
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -79,7 +82,7 @@ final class AuthManager: ObservableObject {
         do {
             (data, resp) = try await URLSession.shared.data(for: req)
         } catch {
-            throw AuthError.badCredentials
+            throw AuthError.unavailable
         }
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -92,7 +95,6 @@ final class AuthManager: ObservableObject {
         self.oneTimeToken = ott
         self.seedId = UUID().uuidString
         persist(jwt: jwt, oneTimeToken: ott, username: username)
-        await exchange() // get a fresh JWT + rotated one-time token
         await ensurePersistentSession() // sessionId → renouvellements indépendants
         isAuthenticated = true
     }
@@ -111,14 +113,28 @@ final class AuthManager: ObservableObject {
     /// La session persistante (session-resolve) est tentée en premier :
     /// elle ne dépend pas de l'OTT, donc un renouvellement web ou un
     /// changement d'IP ne peut plus déconnecter l'app.
+    private var renewal: Task<RenewResult, Never>?
+    private var generation = UUID()
+
     @discardableResult
     func exchange() async -> RenewResult {
+        if let renewal { return await renewal.value }
+        let current = generation
+        let task = Task { await self.rotateSession() }
+        renewal = task
+        let result = await task.value
+        if current == generation { renewal = nil }
+        return result
+    }
+
+    private func rotateSession() async -> RenewResult {
         guard let base = workerBase, let user = username else { return .unreachable }
         if let sid = sessionId {
             let r = await resolvePersistentSession(base: base, sessionId: sid)
             if r == .renewed { return .renewed }
+            if r == .unreachable { return .unreachable }
             // .rejected → sessionId déjà oublié, on retombe sur l'OTT ;
-            // .unreachable → l'OTT peut quand même aboutir.
+
         }
         guard let ott = oneTimeToken else { return .unreachable }
         var req = URLRequest(url: base.appendingPathComponent("api/auth/exchange"))
@@ -141,6 +157,7 @@ final class AuthManager: ObservableObject {
             // simple panne réseau.
             return J.str(json ?? [:], "reason") == "token_invalid" ? .rejected : .unreachable
         }
+        guard !Task.isCancelled, user == username, ott == oneTimeToken else { return .unreachable }
         jwt = newJWT
         oneTimeToken = newOTT
         persist(jwt: newJWT, oneTimeToken: newOTT, username: user)
@@ -173,6 +190,7 @@ final class AuthManager: ObservableObject {
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               json["valid"] as? Bool == true,
               let sid = json["sessionId"] as? String, !sid.isEmpty else { return }
+        guard !Task.isCancelled, username == user, oneTimeToken == ott else { return }
         sessionId = sid
         Keychain.save("sessionId", sid)
     }
@@ -191,11 +209,12 @@ final class AuthManager: ObservableObject {
               let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             return .unreachable
         }
+        guard !Task.isCancelled, self.sessionId == sid else { return .unreachable }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         guard json?["valid"] as? Bool == true,
               let newJWT = json?["jwt"] as? String,
               let newOTT = json?["oneTimeToken"] as? String,
-              let user = json?["username"] as? String ?? username else {
+              let user = json?["username"] as? String ?? username, user == username else {
             if J.str(json ?? [:], "reason") == "session_expired" {
                 // Session révoquée/expirée → on l'oublie et on retombe sur l'OTT.
                 self.sessionId = nil
@@ -212,6 +231,9 @@ final class AuthManager: ObservableObject {
     }
 
     func signOut() {
+        generation = UUID()
+        renewal?.cancel()
+        renewal = nil
         // Révoque la session persistante côté worker (best-effort) —
         // capturée avant l'effacement car workerBase dépend de username.
         let base = workerBase
@@ -249,7 +271,7 @@ final class AuthManager: ObservableObject {
            let e = json["exp"] as? Double {
             exp = e - Date().timeIntervalSince1970
         }
-        jwtExp = Date().addingTimeInterval(max(60, exp))
+        jwtExp = Date().addingTimeInterval(exp)
         Keychain.save("jwt", jwt)
         Keychain.save("oneTimeToken", oneTimeToken)
         Keychain.save("username", username)
@@ -267,6 +289,7 @@ final class AuthManager: ObservableObject {
     /// Called by SessionBridge when the web view reports a newer session —
     /// keeps Keychain in sync without writing back to the page.
     func persistFromBridge(jwt: String, oneTimeToken: String, username: String, exp: Date) {
+        guard self.username == username, isAuthenticated else { return }
         self.jwt = jwt
         self.oneTimeToken = oneTimeToken
         self.username = username
@@ -284,7 +307,13 @@ final class AuthManager: ObservableObject {
     }
 
     enum AuthError: LocalizedError {
-        case badCredentials
-        var errorDescription: String? { "Identifiant ou mot de passe incorrect." }
+        case badCredentials, invalidUsername, unavailable
+        var errorDescription: String? {
+            switch self {
+            case .badCredentials: "Identifiant ou mot de passe incorrect."
+            case .invalidUsername: "Utilisez votre identifiant Lumaris sans espace ni adresse e-mail."
+            case .unavailable: "Connexion au serveur impossible. Vérifiez le réseau puis réessayez."
+            }
+        }
     }
 }

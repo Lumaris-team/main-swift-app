@@ -17,6 +17,7 @@ final class AuthManager: ObservableObject {
 
     private func restore() {
         guard let user = Keychain.read("username"),
+              Self.validUsername(user),
               let token = Keychain.read("oneTimeToken"),
               let expStr = Keychain.read("jwtExp"),
               let exp = Double(expStr) else { return }
@@ -37,10 +38,12 @@ final class AuthManager: ObservableObject {
 
     // MARK: - Login (authentication-client-worker)
 
-    /// POST /api/login. The worker intentionally never responds on failure —
-    /// a timeout surfaces as the generic credentials error, like the web.
-    /// The app authenticates with `appKey` instead of a Turnstile token.
+    private static func validUsername(_ value: String) -> Bool {
+        value.range(of: #"^[a-zA-Z0-9_-]{1,64}$"#, options: .regularExpression) != nil
+    }
+
     func login(username: String, password: String) async throws {
+        guard Self.validUsername(username) else { throw AuthError.invalidUsername }
         let url = Config.authWorkerBase(username: username).appendingPathComponent("api/login")
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -56,7 +59,7 @@ final class AuthManager: ObservableObject {
         do {
             (data, resp) = try await URLSession.shared.data(for: req)
         } catch {
-            throw AuthError.badCredentials
+            throw AuthError.unavailable
         }
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -68,15 +71,27 @@ final class AuthManager: ObservableObject {
         self.jwt = jwt
         self.oneTimeToken = ott
         persist(jwt: jwt, oneTimeToken: ott, username: username)
-        await exchange() // get a fresh JWT + rotated one-time token
         isAuthenticated = true
     }
 
     // MARK: - Exchange / renewal
 
     /// POST /api/auth/exchange { username, oneTimeToken } → fresh JWT.
+    private var renewal: Task<Bool, Never>?
+    private var generation = UUID()
+
     @discardableResult
     func exchange() async -> Bool {
+        if let renewal { return await renewal.value }
+        let current = generation
+        let task = Task { await self.rotateSession() }
+        renewal = task
+        let result = await task.value
+        if current == generation { renewal = nil }
+        return result
+    }
+
+    private func rotateSession() async -> Bool {
         guard let base = workerBase, let ott = oneTimeToken, let user = username else { return false }
         var req = URLRequest(url: base.appendingPathComponent("api/auth/exchange"))
         req.httpMethod = "POST"
@@ -92,6 +107,7 @@ final class AuthManager: ObservableObject {
               json["valid"] as? Bool == true,
               let newJWT = json["jwt"] as? String,
               let newOTT = json["oneTimeToken"] as? String else { return false }
+        guard !Task.isCancelled, username == user, oneTimeToken == ott else { return false }
         jwt = newJWT
         oneTimeToken = newOTT
         persist(jwt: newJWT, oneTimeToken: newOTT, username: user)
@@ -99,6 +115,9 @@ final class AuthManager: ObservableObject {
     }
 
     func signOut() {
+        generation = UUID()
+        renewal?.cancel()
+        renewal = nil
         username = nil
         jwt = nil
         oneTimeToken = nil
@@ -120,7 +139,7 @@ final class AuthManager: ObservableObject {
            let e = json["exp"] as? Double {
             exp = e - Date().timeIntervalSince1970
         }
-        jwtExp = Date().addingTimeInterval(max(60, exp))
+        jwtExp = Date().addingTimeInterval(exp)
         Keychain.save("jwt", jwt)
         Keychain.save("oneTimeToken", oneTimeToken)
         Keychain.save("username", username)
@@ -134,7 +153,13 @@ final class AuthManager: ObservableObject {
     }
 
     enum AuthError: LocalizedError {
-        case badCredentials
-        var errorDescription: String? { "Identifiant ou mot de passe incorrect." }
+        case badCredentials, invalidUsername, unavailable
+        var errorDescription: String? {
+            switch self {
+            case .badCredentials: "Identifiant ou mot de passe incorrect."
+            case .invalidUsername: "Utilisez votre identifiant Lumaris sans espace ni adresse e-mail."
+            case .unavailable: "Connexion au serveur impossible. Vérifiez le réseau puis réessayez."
+            }
+        }
     }
 }

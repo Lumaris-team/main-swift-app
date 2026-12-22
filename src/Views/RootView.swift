@@ -21,12 +21,15 @@ struct RootView: View {
 struct WorkspaceTabs: View {
     @EnvironmentObject var auth: AuthManager
     @State private var store: WorkspaceStore?
-    @State private var tab = 0
+    @State private var tab = 4
 
     var body: some View {
         Group {
             if let store {
                 TabView(selection: $tab) {
+                    HomeView(store: store, tab: $tab)
+                        .tabItem { Label("Accueil", systemImage: "house") }
+                        .tag(4)
                     TasksView(store: store)
                         .tabItem { Label("Tâches", systemImage: "checklist") }
                         .tag(0)

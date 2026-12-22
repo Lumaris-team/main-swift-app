@@ -1225,7 +1225,7 @@ struct SpacedReviewSheet: View {
         sessionMinutes = J.int(plan, "session_minutes") > 0 ? J.int(plan, "session_minutes") : 20
         let raw = J.array(plan["sessions"])
         sessions = raw.enumerated().compactMap { idx, item -> PlanSession? in
-            guard let d = item as? [String: Any] else { return nil }
+            let d = item
             return PlanSession(n: J.int(d, "n") > 0 ? J.int(d, "n") : idx + 1,
                                date: J.str(d, "date"),
                                done: J.bool(d, "done"))
@@ -1243,7 +1243,7 @@ struct SpacedReviewSheet: View {
     private func generate() async {
         busy = true
         defer { busy = false }
-        var cal = Calendar.current
+        let cal = Calendar.current
         sessions = (0..<sessionCount).map { i in
             let d = cal.date(byAdding: .day, value: i * intervalDays, to: startDate) ?? startDate
             return PlanSession(n: i + 1, date: fmt(d))
@@ -1545,7 +1545,7 @@ struct ExamPlanSheet: View {
                     "remind": 1,
                     "frequency": "",
                     "linked_action": it.action.isEmpty ? NSNull() : it.action,
-                    "methods_id": it.method.isEmpty ? NSNull() : (Int(it.method) ?? NSNull()),
+                    "methods_id": Int(it.method).map { $0 as Any } ?? NSNull(),
                     "chapter_id": lessonId,
                     "subject_id": J.int(chapter, "subject_id"),
                     "additional_data": {
@@ -1877,7 +1877,7 @@ struct EvaluationSheet: View {
                     "remind": 1,
                     "frequency": "",
                     "linked_action": it.action.isEmpty ? NSNull() : it.action,
-                    "methods_id": it.method.isEmpty ? NSNull() : (Int(it.method) ?? NSNull()),
+                    "methods_id": Int(it.method).map { $0 as Any } ?? NSNull(),
                     "chapter_id": chapterId > 0 ? chapterId : NSNull(),
                     "subject_id": subjectId > 0 ? subjectId : NSNull(),
                     "additional_data": examPlanData(lessonId: chapterId, examDate: dateISO),

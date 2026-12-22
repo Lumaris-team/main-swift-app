@@ -6,7 +6,13 @@ import Foundation
 final class APIClient {
     let auth: AuthManager
 
-    init(auth: AuthManager) { self.auth = auth }
+    private let account: String?
+    var isCurrentAccount: Bool { account != nil && account == auth.username && auth.isAuthenticated }
+
+    init(auth: AuthManager) {
+        self.auth = auth
+        account = auth.username
+    }
 
     enum APIError: LocalizedError {
         case notAuthenticated
@@ -36,7 +42,7 @@ final class APIClient {
     @discardableResult
     func call(_ path: String, method: String = "POST", body: [String: Any]? = nil,
               extraHeaders: [String: String] = [:]) async throws -> Any? {
-        guard let base = auth.workerBase else { throw APIError.notAuthenticated }
+        guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
         // The web workspace owns session renewal — read its freshest JWT.
         // Fall back to the native session only when no web view exists.
         let viaWeb = SessionBridge.shared.webView != nil
@@ -56,40 +62,28 @@ final class APIClient {
             // définitif (.rejected → déconnexion) et panne (.unreachable →
             // on RESTE connecté, l'erreur remonte et le prochain appel
             // réessaie).
-            var outcome: AuthManager.RenewResult = .unreachable
-            var usedNative = false
-            for _ in 0..<2 {
-                var fresh: String? = nil
-                if viaWeb && !usedNative,
-                   let t = await SessionBridge.shared.forceRenew(workerBase: base) {
-                    fresh = t
-                    outcome = .renewed
-                }
-                if fresh == nil {
-                    outcome = await auth.exchange()
-                    usedNative = true
-                    if outcome == .renewed { fresh = auth.jwt }
-                }
-                guard let fresh else { break }
-                request = try makeRequest(base: base, path: path, method: method, body: body, token: fresh, extraHeaders: extraHeaders)
-                (data, response) = try await URLSession.shared.data(for: request)
-                if let r = response as? HTTPURLResponse, r.statusCode != 401 { break }
-                // Toujours 401 : .rejected = session morte (stop), .renewed =
-                // on retente via l'autre canal, .unreachable = inutile.
-                if outcome != .renewed { break }
+            guard auth.workerBase == base else { throw APIError.notAuthenticated }
+            var fresh = auth.jwt != token && auth.isJWTValid ? auth.jwt : nil
+            if fresh == nil && viaWeb {
+                fresh = await SessionBridge.shared.forceRenew(workerBase: base)
             }
-            if let retryResponse = response as? HTTPURLResponse, retryResponse.statusCode == 401 {
-                if outcome == .unreachable {
-                    // Panne réseau/worker pendant le renouvellement : la
-                    // session est probablement encore valide — on ne
-                    // déconnecte PAS, l'appel échoue et sera retenté.
-                    throw APIError.http(401, "renouvellement de session impossible — réessayez dans un instant")
+            if fresh == nil {
+                let outcome = await auth.exchange()
+                guard auth.workerBase == base else { throw APIError.notAuthenticated }
+                switch outcome {
+                case .renewed: fresh = auth.jwt
+                case .unreachable: throw APIError.http(401, "Renouvellement indisponible. Réessayez dans un instant.")
+                case .rejected:
+                    auth.signOut()
+                    throw APIError.notAuthenticated
                 }
-                auth.signOut()
-                throw APIError.notAuthenticated
             }
+            guard let fresh, auth.workerBase == base else { throw APIError.notAuthenticated }
+            request = try makeRequest(base: base, path: path, method: method, body: body, token: fresh, extraHeaders: extraHeaders)
+            (data, response) = try await URLSession.shared.data(for: request)
         }
 
+        guard isCurrentAccount else { throw APIError.notAuthenticated }
         guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         if http.statusCode >= 400 {
@@ -113,12 +107,9 @@ final class APIClient {
     private func makeRequest(base: URL, path: String, method: String,
                              body: [String: Any]?, token: String,
                              extraHeaders: [String: String]) throws -> URLRequest {
-        // Les chemins peuvent porter une query (« api/x?provider=y ») —
-        // appendingPathComponent l'encoderait, on la ajoute après coup.
-        var url = base.appendingPathComponent(path.components(separatedBy: "?").first ?? path)
-        if let qIndex = path.firstIndex(of: "?") {
-            url = URL(string: "\(url.absoluteString)?\(path[path.index(after: qIndex)...])") ?? url
-        }
+        // File paths are already percent encoded by the endpoint helpers.
+        guard let url = URL(string: path, relativeTo: base)?.absoluteURL,
+              url.host == base.host, url.scheme == base.scheme else { throw APIError.badResponse }
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -276,7 +267,7 @@ final class APIClient {
     /// Returns the worker payload ({nodeId, name, size, ...}).
     @discardableResult
     func fileUpload(data: Data, filename: String, mimeType: String, relativePath: String) async throws -> [String: Any] {
-        guard let base = auth.workerBase else { throw APIError.notAuthenticated }
+        guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
         let viaWeb = SessionBridge.shared.webView != nil
         guard let token = viaWeb
                 ? await SessionBridge.shared.token(workerBase: base)
@@ -312,6 +303,7 @@ final class APIClient {
                 (respData, response) = try await URLSession.shared.data(for: makeReq(fresh))
             }
         }
+        guard isCurrentAccount else { throw APIError.notAuthenticated }
         guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
         let json = (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any]
         if http.statusCode >= 400 {
@@ -411,7 +403,7 @@ final class APIClient {
     /// `parent` = UNC destination folder ("" = cloud root). Returns the node.
     @discardableResult
     func edFileUpload(data: Data, filename: String, mimeType: String, parent: String) async throws -> [String: Any] {
-        guard let base = auth.workerBase else { throw APIError.notAuthenticated }
+        guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
         let viaWeb = SessionBridge.shared.webView != nil
         guard let token = viaWeb
                 ? await SessionBridge.shared.token(workerBase: base)
@@ -436,6 +428,7 @@ final class APIClient {
         req.httpBody = body
         req.timeoutInterval = 300
         let (respData, response) = try await URLSession.shared.data(for: req)
+        guard isCurrentAccount else { throw APIError.notAuthenticated }
         guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
         let json = (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any]
         if http.statusCode >= 400 {
@@ -447,7 +440,7 @@ final class APIClient {
     /// GET /api/ed/files/download/<unc> — authenticated binary stream.
     /// Returns (data, suggested filename). Caller writes it to a temp file.
     func edFileDownload(remote: String) async throws -> (data: Data, name: String) {
-        guard let base = auth.workerBase else { throw APIError.notAuthenticated }
+        guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
         let viaWeb = SessionBridge.shared.webView != nil
         guard let token = viaWeb
                 ? await SessionBridge.shared.token(workerBase: base)
@@ -455,16 +448,18 @@ final class APIClient {
             throw APIError.notAuthenticated
         }
         let encoded = remote.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? remote
-        var req = URLRequest(url: base.appendingPathComponent("api/ed/files/download/\(encoded)"))
+        guard let url = URL(string: "api/ed/files/download/\(encoded)", relativeTo: base) else { throw APIError.badResponse }
+        var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
         req.timeoutInterval = 300
         let (data, response) = try await URLSession.shared.data(for: req)
+        guard isCurrentAccount else { throw APIError.notAuthenticated }
         guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
         if http.statusCode >= 400 {
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            throw APIError.http(http.statusCode, J.str(json ?? [:], "error") ?? "Téléchargement impossible")
+            throw APIError.http(http.statusCode, J.optStr(json ?? [:], "error") ?? "Téléchargement impossible")
         }
         let name = remote.split(separator: "\\").last.map(String.init) ?? "fichier"
         return (data, name)

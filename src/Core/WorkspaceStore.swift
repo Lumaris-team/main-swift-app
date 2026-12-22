@@ -17,7 +17,14 @@ final class WorkspaceStore: ObservableObject {
 
     let api: APIClient
 
-    init(api: APIClient) { self.api = api }
+    private let mirror: LocalMirror
+    private var hydrated = false
+    private var loadVersion = 0
+
+    init(api: APIClient) {
+        self.api = api
+        mirror = LocalMirror(username: api.auth.username ?? "anonymous")
+    }
 
     static let tableOrder = ["tasks", "repeat_tasks", "events", "repeat_events", "trash_tasks", "trash_events"]
 
@@ -26,7 +33,7 @@ final class WorkspaceStore: ObservableObject {
     /// Lecture miroir hors MainActor — parser toutes les tables en JSON
     /// synchrone sur le main gelait le lancement sur les gros comptes.
     private func hydrateFromMirror() async {
-        let mirror = LocalMirror.shared
+        let mirror = self.mirror
         let tableOrder = Self.tableOrder
         let snapshot = await Task.detached(priority: .userInitiated) {
             var t: [String: [[String: Any]]] = [:]
@@ -40,6 +47,7 @@ final class WorkspaceStore: ObservableObject {
             return (t, s, c, customization)
         }.value
         let (t, s, c, customization) = snapshot
+        guard tables.isEmpty else { return }
         if !t.isEmpty { tables = t }
         if !s.isEmpty { subjects = s }
         if !c.isEmpty { chapters = c }
@@ -68,7 +76,7 @@ final class WorkspaceStore: ObservableObject {
             if !value.isEmpty { rows.append(["setting": key, "active": value]) }
         }
         guard !rows.isEmpty else { return }
-        let mirror = LocalMirror.shared
+        let mirror = self.mirror
         Task.detached(priority: .utility) {
             mirror.save(database: "settings", table: "customization", rows: rows)
         }
@@ -79,7 +87,7 @@ final class WorkspaceStore: ObservableObject {
     private func persistAndDump(tasksTables: [String: [[String: Any]]],
                                 subjectsRows: [[String: Any]],
                                 chapterRows: [[String: Any]]) {
-        let mirror = LocalMirror.shared
+        let mirror = self.mirror
         let tasksTablesCopy = tasksTables
         let subjectsRowsCopy = subjectsRows
         let chapterRowsCopy = chapterRows
@@ -97,6 +105,8 @@ final class WorkspaceStore: ObservableObject {
             for (db, tables) in dbs {
                 guard let tableMap = tables as? [String: Any] else { continue }
                 for (table, rows) in tableMap {
+                    if db == "timetable" && tasksTablesCopy[table] != nil { continue }
+                    if db == "subjects_data" && ["subjects", "chapters"].contains(table) { continue }
                     mirror.save(database: db, table: table, rows: rows)
                 }
             }
@@ -104,11 +114,17 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func loadAll() async {
-        await hydrateFromMirror()
+        loadVersion += 1
+        let version = loadVersion
         isLoading = true
+        if !hydrated {
+            hydrated = true
+            await hydrateFromMirror()
+            guard version == loadVersion else { return }
+        }
         lastError = nil
         taskLoadError = nil
-        defer { isLoading = false }
+        defer { if version == loadVersion { isLoading = false } }
 
         async let subjectsResp = api.subjects("list", ["all_chapters": true])
         async let metaResp = api.tasks("meta")
@@ -116,7 +132,7 @@ final class WorkspaceStore: ObservableObject {
         async let settingsResp = api.call("api/settings/customization", method: "GET")
 
         do {
-            let response = try await api.tasks("list", ["tables": Self.tableOrder])
+            let response = try await api.tasks("list", ["tables": Self.tableOrder, "today": J.todayKey()])
             guard let taskTables = J.dict(response["tables"]) else {
                 throw APIClient.APIError.badResponse
             }
@@ -127,24 +143,32 @@ final class WorkspaceStore: ObservableObject {
                 }
                 loadedTables[table] = rows
             }
+            guard version == loadVersion else { return }
             tables = loadedTables
         } catch {
+            guard version == loadVersion else { return }
             taskLoadError = error.localizedDescription
             lastError = error.localizedDescription
             return
         }
 
+        // A missing template table must not hide a successful subjects response.
         do {
-            let (s, m, tpl) = try await (subjectsResp, metaResp, templatesResp)
-            subjects = J.array(s["subjects"])
-            chapters = J.array(s["chapters"])
-            meta = J.dict(m["meta"])?.mapValues { J.array($0) } ?? [:]
-            templates = J.array(tpl["templates"])
+            let response = try await subjectsResp
+            guard version == loadVersion else { return }
+            subjects = J.array(response["subjects"])
+            chapters = J.array(response["chapters"])
         } catch {
+            guard version == loadVersion else { return }
             lastError = error.localizedDescription
         }
-        if let resp = try? await settingsResp,
-           let settings = J.dict(J.dict(resp)?["settings"]) {
+        let m = try? await metaResp
+        let tpl = try? await templatesResp
+        let settingsResponse = try? await settingsResp
+        guard version == loadVersion else { return }
+        if let m { meta = J.dict(m["meta"])?.mapValues { J.array($0) } ?? [:] }
+        if let tpl { templates = J.array(tpl["templates"]) }
+        if let settings = J.dict(J.dict(settingsResponse)?["settings"]) {
             theme = AppTheme(settings: settings)
             persistTheme(settings)
         }

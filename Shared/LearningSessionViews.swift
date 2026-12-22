@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @MainActor
@@ -429,7 +430,7 @@ struct LearningSessionRunnerView: View {
     /// txt() du web (activity-runner.js) : l'IA envoie parfois les options en
     /// objets {text,label,…} ou en tableaux — tout est normalisé en texte.
     private func payloadText(_ v: Any?) -> String {
-        if v == nil || v is NSNull { return "" }
+        guard let v, !(v is NSNull) else { return "" }
         if let s = v as? String { return s }
         if let b = v as? Bool { return b ? "true" : "false" }
         if let n = v as? NSNumber { return n.stringValue }
@@ -446,7 +447,7 @@ struct LearningSessionRunnerView: View {
     }
     /// listOf() du web : scalaire → [scalaire], null → [].
     private func payloadList(_ v: Any?) -> [String] {
-        if v == nil || v is NSNull { return [] }
+        guard let v, !(v is NSNull) else { return [] }
         let arr = v as? [Any] ?? [v]
         return arr.map { payloadText($0) }.filter { !$0.isEmpty }
     }
@@ -630,7 +631,7 @@ struct LearningSessionRunnerView: View {
                 }
                 .frostedScrollSurface()
 
-                if let result {
+                if result != nil {
                     Button(remainingQuestionIds.isEmpty ? "Voir le bilan" : "Continuer") {
                         advance()
                     }
@@ -664,7 +665,11 @@ struct LearningSessionRunnerView: View {
         .overlay {
             if isWorking {
                 HStack(spacing: 8) {
+                    #if os(iOS)
                     AILoadingOrb(size: 20)
+                    #else
+                    ProgressView().controlSize(.small)
+                    #endif
                     Text("L'IA travaille…")
                         .font(.caption.weight(.medium))
                 }
@@ -826,7 +831,7 @@ struct LearningSessionRunnerView: View {
                     .padding()
                 }
                 .frostedScrollSurface()
-                .onChange(of: guidedHistory.count) { count in
+                .onChange(of: guidedHistory.count) { _, count in
                     if count > 0 { proxy.scrollTo(count - 1, anchor: .bottom) }
                 }
             }
@@ -1046,7 +1051,9 @@ struct ExerciseSetupSheet: View {
                 Section {
                     Stepper("Nombre de questions : \(count)", value: $count, in: 4...12)
                     TextField("Durée max (minutes, vide = aucune)", text: $minutesText)
+                        #if os(iOS)
                         .keyboardType(.numberPad)
+                        #endif
                     Picker("Difficulté (/5)", selection: $difficulty) {
                         ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
                     }

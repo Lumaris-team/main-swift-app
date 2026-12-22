@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 // MARK: - Accueil — greeting + clock + quick stats + section links
@@ -11,7 +12,7 @@ struct HomeView: View {
 
     private var todayCount: Int {
         store.allRows().filter { row in
-            guard let d = J.date(row.1, "task_date") ?? J.date(row.1, "due_date") else { return false }
+            guard !J.rowDone(row.1, row.0), let d = J.rowDate(row.1, row.0) else { return false }
             return Calendar.current.isDateInToday(d)
         }.count
     }

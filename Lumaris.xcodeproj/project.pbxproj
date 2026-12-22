@@ -57,13 +57,18 @@
 			);
 			target = AA00000000000000000021 /* LumarisWidgets */;
 		};
+		AA00000000000000000090 /* DeviceActivity Info */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = ("LumarisDeviceActivity-Info.plist", );
+			target = AA00000000000000000036 /* LumarisDeviceActivity */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		AA00000000000000000004 /* src */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = src; sourceTree = "<group>"; };
 		AA00000000000000000019 /* widgets */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = widgets; sourceTree = "<group>"; };
 		AA00000000000000000020 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (AA00000000000000000032 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = Shared; sourceTree = "<group>"; };
-		AA00000000000000000033 /* deviceactivity */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = deviceactivity; sourceTree = "<group>"; };
+		AA00000000000000000033 /* deviceactivity */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (AA00000000000000000090 /* DeviceActivity Info */, ); explicitFileTypes = {}; explicitFolders = (); path = deviceactivity; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */

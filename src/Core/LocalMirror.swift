@@ -5,14 +5,16 @@ import Foundation
 /// The app reads from here first (instant + offline), then refreshes
 /// from the API and rewrites the files.
 final class LocalMirror {
-    static let shared = LocalMirror()
 
     let root: URL
 
-    private init() {
+    init(username: String) {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        root = base.appendingPathComponent("LumarisDB", isDirectory: true)
+        // The legacy, unscoped directory has no reliable owner. Do not copy
+        // it to the next account or display another user's offline rows.
+        root = base.appendingPathComponent("LumarisDB-v2", isDirectory: true)
+            .appendingPathComponent(username, isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
 

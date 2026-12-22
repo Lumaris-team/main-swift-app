@@ -17,6 +17,7 @@ struct WatchLoginView: View {
                         .autocorrectionDisabled()
                     SecureField("Mot de passe", text: $password)
                 }
+                .disabled(busy)
                 if let error {
                     Section { Text(error).foregroundStyle(.red).font(.footnote) }
                 }
@@ -27,6 +28,16 @@ struct WatchLoginView: View {
                         if busy { ProgressView() } else { Text("Se connecter") }
                     }
                     .disabled(busy || username.isEmpty || password.isEmpty)
+                }
+                Section {
+                    NavigationLink("Découvrir Lumaris") {
+                        List {
+                            Label("Tâches et événements", systemImage: "checklist")
+                            Label("Matières", systemImage: "book")
+                            Label("Planning", systemImage: "calendar")
+                            Text("Retrouvez le guide complet et les quiz sur lumaris.fr.eu.org.")
+                        }.navigationTitle("Lumaris")
+                    }
                 }
             }
             .navigationTitle("Lumaris")

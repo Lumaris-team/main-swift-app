@@ -573,7 +573,7 @@ TextField("Description", text: $desc, axis: .vertical).lineLimit(2...4)
         } else {
             courseDays[selectedCourseDay] = bodyText
         }
-        var fields: [String: Any] = [
+        let fields: [String: Any] = [
             "lesson_name": name.trimmingCharacters(in: .whitespaces),
             "subject_id": subject,
             "lesson_description": desc,
@@ -623,7 +623,6 @@ private struct GlobalSynthesisView: View {
                 }
             }
             .navigationTitle("Révision globale")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Fermer") { dismiss() }

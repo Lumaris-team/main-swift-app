@@ -5,12 +5,11 @@ import SwiftUI
 struct HubView: View {
     @ObservedObject var store: WorkspaceStore
 
-    // Tâches / Matières / Planning / Accueil sont déjà dans la barre du bas
-    // ou masqués — ce hub ne liste que les espaces « autres ».
+    @State private var guide = false
     private let sections: [(String, String, String)] = [
-        ("sparkles", "Intelligence IA", "ai"),
+        ("sparkles", "Assistant IA", "ai"),
         ("folder.fill", "Fichiers", "files"),
-        ("globe", "Websites", "websites"),
+        ("globe", "Sites favoris", "websites"),
         ("wrench.and.screwdriver.fill", "Outils", "tools"),
         ("gearshape.fill", "Réglages", "settings"),
     ]
@@ -18,10 +17,10 @@ struct HubView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
-                    ForEach(sections, id: \.1) { icon, title, _ in
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 146))], spacing: 14) {
+                    ForEach(sections, id: \.2) { icon, title, key in
                         NavigationLink {
-                            destination(for: title)
+                            destination(for: key)
                         } label: {
                             VStack(spacing: 10) {
                                 Image(systemName: icon)
@@ -31,8 +30,7 @@ struct HubView: View {
                                 Text(title)
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
+                                    .multilineTextAlignment(.center)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 18)
@@ -42,19 +40,27 @@ struct HubView: View {
                     }
                 }
                 .padding()
+                Button { guide = true } label: {
+                    Label("Guide des fonctionnalités", systemImage: "sparkles")
+                        .padding()
+                }
+                Link("Rejoindre un LumaQuiz", destination: URL(string: Config.siteBase + "/lumaquiz")!)
+                    .padding()
             }
+            .navigationTitle("Autres espaces")
+            .sheet(isPresented: $guide) { DiscoveryView() }
             .softTopScrollEdge()
             .background { store.theme.backgroundView() }
         }
     }
 
     @ViewBuilder
-    private func destination(for title: String) -> some View {
-        switch title {
-        case "Intelligence IA": AIView(store: store)
-        case "Fichiers": FilesView(store: store)
-        case "Websites": WebsitesView(store: store)
-        case "Outils": ToolsView(store: store)
+    private func destination(for key: String) -> some View {
+        switch key {
+        case "ai": AIView(store: store)
+        case "files": FilesView(store: store)
+        case "websites": WebsitesView(store: store)
+        case "tools": ToolsView(store: store)
         default: SettingsView(store: store)
         }
     }

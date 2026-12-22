@@ -138,7 +138,7 @@ final class CalendarSyncManager: ObservableObject {
     private func apply(_ entries: [CalendarEntry]) async throws {
         guard let cal = lumarisCalendar() else { throw NSError(domain: "Lumaris", code: 1,
             userInfo: [NSLocalizedDescriptionKey: "Calendrier « Lumaris » introuvable"]) }
-        var map = loadMap()
+        let map = loadMap()
 
         // Fenêtre élargie d'un jour de chaque côté pour les requêtes ED
         // qui peuvent déborder minuit.

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Outils — calculatrice + convertisseur (mirrors account-pages/tools)
+// MARK: - Outils — calculatrice, convertisseur et minuteur (mirrors account-pages/tools)
 
 struct ToolsView: View {
     @ObservedObject var store: WorkspaceStore
@@ -10,19 +10,111 @@ struct ToolsView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 GlassPicker(items: [
-                    (icon: "plusminus.circle", title: "Calculatrice"),
-                    (icon: "arrow.left.arrow.right", title: "Convertisseur"),
+                    (icon: nil, title: "Calculatrice"),
+                    (icon: nil, title: "Conversion"),
+                    (icon: nil, title: "Pomodoro"),
                 ], selection: $section, accent: store.theme.accent)
                 .padding(.horizontal)
                 .padding(.vertical, 10)
                 if section == 0 {
                     CalculatorPane(store: store)
-                } else {
+                } else if section == 1 {
                     ConverterPane(store: store)
+                } else {
+                    FocusPane(account: store.api.auth.username ?? "anonymous", accent: store.theme.accent)
                 }
             }
                         .background { store.theme.backgroundView() }
             .navigationTitle("Outils")
+        }
+    }
+}
+
+// MARK: - Pomodoro
+
+private struct FocusPane: View {
+    private let accent: Color
+    @AppStorage private var resting: Bool
+    @AppStorage private var deadline: Double
+    @AppStorage private var remaining: Double
+
+    init(account: String, accent: Color) {
+        self.accent = accent
+        let key = "pomodoro.\(account)."
+        _resting = AppStorage(wrappedValue: false, key + "resting")
+        _deadline = AppStorage(wrappedValue: 0.0, key + "deadline")
+        _remaining = AppStorage(wrappedValue: 1500.0, key + "remaining")
+    }
+
+    private var duration: Double { resting ? 300 : 1500 }
+
+    private func timeLeft(at date: Date) -> Double {
+        guard deadline > 0 else { return remaining }
+        return max(0, min(duration, deadline - date.timeIntervalSince1970))
+    }
+
+    private func reset(rest: Bool) {
+        deadline = 0
+        resting = rest
+        remaining = rest ? 300 : 1500
+    }
+
+    private func toggle() {
+        let now = Date()
+        let left = timeLeft(at: now)
+        if left <= 0 {
+            reset(rest: !resting)
+            deadline = now.timeIntervalSince1970 + duration
+        } else if deadline > 0 {
+            remaining = left
+            deadline = 0
+        } else {
+            deadline = now.timeIntervalSince1970 + remaining
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                Picker("Minuteur", selection: Binding(get: { resting }, set: { rest in
+                    if rest != resting { reset(rest: rest) }
+                })) {
+                    Text("Travail · 25 min").tag(false)
+                    Text("Pause · 5 min").tag(true)
+                }
+                .pickerStyle(.segmented)
+
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let left = timeLeft(at: context.date)
+                    let seconds = Int(ceil(left))
+                    let finished = seconds == 0
+                    VStack(spacing: 22) {
+                        ZStack {
+                            Circle().stroke(accent.opacity(0.13), lineWidth: 10)
+                            Circle().trim(from: 0, to: left / duration)
+                                .stroke(accent, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                            Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
+                                .font(.system(size: 60, weight: .medium, design: .rounded))
+                                .monospacedDigit().minimumScaleFactor(0.65).lineLimit(1)
+                                .accessibilityLabel("\(seconds / 60) minutes et \(seconds % 60) secondes")
+                        }
+                        .aspectRatio(1, contentMode: .fit).frame(maxWidth: 270)
+                        .padding(.horizontal, 12)
+                        Text(finished ? (resting ? "Pause terminée." : "Séance terminée.")
+                             : (resting ? "Posez les yeux loin de l’écran." : "Concentrez-vous sur une seule tâche."))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        let action = finished ? (resting ? "Travailler" : "Lancer la pause")
+                            : deadline > 0 ? "Suspendre" : left < duration ? "Reprendre" : "Démarrer"
+                        Button(action, action: toggle)
+                            .buttonStyle(.borderedProminent).controlSize(.large).tint(accent)
+                    }
+                }
+                Button("Réinitialiser") { reset(rest: resting) }
+                    .tint(accent)
+            }
+            .padding(22)
         }
     }
 }

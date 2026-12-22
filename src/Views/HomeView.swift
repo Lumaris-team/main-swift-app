@@ -1,95 +1,100 @@
 import SwiftUI
 
-// MARK: - Accueil — greeting + clock + quick stats + section links
-
 struct HomeView: View {
     @ObservedObject var store: WorkspaceStore
-    @EnvironmentObject var auth: AuthManager
+    @EnvironmentObject private var auth: AuthManager
+    @Binding var tab: Int
+    @State private var selected: Deadline?
+    @State private var guide = false
 
-    @State private var now = Date()
-    private let timer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
+    private struct Deadline: Identifiable {
+        let table: String
+        let row: [String: Any]
+        let date: Date
+        var id: String { table + "-" + String(J.int(row, "task_id")) }
+    }
 
-    private var todayCount: Int {
-        store.allRows().filter { row in
-            guard let d = J.date(row.1, "task_date") ?? J.date(row.1, "due_date") else { return false }
-            return Calendar.current.isDateInToday(d)
-        }.count
+    private var upcoming: [Deadline] {
+        store.allRows().compactMap { table, row -> Deadline? in
+            guard !J.rowDone(row, table), let date = J.rowDate(row, table) else { return nil }
+            return Deadline(table: table, row: row, date: date)
+        }.sorted { $0.date < $1.date }
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    // Hero
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 6) {
-                            Circle().fill(store.theme.accent).frame(width: 8, height: 8)
-                            Text("Espace personnel").font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                    let days = upcoming
+                    let today = days.filter { Calendar.current.isDateInToday($0.date) }
+                    let overdue = days.filter { $0.date < Calendar.current.startOfDay(for: Date()) }
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide))
+                            .textCase(.uppercase).font(.caption.weight(.bold)).foregroundStyle(.mint)
+                        Text("Bonjour, \(auth.username ?? "vous")")
+                            .font(.largeTitle.bold())
+                        if store.isLoading && days.isEmpty {
+                            ProgressView("Chargement…")
+                        } else {
+                            HStack(spacing: 18) {
+                                metric(today.count, "Aujourd’hui", .white)
+                                metric(overdue.count, "En retard", .orange)
+                                metric(store.subjects.count, "Matières", .mint)
+                            }
                         }
-                        Text("Bonjour,\n\(auth.username ?? "vous").")
-                            .font(.system(size: 34, weight: .bold, design: .rounded))
-                        Text("Tout ce dont vous avez besoin pour apprendre, organiser et progresser — réuni dans un seul espace.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(20)
-                    .liquidGlass()
-
-                    // Stats
-                    HStack(spacing: 12) {
-                        statCard("checklist", "\(todayCount)", "aujourd'hui")
-                        statCard("book.closed", "\(store.subjects.count)", "matières")
-                        statCard("clock", now.formatted(date: .omitted, time: .shortened), "heure")
+                    .padding(22).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LinearGradient(colors: [Color.indigo.opacity(0.78), .black.opacity(0.45)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                                in: .rect(cornerRadius: 24))
+                    if let error = store.lastError {
+                        Label(error, systemImage: "exclamationmark.triangle").font(.callout)
+                        Button("Réessayer") { Task { await store.loadAll() } }
                     }
-
-                    // Quick links
-                    VStack(spacing: 10) {
-                        link("Tâches", "checklist", "checklist") { TasksView(store: store) }
-                        link("Planning", "calendar", "calendar") { TimetableView(store: store) }
-                        link("Matières", "book.fill", "book.closed") { SubjectsView(store: store) }
-                        link("Intelligence IA", "sparkles", "sparkles") { AIView(store: store) }
-                        link("Fichiers", "folder.fill", "folder") { FilesView(store: store) }
-                        link("Websites", "globe", "globe") { WebsitesView(store: store) }
-                        link("Outils", "wrench.and.screwdriver.fill", "wrench") { ToolsView(store: store) }
-                        link("Réglages", "gearshape.fill", "gearshape") { SettingsView(store: store) }
+                    HStack {
+                        Text("Prochaines échéances").font(.title3.bold())
+                        Spacer()
+                        Button("Tout voir") { tab = 0 }
                     }
-                }
-                .padding()
+                    if days.isEmpty && !store.isLoading && store.taskLoadError == nil {
+                        ContentUnavailableView("Aucune échéance datée", systemImage: "calendar.badge.checkmark")
+                    }
+                    ForEach(days.prefix(5)) { task in
+                        Button { selected = task } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: task.table.contains("events") ? "calendar" : "circle")
+                                    .foregroundStyle(store.theme.accent)
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(J.str(task.row, "title")).font(.headline).multilineTextAlignment(.leading)
+                                    Text(task.date, format: .dateTime.weekday(.wide).day().month())
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(J.fmtDuration(J.int(task.row, "duration"))).font(.caption)
+                                Image(systemName: "chevron.right").font(.caption)
+                            }.padding(16).liquidGlass()
+                        }.buttonStyle(.plain)
+                    }
+                    Button { guide = true } label: {
+                        Label("Guide des fonctionnalités", systemImage: "sparkles").padding(.vertical, 10)
+                    }
+                }.padding()
             }
-            .softTopScrollEdge()
+            .refreshable { await store.loadAll() }
+            .background { store.theme.backgroundView() }
             .navigationTitle("Accueil")
-            .onReceive(timer) { now = $0 }
-        }
-    }
-
-    private func statCard(_ icon: String, _ value: String, _ label: String) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon).foregroundStyle(store.theme.accent)
-            Text(value).font(.headline).lineLimit(1).minimumScaleFactor(0.6)
-            Text(label).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
-        .liquidGlass()
-    }
-
-    private func link<V: View>(_ title: String, _ icon: String, _ sysIcon: String,
-                               @ViewBuilder _ destination: @escaping () -> V) -> some View {
-        NavigationLink { destination() } label: {
-            HStack(spacing: 12) {
-                Image(systemName: sysIcon)
-                    .font(.title3)
-                    .foregroundStyle(store.theme.accent)
-                    .frame(width: 28)
-                Text(title).font(.subheadline.weight(.medium))
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $guide) { DiscoveryView() }
+            .sheet(item: $selected) { item in
+                TaskDetailView(store: store, table: item.table, row: item.row) { selected = nil }
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .liquidGlass()
         }
-        .buttonStyle(.plain)
+    }
+
+    private func metric(_ value: Int, _ title: String, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(value.formatted()).font(.title2.bold().monospacedDigit()).foregroundStyle(color)
+            Text(title).font(.caption)
+        }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
 }

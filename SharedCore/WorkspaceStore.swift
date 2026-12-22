@@ -15,14 +15,19 @@ final class WorkspaceStore: ObservableObject {
 
     let api: APIClient
 
-    init(api: APIClient) { self.api = api }
+    private let mirror: LocalMirror
+    private var hydrated = false
+    init(api: APIClient) {
+        self.api = api
+        mirror = LocalMirror(username: api.auth.username ?? "anonymous")
+    }
 
     static let tableOrder = ["tasks", "repeat_tasks", "events", "repeat_events", "trash_tasks", "trash_events"]
 
     /// Populate the store from the on-disk mirror so the app works fully
     /// offline; the network refresh in loadAll() overwrites it.
     private func hydrateFromMirror() {
-        let mirror = LocalMirror.shared
+        let mirror = self.mirror
         var t: [String: [[String: Any]]] = [:]
         for table in Self.tableOrder {
             let rows = mirror.rows(database: "timetable", table: table)
@@ -44,7 +49,7 @@ final class WorkspaceStore: ObservableObject {
     private func persistAndDump(tasksTables: [String: [[String: Any]]],
                                 subjectsRows: [[String: Any]],
                                 chapterRows: [[String: Any]]) {
-        let mirror = LocalMirror.shared
+        let mirror = self.mirror
         for (table, rows) in tasksTables { mirror.save(database: "timetable", table: table, rows: rows) }
         mirror.save(database: "subjects_data", table: "subjects", rows: subjectsRows)
         mirror.save(database: "subjects_data", table: "chapters", rows: chapterRows)
@@ -61,7 +66,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func loadAll() async {
-        hydrateFromMirror()
+        if !hydrated { hydrateFromMirror(); hydrated = true }
         isLoading = true
         lastError = nil
         taskLoadError = nil
@@ -72,7 +77,7 @@ final class WorkspaceStore: ObservableObject {
         async let settingsResp = api.call("api/settings/customization", method: "GET")
 
         do {
-            let response = try await api.tasks("list", ["tables": Self.tableOrder])
+            let response = try await api.tasks("list", ["tables": Self.tableOrder, "today": J.todayKey()])
             guard let taskTables = J.dict(response["tables"]) else {
                 throw APIClient.APIError.badResponse
             }

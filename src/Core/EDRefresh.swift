@@ -68,12 +68,14 @@ enum EDRefresh {
     /// requête pendante à la fois (l'ancienne est remplacée, ou annulée
     /// quand la fréquence est sur « Désactivée »).
     static func schedule() {
+        let identifier = bgTaskId
+        let delay = refreshInterval
         BGTaskScheduler.shared.getPendingTaskRequests { requests in
-            for r in requests where r.identifier == bgTaskId {
+            for r in requests where r.identifier == identifier {
                 BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: r.identifier)
             }
-            guard let interval = refreshInterval else { return }
-            let request = BGAppRefreshTaskRequest(identifier: bgTaskId)
+            guard let interval = delay else { return }
+            let request = BGAppRefreshTaskRequest(identifier: identifier)
             request.earliestBeginDate = Date().addingTimeInterval(interval)
             try? BGTaskScheduler.shared.submit(request)
         }

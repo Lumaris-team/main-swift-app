@@ -122,7 +122,7 @@ enum LiveActivityManager {
         let stale = end.addingTimeInterval(TimeInterval(graceMinutes * 60))
         let activities = Activity<CourseActivityAttributes>.activities
         if let existing = activities.first(where: { $0.attributes.courseKey == key }) {
-            if existing.contentState != state {
+            if existing.content.state != state {
                 await existing.update(ActivityContent(state: state, staleDate: stale))
             }
             // Doublons éventuels → on n'en garde qu'un.

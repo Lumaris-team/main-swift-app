@@ -45,7 +45,7 @@ final class SessionBridge {
         guard let wv = webView else { return }
         let expStr = String(Int(exp.timeIntervalSince1970))
         let js = """
-        for (const s of [sessionStorage, localStorage]) {
+        { const s = sessionStorage;
           s.setItem('jwt_token', \(jsLiteral(jwt)));
           s.setItem('jwt_exp', '\(expStr)');
           s.setItem('one_time_token', \(jsLiteral(oneTimeToken)));
@@ -65,8 +65,8 @@ final class SessionBridge {
         let base = workerBase.absoluteString
         let js = """
         (async () => {
-          const username = localStorage.getItem('username');
-          const ott = localStorage.getItem('one_time_token');
+          const username = sessionStorage.getItem('username');
+          const ott = sessionStorage.getItem('one_time_token');
           if (!username || !ott) return null;
           try {
             const r = await fetch('\(base)/api/auth/exchange', {
@@ -78,7 +78,7 @@ final class SessionBridge {
             if (!(d.valid && d.jwt && d.oneTimeToken)) return null;
             // jwt_exp must match the token's real exp claim (1h lifetime).
             let exp = String(Math.floor(Date.now() / 1000) + 3600);
-            for (const s of [sessionStorage, localStorage]) {
+            { const s = sessionStorage;
               s.setItem('jwt_token', d.jwt);
               s.setItem('jwt_exp', exp);
               s.setItem('one_time_token', d.oneTimeToken);
@@ -124,7 +124,7 @@ final class SessionBridge {
     }
 
     private func readSession(_ wv: WKWebView) async -> StoredSession? {
-        let js = "JSON.stringify({jwt: localStorage.getItem('jwt_token'), exp: Number(localStorage.getItem('jwt_exp')||0), ott: localStorage.getItem('one_time_token'), user: localStorage.getItem('username')})"
+        let js = "JSON.stringify({jwt: sessionStorage.getItem('jwt_token'), exp: Number(sessionStorage.getItem('jwt_exp')||0), ott: sessionStorage.getItem('one_time_token'), user: sessionStorage.getItem('username')})"
         return await withCheckedContinuation { (cont: CheckedContinuation<StoredSession?, Never>) in
             wv.evaluateJavaScript(js) { result, _ in
                 guard let str = result as? String,
