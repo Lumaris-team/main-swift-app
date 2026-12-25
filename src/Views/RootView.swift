@@ -4,6 +4,7 @@ struct RootView: View {
     @EnvironmentObject var auth: AuthManager
 
     @State private var pending: WidgetDestination?
+    @State private var lumaQuizInvite: LumaQuizInvite?
 
     var body: some View {
         Group {
@@ -14,7 +15,14 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
+            if let invite = LumaQuizInvite(url: url) {
+                lumaQuizInvite = invite
+                return
+            }
             if let destination = WidgetDestination(url: url) { pending = destination }
+        }
+        .sheet(item: $lumaQuizInvite) { invite in
+            LumaQuizInviteView(invite: invite)
         }
         // Le site est toujours color-scheme: dark — textes clairs garantis
         // sur le dégradé, quel que soit le mode du téléphone.

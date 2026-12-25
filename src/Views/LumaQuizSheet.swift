@@ -183,7 +183,7 @@ struct LumaQuizSheet: View {
                 Text(J.str(quiz ?? [:], "code"))
                     .font(.system(size: 44, weight: .bold, design: .rounded))
                     .tracking(6)
-                Text("Partage ce code aux joueurs — ils le saisissent sur lumaris.fr.eu.org/lumaquiz.")
+                Text("Envoie l’invitation aux joueurs pour qu’ils rejoignent directement la partie.")
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -198,18 +198,27 @@ struct LumaQuizSheet: View {
                         Label("Ouvrir l'affichage hôte", systemImage: "play.rectangle")
                     }
                 }
+                if let url = URL(string: urls.join) {
+                    ShareLink(
+                        item: url,
+                        subject: Text("Rejoindre LumaQuiz"),
+                        message: Text("Rejoins mon LumaQuiz « \(J.str(quiz ?? [:], "title")) » avec le code \(urls.code).")
+                    ) {
+                        Label("Partager l’invitation", systemImage: "square.and.arrow.up")
+                    }
+                }
                 Button {
                     UIPasteboard.general.string = urls.join
                 } label: {
                     Label("Copier le lien joueur", systemImage: "doc.on.doc")
                 }
-                if let url = URL(string: urls.join) {
-                    Link(destination: url) { Label(urls.join, systemImage: "globe") }
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if let url = URL(string: urls.direct) {
-                    Link(destination: url) { Label("Lien direct (secours)", systemImage: "arrow.up.right.square") }
-                        .font(.caption).foregroundStyle(.secondary)
+                DisclosureGroup("Options avancées") {
+                    if let url = URL(string: urls.join) {
+                        Link(destination: url) { Label("Ouvrir la page de participation", systemImage: "globe") }
+                    }
+                    if let url = URL(string: urls.direct) {
+                        Link(destination: url) { Label("Lien direct (secours)", systemImage: "arrow.up.right.square") }
+                    }
                 }
             }
         }
