@@ -1,4 +1,4 @@
-// swiftc Shared/WidgetSnapshot.swift Shared/WidgetDestination.swift Tests/WidgetTimelineTests.swift -o /tmp/lumaris-widget-tests && /tmp/lumaris-widget-tests
+// swiftc Shared/WidgetSnapshot.swift Shared/WidgetDestination.swift Shared/LumaQuizInvite.swift Tests/WidgetTimelineTests.swift -o /tmp/lumaris-widget-tests && /tmp/lumaris-widget-tests
 import Foundation
 
 @main
@@ -50,6 +50,11 @@ enum WidgetTimelineTests {
         }
         for url in ["https://widget/tasks","lumaris://other/tasks","lumaris://widget/unknown","lumaris://widget/tasks?account=someone","lumaris://widget/tasks/other"] {
             precondition(WidgetDestination(url:URL(string:url)!) == nil)
+        }
+        precondition(LumaQuizInvite(url: URL(string: "https://lumaris.fr.eu.org/lumaquiz?code=123456")!)?.url.query == "code=123456")
+        precondition(LumaQuizInvite(url: URL(string: "https://lumaris.fr.eu.org/lumaquiz")!) != nil)
+        for url in ["http://lumaris.fr.eu.org/lumaquiz?code=123456", "https://other.example/lumaquiz?code=123456", "https://lumaris.fr.eu.org/lumaquiz?code=12345x", "https://lumaris.fr.eu.org/account/lumaquiz"] {
+            precondition(LumaQuizInvite(url: URL(string: url)!) == nil)
         }
         print("Widget timeline, school dates, cache and navigation checks passed")
     }

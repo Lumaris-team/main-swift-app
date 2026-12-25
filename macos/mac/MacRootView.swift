@@ -46,6 +46,7 @@ final class MacActions {
 /// Porte d'entrée : login ou workspace (sidebar + détail).
 struct MacRootView: View {
     @EnvironmentObject var auth: AuthManager
+    @State private var lumaQuizInvite: LumaQuizInvite?
 
     var body: some View {
         Group {
@@ -54,6 +55,12 @@ struct MacRootView: View {
             } else {
                 LoginView()
             }
+        }
+        .onOpenURL { url in
+            if let invite = LumaQuizInvite(url: url) { lumaQuizInvite = invite }
+        }
+        .sheet(item: $lumaQuizInvite) { invite in
+            LumaQuizInviteView(invite: invite)
         }
     }
 }
