@@ -2,8 +2,21 @@ import SwiftUI
 
 // MARK: - Réglages — mirrors account-pages/settings (customization)
 
+private enum MacSettingsCategory: Hashable {
+    case background
+    case typography
+
+    var title: String {
+        switch self {
+        case .background: return "Arrière-plan"
+        case .typography: return "Typographie"
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var store: WorkspaceStore
+    @State private var selectedCategory: MacSettingsCategory = .background
 
     @State private var backgroundType = "gradient"
     @State private var gradientStyle = "linear"
@@ -23,57 +36,78 @@ struct SettingsView: View {
     private let weights = [("400", "Normal"), ("500", "Moyen"), ("600", "Semibold"), ("700", "Gras"), ("800", "Très gras")]
     private let fontSizes: [Double] = [14, 15, 16, 17, 18, 20, 22, 24, 26, 28]
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Arrière-plan") {
-                    Picker("Type", selection: $backgroundType) {
-                        Text("Dégradé").tag("gradient")
-                        Text("Uni").tag("solid")
-                    }
-                    .pickerStyle(.segmented)
+    private var backgroundSection: some View {
+        Section("Arrière-plan") {
+            Picker("Type", selection: $backgroundType) {
+                Text("Dégradé").tag("gradient")
+                Text("Uni").tag("solid")
+            }
+            .pickerStyle(.segmented)
 
-                    if backgroundType == "gradient" {
-                        Picker("Style", selection: $gradientStyle) {
-                            Text("Linéaire").tag("linear")
-                            Text("Radial").tag("radial")
-                        }
-                        .pickerStyle(.segmented)
+            if backgroundType == "gradient" {
+                Picker("Style", selection: $gradientStyle) {
+                    Text("Linéaire").tag("linear")
+                    Text("Radial").tag("radial")
+                }
+                .pickerStyle(.segmented)
 
-                        if gradientStyle == "linear" {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(orientations, id: \.self) { o in
-                                        Button { gradientOrientation = o } label: {
-                                            Text(o.replacingOccurrences(of: "deg", with: "°"))
-                                                .font(.caption.weight(.semibold))
-                                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                                .background(gradientOrientation == o ? store.theme.accent : Color.white.opacity(0.14))
-                                                .foregroundStyle(gradientOrientation == o ? .white : .primary)
-                                                .clipShape(Capsule())
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
+                if gradientStyle == "linear" {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(orientations, id: \.self) { o in
+                                Button { gradientOrientation = o } label: {
+                                    Text(o.replacingOccurrences(of: "deg", with: "°"))
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 12).padding(.vertical, 7)
+                                        .background(gradientOrientation == o ? store.theme.accent : Color.white.opacity(0.14))
+                                        .foregroundStyle(gradientOrientation == o ? .white : .primary)
+                                        .clipShape(Capsule())
                                 }
+                                .buttonStyle(.plain)
                             }
-                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                         }
-
-                        colorRow("Couleur 1 (accent)", $color1)
-                        colorRow("Couleur 3 (milieu)", $color3)
-                        colorRow("Couleur 2 (fin)", $color2)
-                    } else {
-                        colorRow("Couleur unie", $solidColor)
                     }
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                 }
 
-                Section("Typographie") {
-                    Picker("Gras", selection: $fontWeight) {
-                        ForEach(weights, id: \.0) { w in Text(w.1).tag(w.0) }
-                    }
-                    Picker("Taille", selection: $fontSize) {
-                        ForEach(fontSizes, id: \.self) { s in Text("\(Int(s)) pt").tag(s) }
-                    }
+                colorRow("Couleur 1 (accent)", $color1)
+                colorRow("Couleur 3 (milieu)", $color3)
+                colorRow("Couleur 2 (fin)", $color2)
+            } else {
+                colorRow("Couleur unie", $solidColor)
+            }
+        }
+    }
+
+    private var typographySection: some View {
+        Section("Typographie") {
+            Picker("Gras", selection: $fontWeight) {
+                ForEach(weights, id: \.0) { w in Text(w.1).tag(w.0) }
+            }
+            Picker("Taille", selection: $fontSize) {
+                ForEach(fontSizes, id: \.self) { s in Text("\(Int(s)) pt").tag(s) }
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selectedCategory) {
+                Section("Apparence") {
+                    Label("Arrière-plan", systemImage: "circle.lefthalf.filled")
+                        .tag(MacSettingsCategory.background)
+                    Label("Typographie", systemImage: "textformat")
+                        .tag(MacSettingsCategory.typography)
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 230)
+        } detail: {
+            Form {
+                if selectedCategory == .background {
+                    backgroundSection
+                } else {
+                    typographySection
                 }
 
                 Section {
@@ -95,18 +129,20 @@ struct SettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .navigationTitle("Réglages")
-            .task { await load() }
-            .onChange(of: backgroundType) { _, _ in refreshTheme() }
-            .onChange(of: gradientStyle) { _, _ in refreshTheme() }
-            .onChange(of: gradientOrientation) { _, _ in refreshTheme() }
-            .onChange(of: color1) { _, _ in refreshTheme() }
-            .onChange(of: color3) { _, _ in refreshTheme() }
-            .onChange(of: color2) { _, _ in refreshTheme() }
-            .onChange(of: solidColor) { _, _ in refreshTheme() }
-            .onChange(of: fontWeight) { _, _ in refreshTheme() }
-            .onChange(of: fontSize) { _, _ in refreshTheme() }
+            .background { store.theme.backgroundView() }
+            .navigationTitle(selectedCategory.title)
         }
+        .frame(minWidth: 700, minHeight: 520)
+        .task { await load() }
+        .onChange(of: backgroundType) { _, _ in refreshTheme() }
+        .onChange(of: gradientStyle) { _, _ in refreshTheme() }
+        .onChange(of: gradientOrientation) { _, _ in refreshTheme() }
+        .onChange(of: color1) { _, _ in refreshTheme() }
+        .onChange(of: color3) { _, _ in refreshTheme() }
+        .onChange(of: color2) { _, _ in refreshTheme() }
+        .onChange(of: solidColor) { _, _ in refreshTheme() }
+        .onChange(of: fontWeight) { _, _ in refreshTheme() }
+        .onChange(of: fontSize) { _, _ in refreshTheme() }
     }
 
     private func colorRow(_ label: String, _ binding: Binding<Color>) -> some View {
