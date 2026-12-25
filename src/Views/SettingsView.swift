@@ -4,6 +4,28 @@ import UIKit
 
 // MARK: - Réglages — mirrors account-pages/settings (customization)
 
+private struct SettingsIndexLabel: View {
+    let title: String
+    let detail: String
+    let systemImage: String
+    let tint: Color
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.body.weight(.medium))
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: systemImage)
+                .font(.title3)
+                .foregroundStyle(tint)
+                .frame(width: 30)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var store: WorkspaceStore
     @EnvironmentObject var auth: AuthManager
@@ -158,35 +180,101 @@ struct SettingsView: View {
         }
     }
 
+    private func settingsPage<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        Form { content() }
+            .scrollContentBackground(.hidden)
+            .softTopScrollEdge()
+            .background { store.theme.backgroundView() }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .refreshable { await loadStats() }
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                personalizationSection
-
-                storageSection
-                aiSection
-                databaseSection
-
-                Section("Workspace") {
-                    Button { showWorkspaceAdmin = true } label: {
-                        Label("Tasks & lookups", systemImage: "square.grid.2x2")
+            List {
+                Section("Préférences") {
+                    NavigationLink {
+                        settingsPage("Apparence") { personalizationSection }
+                    } label: {
+                        SettingsIndexLabel(
+                            title: "Apparence",
+                            detail: "Arrière-plan et typographie",
+                            systemImage: "paintbrush.pointed",
+                            tint: store.theme.accent
+                        )
+                    }
+                    NavigationLink {
+                        settingsPage("Utilisation") {
+                            storageSection
+                            aiSection
+                            databaseSection
+                        }
+                    } label: {
+                        SettingsIndexLabel(
+                            title: "Utilisation",
+                            detail: "Stockage, IA et base de données",
+                            systemImage: "chart.pie",
+                            tint: store.theme.accent
+                        )
+                    }
+                    NavigationLink {
+                        settingsPage("Espace de travail") {
+                            Section("Gestion") {
+                                Button { showWorkspaceAdmin = true } label: {
+                                    Label("Tasks & lookups", systemImage: "square.grid.2x2")
+                                }
+                            }
+                            aiPrefsSection
+                        }
+                    } label: {
+                        SettingsIndexLabel(
+                            title: "Espace de travail",
+                            detail: "Données et préférences IA",
+                            systemImage: "square.grid.2x2",
+                            tint: store.theme.accent
+                        )
                     }
                 }
 
-                aiPrefsSection
-                lockedScreenSection
+                Section("Appareil et synchronisation") {
+                    NavigationLink {
+                        settingsPage("Appareil et synchronisation") {
+                            lockedScreenSection
+                            screenTimeSection
+                            calendarSection
+                            edSection
+                        }
+                    } label: {
+                        SettingsIndexLabel(
+                            title: "Services et automatisations",
+                            detail: "Écran verrouillé, calendrier et ÉcoleDirecte",
+                            systemImage: "arrow.triangle.2.circlepath",
+                            tint: store.theme.accent
+                        )
+                    }
+                }
 
-                screenTimeSection
-
-                calendarSection
-
-                edSection
-
-                securitySection
+                Section("Compte") {
+                    NavigationLink {
+                        settingsPage("Compte et sécurité") { securitySection }
+                    } label: {
+                        SettingsIndexLabel(
+                            title: "Compte et sécurité",
+                            detail: "Session et déconnexion",
+                            systemImage: "person.crop.circle",
+                            tint: store.theme.accent
+                        )
+                    }
+                }
             }
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .softTopScrollEdge()
-                        .background { store.theme.backgroundView() }
+            .background { store.theme.backgroundView() }
             .navigationTitle("Réglages")
             .task {
                 await load()
