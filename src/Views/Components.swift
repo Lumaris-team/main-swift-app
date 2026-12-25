@@ -230,6 +230,20 @@ extension View {
             self
         }
     }
+
+    /// iOS 26 : `safeAreaBar` prolonge le flou de bord de scroll sous TOUTE
+    /// la hauteur de la barre — `safeAreaInset` ne le fait pas, ce qui
+    /// laissait les grandes en-têtes (fiche matière) sans flou en bas.
+    /// Repli sur `safeAreaInset` sous iOS 26.
+    @ViewBuilder
+    func topScrollEdgeBar<Content: View>(spacing: CGFloat = 0,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        if #available(iOS 26.0, *) {
+            safeAreaBar(edge: .top, spacing: spacing, content: content)
+        } else {
+            safeAreaInset(edge: .top, spacing: spacing, content: content)
+        }
+    }
 }
 
 extension View {

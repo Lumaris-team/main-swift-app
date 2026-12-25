@@ -30,5 +30,40 @@
 		<string>com.danielersen.lumaris.bgrefresh</string>
 		<string>com.danielersen.lumaris.edrefresh</string>
 	</array>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.danielersen.lumaris.shortcut.newTask</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Nouvelle tâche</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>plus.circle.fill</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.danielersen.lumaris.shortcut.tasks</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Tâches</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>checklist</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.danielersen.lumaris.shortcut.planning</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Planning</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>calendar</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.danielersen.lumaris.shortcut.review</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Révisions</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>arrow.triangle.2.circlepath</string>
+		</dict>
+	</array>
 </dict>
 </plist>

@@ -2,6 +2,9 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject var auth: AuthManager
+    /// Actions rapides de l'icône — déposées par AppDelegate, routées
+    /// comme les deep-links widget (initial: true couvre le cold start).
+    @ObservedObject private var shortcutRouter = ShortcutRouter.shared
 
     @State private var pending: WidgetDestination?
     @State private var lumaQuizInvite: LumaQuizInvite?
@@ -20,6 +23,11 @@ struct RootView: View {
                 return
             }
             if let destination = WidgetDestination(url: url) { pending = destination }
+        }
+        .onChange(of: shortcutRouter.pending, initial: true) { _, dest in
+            guard let dest else { return }
+            pending = dest
+            shortcutRouter.pending = nil
         }
         .sheet(item: $lumaQuizInvite) { invite in
             LumaQuizInviteView(invite: invite)

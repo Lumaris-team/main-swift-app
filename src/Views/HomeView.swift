@@ -6,6 +6,14 @@ struct HomeView: View {
     @Binding var tab: Int
     @State private var selected: Deadline?
     @State private var guide = false
+    /// Prénom du compte (page Compte → /api/settings/account) — affiché
+    /// dans la salutation à la place du pseudo.
+    @State private var firstName: String?
+
+    private var greetingName: String {
+        guard let name = firstName?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return "vous" }
+        return name
+    }
 
     private struct Deadline: Identifiable {
         let table: String
@@ -31,7 +39,7 @@ struct HomeView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide))
                             .textCase(.uppercase).font(.caption.weight(.bold)).foregroundStyle(.mint)
-                        Text("Bonjour, \(auth.username ?? "vous")")
+                        Text("Bonjour, \(greetingName)")
                             .font(.largeTitle.bold())
                         if store.isLoading && days.isEmpty {
                             ProgressView("Chargement…")
@@ -84,6 +92,12 @@ struct HomeView: View {
             .background { store.theme.backgroundView() }
             .navigationTitle("Accueil")
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                guard firstName == nil,
+                      let data = try? await store.api.call("api/settings/account", method: "GET"),
+                      let profile = J.dict(J.dict(data)?["profile"]) else { return }
+                firstName = J.str(profile, "first_name")
+            }
             .sheet(isPresented: $guide) { DiscoveryView() }
             .sheet(item: $selected) { item in
                 TaskDetailView(store: store, table: item.table, row: item.row) { selected = nil }

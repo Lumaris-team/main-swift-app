@@ -629,7 +629,7 @@ struct SubjectDetailView: View {
                     }
                     .scrollContentBackground(.hidden)
                     .softTopScrollEdge()
-                    .safeAreaInset(edge: .top, spacing: 0) {
+                    .topScrollEdgeBar {
                         headerArea
                     }
                 }
