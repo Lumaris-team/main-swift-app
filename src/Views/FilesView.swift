@@ -8,6 +8,9 @@ struct FilesView: View {
     @ObservedObject var store: WorkspaceStore
 
     // Source picker: mega | edCloud | edWorkspaces
+    @State private var revision = 0
+    @State private var locationInfo: String?
+    @State private var connecting = false
     @State private var source: Source = .mega
     enum Source: String, CaseIterable { case mega, edCloud, edWorkspaces }
 
@@ -77,17 +80,36 @@ struct FilesView: View {
                 .padding(.bottom, 8)
                 .onChange(of: source) { _, _ in
                     edWsBrowse = false
+                    edTrail = [EDCrumb(label:"Cloud",scope:"E",idfolder:"")]
+                    query = ""
+                    edFolders = []; edFiles = []; edWorkspaces = []
+                    edReadonly = true
                     Task { await reload() }
                 }
 
+                if let error {
+                    Button { Task { await reload() } } label: {
+                        Label(error, systemImage:"arrow.clockwise").font(.footnote).multilineTextAlignment(.leading)
+                    }.padding(.horizontal)
+                }
                 content
                     .softTopScrollEdge()
             }
             .background { store.theme.backgroundView() }
             .navigationTitle("Fichiers")
             .toolbar {
+                ToolbarItem(placement:.topBarLeading) {
+                    Button {
+                        connecting = true
+                        Task {
+                            locationInfo = await FilesLocation.connect(store.api) ? FilesLocation.instructions : FilesLocation.unavailable
+                            connecting = false
+                        }
+                    } label: { Label("Emplacement dans Fichiers",systemImage:"externaldrive.badge.icloud") }
+                    .disabled(connecting)
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if source == .edCloud && !edReadonly {
+                    if source == .mega || (source == .edCloud && !edReadonly && edScope == "E") {
                         Menu {
                             Button { showNewFolder = true } label: { Label("Nouveau dossier", systemImage: "folder.badge.plus") }
                             Button { showFileImporter = true } label: { Label("Importer un fichier", systemImage: "square.and.arrow.up") }
@@ -107,6 +129,9 @@ struct FilesView: View {
                     .liquidGlass()
                 }
             }
+            .alert("Lumaris dans Fichiers", isPresented:Binding(get:{locationInfo != nil},set:{ if !$0 { locationInfo = nil } })) {
+                Button("OK") { locationInfo = nil }
+            } message: { Text(locationInfo ?? "") }
             .alert("Nouveau dossier", isPresented: $showNewFolder) {
                 TextField("Nom du dossier", text: $newFolderName)
                 Button("Créer") { Task { await edMkdir() } }
@@ -131,7 +156,7 @@ struct FilesView: View {
                 if case .success(let urls) = result { Task { await edUpload(urls) } }
             }
             .sheet(item: Binding(get: { shareURL.map { ShareItem(url: $0) } }, set: { _ in shareURL = nil })) { item in
-                ActivityView(activityItems: [item.url])
+                ActivityView(activityItems: [item.url]).onDisappear { try? FileManager.default.removeItem(at:item.url.deletingLastPathComponent()) }
             }
         }
     }
@@ -148,17 +173,17 @@ struct FilesView: View {
         }
     }
 
-    // MARK: - MEGA (unchanged behavior)
+    // MARK: - MEGA
 
     @ViewBuilder private var megaContent: some View {
         VStack(spacing: 0) {
             if !path.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        crumb("racine") { path = [] }
+                        crumb("racine") { path = []; Task { await load() } }
                         ForEach(path.indices, id: \.self) { i in
                             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
-                            crumb(path[i]) { path = Array(path.prefix(i + 1)) }
+                            crumb(path[i]) { path = Array(path.prefix(i + 1)); Task { await load() } }
                         }
                     }
                     .padding(.horizontal)
@@ -240,7 +265,7 @@ struct FilesView: View {
     @ViewBuilder private func edList(editable: Bool) -> some View {
         if loading && edFolders.isEmpty && edFiles.isEmpty && edWorkspaces.isEmpty {
             Spacer(); ProgressView(); Spacer()
-        } else if source == .edWorkspaces {
+        } else if source == .edWorkspaces && !edWsBrowse {
             if visibleWorkspaces.isEmpty {
                 ContentUnavailableView("Aucun espace de travail", systemImage: "person.3",
                                        description: Text(q.isEmpty ? (error ?? "Tes classes et groupes apparaîtront ici.") : "Aucun résultat pour « \(query) »."))
@@ -284,7 +309,7 @@ struct FilesView: View {
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
-                        if !edReadonly && !f.readonly {
+                        if editable && !edReadonly && !f.readonly {
                             Button { renameText = f.name; renaming = f } label: { Label("Renommer", systemImage: "pencil") }
                             Button(role: .destructive) { deleting = f } label: { Label("Supprimer", systemImage: "trash") }
                         }
@@ -298,14 +323,14 @@ struct FilesView: View {
                     }
                     .buttonStyle(.plain)
                     .swipeActions(edge: .trailing) {
-                        if !edReadonly && !f.readonly {
+                        if editable && !edReadonly && !f.readonly {
                             Button(role: .destructive) { deleting = f } label: {
                                 Label("Supprimer", systemImage: "trash")
                             }
                         }
                     }
                     .contextMenu {
-                        if !edReadonly && !f.readonly {
+                        if editable && !edReadonly && !f.readonly {
                             Button { renameText = f.name; renaming = f } label: { Label("Renommer", systemImage: "pencil") }
                         }
                     }
@@ -372,34 +397,48 @@ struct FilesView: View {
     }
 
     private func load() async {
+        guard source == .mega else { return }
+        folders = []; files = []
+        revision += 1
+        let request = revision
         loading = true
         error = nil
-        defer { loading = false }
+        defer { if request == revision { loading = false } }
         do {
             let result = try await store.api.filesList(currentPath)
+            guard request == revision, source == .mega else { return }
             folders = result.folders
             files = result.files
         } catch {
+            guard request == revision, source == .mega, !APIClient.isCancellation(error) else { return }
             self.error = error.localizedDescription
         }
     }
 
     private func loadEd() async {
+        guard source != .mega else { return }
+        edReadonly = true
+        edFiles = []; edFolders = []; edWorkspaces = []
+        revision += 1
+        let request = revision
         loading = true
         error = nil
-        defer { loading = false }
+        defer { if request == revision { loading = false } }
         do {
             if source == .edWorkspaces && !edWsBrowse {
-                edWorkspaces = try await store.api.edWorkspaces()
+                let spaces = try await store.api.edWorkspaces()
+                guard request == revision else { return }
+                edWorkspaces = spaces
                 edFolders = []; edFiles = []
                 return
             }
             let dir = try await store.api.edFilesList(scope: edScope, idfolder: edIdfolder)
+            guard request == revision else { return }
             edFolders = dir.folders
             edFiles = dir.files
             edReadonly = dir.readonly || edScope.hasPrefix("W:")
         } catch {
-            if APIClient.isCancellation(error) { return }
+            if request != revision || APIClient.isCancellation(error) { return }
             self.error = error.localizedDescription
             edFolders = []; edFiles = []
         }
@@ -411,8 +450,7 @@ struct FilesView: View {
         downloading = f.name
         defer { downloading = nil }
         do {
-            let url = try await store.api.fileDownloadURL(f.path)
-            await MainActor.run { UIApplication.shared.open(url) }
+            shareURL = try await store.api.privateFile(f.path,name:f.name,ed:false)
         } catch {
             self.error = error.localizedDescription
         }
@@ -421,6 +459,7 @@ struct FilesView: View {
     private func deleteMega(_ f: APIClient.FileItem) async {
         do {
             try await store.api.fileDelete(f.path)
+            FilesLocation.refresh()
             await load()
         } catch {
             self.error = error.localizedDescription
@@ -430,18 +469,14 @@ struct FilesView: View {
     // MARK: - ED actions
 
     private func openEd(_ f: APIClient.EDFileItem) async {
-        if let link = f.link, let url = URL(string: link) {
+        if let link = f.link, let url = URL(string: link), url.scheme?.lowercased() == "https" {
             await MainActor.run { UIApplication.shared.open(url) }
             return
         }
         downloading = f.name
         defer { downloading = nil }
         do {
-            let (data, name) = try await store.api.edFileDownload(remote: f.id)
-            let tmp = FileManager.default.temporaryDirectory
-                .appendingPathComponent(name.isEmpty ? "fichier" : name)
-            try data.write(to: tmp, options: .atomic)
-            await MainActor.run { shareURL = tmp }
+            shareURL = try await store.api.privateFile(f.id,name:f.name,ed:true)
         } catch {
             self.error = error.localizedDescription
         }
@@ -450,9 +485,19 @@ struct FilesView: View {
     private func edMkdir() async {
         let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
         newFolderName = ""
-        guard !name.isEmpty, !edReadonly else { return }
+        guard !name.isEmpty, ![".",".."].contains(name), !name.contains("/"), !name.contains("\\") else { return }
+        if source == .mega {
+            do {
+                try await store.api.call("api/files/folder",body:["relativePath":(path+[name]).joined(separator:"/")])
+                FilesLocation.refresh()
+                await reload()
+            } catch { self.error = error.localizedDescription }
+            return
+        }
+        guard source == .edCloud, edScope == "E", !edReadonly else { return }
         do {
             try await store.api.edMkdir(parent: edIdfolder, name: name)
+            FilesLocation.refresh()
             await loadEd()
         } catch { self.error = error.localizedDescription }
     }
@@ -462,6 +507,7 @@ struct FilesView: View {
         guard !name.isEmpty, name != item.name else { return }
         do {
             try await store.api.edRename(node: item.raw, newLibelle: name)
+            FilesLocation.refresh()
             await loadEd()
         } catch { self.error = error.localizedDescription }
     }
@@ -469,27 +515,36 @@ struct FilesView: View {
     private func edDelete(_ item: APIClient.EDFileItem) async {
         do {
             try await store.api.edDelete(nodes: [item.raw])
+            FilesLocation.refresh()
             await loadEd()
         } catch { self.error = error.localizedDescription }
     }
 
     private func edUpload(_ urls: [URL]) async {
+        let mega = source == .mega
+        guard mega || (source == .edCloud && edScope == "E" && !edReadonly) else { return }
+        let folder = path
+        let parent = edIdfolder
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            guard !isDir, let data = try? Data(contentsOf: url) else { continue }
+            guard !isDir, let data = try? Data(contentsOf:url,options:.mappedIfSafe) else { self.error = "Lecture du fichier impossible."; return }
             let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
             downloading = url.lastPathComponent
             do {
-                _ = try await store.api.edFileUpload(data: data, filename: url.lastPathComponent,
-                                                     mimeType: mime, parent: edIdfolder)
+                defer { downloading = nil }
+                if mega {
+                    try await store.api.fileUpload(data:data,filename:url.lastPathComponent,mimeType:mime,relativePath:(folder+[url.lastPathComponent]).joined(separator:"/"))
+                } else {
+                    try await store.api.edFileUpload(data:data,filename:url.lastPathComponent,mimeType:mime,parent:parent)
+                }
             } catch {
                 self.error = error.localizedDescription
+                return
             }
-            downloading = nil
         }
-        await loadEd()
+        await reload()
     }
 }
 

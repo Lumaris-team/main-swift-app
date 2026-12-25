@@ -10,6 +10,7 @@ struct CourseLiveActivity: Widget {
             CourseLiveActivityView(state: context.state)
                 .activityBackgroundTint(Color.black.opacity(0.4))
                 .activitySystemActionForegroundColor(.white)
+                .widgetURL(WidgetDestination.planning.url)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -26,12 +27,12 @@ struct CourseLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     HStack {
-                        Text(context.state.startDate, style: .timer)
+                        Text(context.state.startDate, style: .time)
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                         Text("–")
                             .font(.caption).foregroundStyle(.tertiary)
-                        Text(context.state.endDate, style: .timer)
+                        Text(context.state.endDate, style: .time)
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -57,6 +58,7 @@ struct CourseLiveActivity: Widget {
                 Image(systemName: "book.fill")
                     .foregroundStyle(Color(red: 0.55, green: 0.92, blue: 1.0))
             }
+            .widgetURL(WidgetDestination.planning.url)
         }
     }
 }
@@ -80,7 +82,7 @@ private struct CourseLiveActivityView: View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(state.ongoing ? "COURS EN COURS" : "PROCHAIN COURS")
+                Text(state.ongoing ? "EN COURS" : "PROCHAIN COURS")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(state.ongoing ? .green : accent)
                 Text(state.subject)
@@ -105,7 +107,7 @@ private struct CourseLiveActivityView: View {
 
             // Compte à rebours / chrono — mis à jour par le système.
             VStack(alignment: .trailing, spacing: 2) {
-                Text(state.startDate, style: .timer)
+                Text(timerInterval: min(Date(), state.startDate)...(state.ongoing ? state.endDate : state.startDate), countsDown: true)
                     .font(.title3.weight(.bold).monospacedDigit())
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.trailing)

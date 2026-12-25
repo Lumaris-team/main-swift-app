@@ -22,11 +22,9 @@ struct LumaQuizSheet: View {
         FormatOpt(key: "truefalse", label: "Vrai / faux"),
         FormatOpt(key: "written", label: "Réponse rédigée (IA)"),
     ]
-    private static let graderOptions: [(key: String, label: String)] = [
-        ("gemini", "Gemini"),
-        ("groq", "Groq"),
-        ("workers", "Workers AI"),
-    ]
+    @State private var graderModels: [AIModelOption] = []
+    @State private var graderModel = ""
+    @State private var loadedProvider = ""
 
     @State private var scope: String = "subject" // "subject" ou "chapter:<id>"
     @State private var count = 10
@@ -120,12 +118,36 @@ struct LumaQuizSheet: View {
 
         Section {
             Picker("Correcteur IA", selection: $grader) {
-                ForEach(Self.graderOptions, id: \.key) { opt in
-                    Text(opt.label).tag(opt.key)
+                ForEach(AIPrefsModel.providerOrder, id: \.self) { key in
+                    Text(AIPrefsModel.providerLabels[key] ?? key).tag(key)
                 }
             }
             .disabled(!formats.contains("written"))
-            .opacity(formats.contains("written") ? 1 : 0.45)
+            if formats.contains("written") {
+                Group {
+                    if loadedProvider != grader {
+                        ProgressView("Chargement…")
+                    } else if graderModels.isEmpty {
+                        Text("Catalogue indisponible. Vérifie la clé ou change de fournisseur.")
+                    } else {
+                        Picker("Modèle", selection: $graderModel) {
+                            ForEach(graderModels) { Text($0.title).tag($0.id) }
+                        }
+                        if let selected = graderModels.first(where: { $0.id == graderModel }) {
+                            AIQuotaLabel(api: store.api, provider: grader, option: selected)
+                        }
+                    }
+                }
+                .task(id: grader) {
+                    let key = grader
+                    guard loadedProvider != key || graderModels.isEmpty else { return }
+                    let catalog = (try? await store.api.aiModelCatalog(provider: key)) ?? []
+                    guard !Task.isCancelled, grader == key else { return }
+                    graderModels = catalog
+                    graderModel = catalog.first?.id ?? ""
+                    loadedProvider = key
+                }
+            }
         } header: {
             Text("Réponses rédigées")
         } footer: {
@@ -146,7 +168,7 @@ struct LumaQuizSheet: View {
                     Spacer()
                 }
             }
-            .disabled(busy || formats.isEmpty)
+            .disabled(busy || formats.isEmpty || (formats.contains("written") && (loadedProvider != grader || graderModel.isEmpty)))
         }
     }
 
@@ -224,6 +246,7 @@ struct LumaQuizSheet: View {
         }
         if formats.contains("written") {
             payload["grader_provider"] = grader
+            payload["grader_model"] = graderModel
         }
         do {
             let res = try await store.api.quiz("create", payload)

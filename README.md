@@ -8,7 +8,7 @@ Avant la connexion, « Découvrir sans compte » ouvre une démo et un catalogue
 
 | Dossier | Plateforme | Contenu |
 |---|---|---|
-| `Lumaris.xcodeproj` | iOS 17+ | App complète + widgets iOS (`src/`, `widgets/`, `Shared/`) |
+| `Lumaris.xcodeproj` | iOS 17+ | App, widgets et extension Fichiers (`src/`, `widgets/`, `Shared/`, `FileProvider/`, `FileShared/`) |
 | `watchos/LumarisWatch.xcodeproj` | watchOS 10+ | App simplifiée (login, listes) + widgets Smart Stack / complications (`watch/`, `watchwidgets/`) |
 | `macos/LumarisMac.xcodeproj` | macOS 14+ | App complète (sidebar, menus ⌘N/⌘R, Settings) + widgets bureau/Notification Center (`mac/`, `macwidgets/`) |
 | `SharedCore/` | toutes | Code plateforme-neutre partagé par watchOS et macOS (Config, JSON, Keychain, Auth, APIClient, WorkspaceStore, WidgetSync…) |
@@ -23,6 +23,33 @@ Les applications natives utilisent le formulaire de connexion de l’app et le t
 
 Sur iPhone, le tableau de bord affiche les échéances et ouvre les fiches de tâches. Les modules métier se trouvent dans `src/Views`, les clients réseau et les données locales dans `src/Core`. Les versions Mac et montre utilisent `SharedCore`.
 
+## Lumaris dans Fichiers sur iPhone
+
+Après connexion au compte élève, ouvrir Fichiers, puis **Explorer → ••• → Modifier → Emplacements → Lumaris**. Selon la version d’iOS, toucher directement Lumaris et accepter l’activation suffit. Dans Lumaris → Fichiers, le bouton en haut à gauche permet de redemander la connexion de l’emplacement.
+
+| Dossier | Actions depuis Fichiers |
+|---|---|
+| MEGA | Parcourir, ouvrir, copier, créer un dossier et importer un nouveau fichier |
+| Cloud ÉcoleDirecte | Même fonctionnement dans les dossiers où l’élève peut écrire |
+| Espaces de travail | Consulter et copier les documents des espaces accessibles, sans adhésion automatique |
+
+Les fichiers existants restent en lecture seule. La commande Renommer, lorsqu’elle est proposée, modifie uniquement le nom affiché sur cet iPhone. Les alias disparaissent à la déconnexion. Les modifications distantes et suppressions se font dans Lumaris selon les droits de la source. Pour un nouvel envoi, prévoir moins de 64 Mio, formulaire compris.
+
+Les fichiers sont récupérés à la demande. iOS gère les copies téléchargées. Si une session expire, rouvrir Lumaris et, si nécessaire, reconnecter ÉcoleDirecte depuis le planning. La déconnexion retire le rattachement au compte. Les copies enregistrées ailleurs par l’utilisateur restent indépendantes.
+
+[Emplacements](docs/ios-files-locations.png) · [Dossiers du compte](docs/ios-files-lumaris.png) — captures du simulateur avec une session fictive.
+
+### Installation et vérification
+
+Utiliser des profils Apple couvrant l’app et l’extension `com.danielersen.lumaris.files`, avec le groupe `group.com.danielersen.lumaris` sur les deux cibles. Installer sur la même instance les versions compatibles de `authentication-client-worker`, `mega-client-worker`, `ed-client-worker`, puis `main-client-worker`. Le site et l’app doivent pointer vers cette instance. Le symbole d’application est fourni par l’app iOS.
+
+Les vérifications locales ci-dessous couvrent les trois sources, l’encodage des chemins, les collisions de noms et les droits des dossiers.
+
+```sh
+swiftc FileShared/DriveAccess.swift FileProvider/DriveItem.swift Tests/FileProviderTests.swift -o /tmp/lumaris-file-tests
+/tmp/lumaris-file-tests
+```
+
 ## Compilation locale
 
 ```sh
@@ -32,3 +59,18 @@ xcodebuild -project watchos/LumarisWatch.xcodeproj -scheme LumarisWatch -destina
 ```
 
 Pour une installation sur appareil, vérifier la signature et les groupes d’applications dans Xcode, notamment pour le partage de données avec les widgets. Les notifications APNs restent désactivées dans le projet iOS.
+
+## Widgets iPhone
+
+[Aperçu sombre](docs/widgets-sombre.png) · [Aperçu clair](docs/widgets-clair.png) — rendus SwiftUI avec des données d’exemple.
+
+Le planning et le tableau de bord utilisent le grand format. « Demain » résume les échéances et le premier cours. « Ma semaine » montre la répartition des tâches sur sept jours, avec un losange les jours de contrôle. « Accès rapide » ouvre la création de tâche, les jeux de révision, le planning ou l’assistant. Les widgets de cours, contrôle, tâches et révisions proposent aussi des variantes pour l’écran verrouillé.
+
+Ouvrir l’app et charger les données du compte avant d’ajouter les widgets. Les widgets utilisent la dernière synchronisation de l’app. Les débuts et fins de cours et les changements de jour sont planifiés à partir de ces données. iOS garde la main sur les actualisations. Si un ancien format n’est plus proposé, retirer le widget et choisir un des nouveaux formats.
+
+Ce test vérifie les horaires, le passage à l’heure d’été, les annulations et les liens. Il se lance depuis la racine du dépôt Apple.
+
+```sh
+swiftc Shared/WidgetSnapshot.swift Shared/WidgetDestination.swift Tests/WidgetTimelineTests.swift -o /tmp/lumaris-widget-tests
+/tmp/lumaris-widget-tests
+```

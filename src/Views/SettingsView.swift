@@ -382,24 +382,17 @@ struct SettingsView: View {
                 let ai = J.dict(stats["ai"]) ?? [:]
                 let daily = J.dict(ai["daily"]) ?? [:]
                 let providers = J.dict(ai["providers"]) ?? [:]
-                let aiUsed = J.int(daily, "used")
-                let aiLimit = J.int(daily, "limit") > 0 ? J.int(daily, "limit") : 10000
-
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                    statRing(
-                        fraction: Double(aiUsed) / Double(aiLimit),
-                        pct: Double(aiUsed) / Double(aiLimit) * 100,
-                        center: "sur \(aiLimit)",
-                        title: "Requêtes IA",
-                        legend: "\(aiUsed) / \(aiLimit) neurones",
-                        color: AppTheme.uiAccent
-                    )
-                    // Gemini & Groq — part des tokens IA du jour (pas de quota)
-                    let provTotal = ["workers_ai", "gemini", "groq"].reduce(0.0) { $0 + providerUsed(providers, $1) }
-                    providerRing(providers: providers, key: "gemini", total: provTotal,
-                                 title: "Gemini", color: Color(red: 0.655, green: 0.545, blue: 0.98))
-                    providerRing(providers: providers, key: "groq", total: provTotal,
-                                 title: "Groq", color: Color(red: 0.984, green: 0.573, blue: 0.235))
+                if daily["used"] is NSNumber {
+                    LabeledContent("Tokens enregistrés aujourd’hui", value: String(J.int(daily, "used")))
+                    let total = Double(J.int(daily, "used"))
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))], spacing: 12) {
+                        ForEach(AIPrefsModel.providerOrder, id: \.self) { key in
+                            providerRing(providers: providers, key: key == "workers" ? "workers_ai" : key,
+                                         total: total, title: AIPrefsModel.providerLabels[key] ?? key, color: AppTheme.uiAccent)
+                        }
+                    }
+                } else {
+                    Text("Statistiques indisponibles.").foregroundStyle(.secondary)
                 }
             } else {
                 Text("Statistiques indisponibles.").foregroundStyle(.secondary)

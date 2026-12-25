@@ -3,13 +3,18 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject var auth: AuthManager
 
+    @State private var pending: WidgetDestination?
+
     var body: some View {
         Group {
             if auth.isAuthenticated {
-                WorkspaceTabs()
+                WorkspaceTabs(pending: $pending)
             } else {
                 LoginView()
             }
+        }
+        .onOpenURL { url in
+            if let destination = WidgetDestination(url: url) { pending = destination }
         }
         // Le site est toujours color-scheme: dark — textes clairs garantis
         // sur le dégradé, quel que soit le mode du téléphone.
@@ -22,6 +27,27 @@ struct WorkspaceTabs: View {
     @EnvironmentObject var auth: AuthManager
     @State private var store: WorkspaceStore?
     @State private var tab = 4
+    @Binding var pending: WidgetDestination?
+    @State private var widgetSheet: WidgetDestination?
+    @State private var planningRequest: Date?
+    @State private var tasksRequest: Date?
+
+    private func openWidget(_ destination: WidgetDestination?) {
+        guard let destination else { return }
+        pending = nil
+        widgetSheet = nil
+        switch destination {
+        case .planning, .tomorrow:
+            tab = 2
+            planningRequest = Calendar.current.date(byAdding: .day, value: destination == .tomorrow ? 1 : 0, to: Date())
+        case .tasks:
+            tab = 0
+            tasksRequest = Date()
+        case .subjects: tab = 1
+        case .home: tab = 4
+        default: widgetSheet = destination
+        }
+    }
 
     var body: some View {
         Group {
@@ -30,18 +56,29 @@ struct WorkspaceTabs: View {
                     HomeView(store: store, tab: $tab)
                         .tabItem { Label("Accueil", systemImage: "house") }
                         .tag(4)
-                    TasksView(store: store)
+                    TasksView(store: store, widgetRequest: tasksRequest)
                         .tabItem { Label("Tâches", systemImage: "checklist") }
                         .tag(0)
                     SubjectsView(store: store)
                         .tabItem { Label("Matières", systemImage: "book.closed") }
                         .tag(1)
-                    TimetableView(store: store)
+                    TimetableView(store: store, widgetRequest: planningRequest)
                         .tabItem { Label("Planning", systemImage: "calendar") }
                         .tag(2)
                     HubView(store: store)
                         .tabItem { Label("Autres", systemImage: "square.grid.2x2") }
                         .tag(3)
+                }
+                .onChange(of: pending, initial: true) { _, value in openWidget(value) }
+                .sheet(item: $widgetSheet) { route in
+                    switch route {
+                    case .newTask:
+                        TaskEditorView(store: store, table: "tasks", row: nil) { widgetSheet = nil }
+                    case .assistant:
+                        AIView(store: store)
+                    default:
+                        WidgetDetail(store: store, destination: route)
+                    }
                 }
                 .tint(store.theme.accent)
                 .font(store.theme.font)
@@ -50,11 +87,7 @@ struct WorkspaceTabs: View {
                     // Login ED de fond si la préférence est active et des
                     // identifiants sont enregistrés — throttlé dans le keeper.
                     EDSessionKeeper.shared.maybeLogin(api: store.api)
-                    // Force a fresh widget snapshot on every app launch.
-                    Task { await WidgetSync.refresh(store: store, force: true) }
-                    // Listes de fichiers → dossier Lumaris dans l'app Fichiers
-                    // (throttlé : au plus une fois toutes les 6h).
-                    Task { await LocalSync.maybeSyncFiles(api: store.api) }
+                    Task { await FilesLocation.connect(store.api) }
                     // Keep the BG refresh request alive + schedule next slot.
                     LocalSync.schedule()
                     EDRefresh.schedule()

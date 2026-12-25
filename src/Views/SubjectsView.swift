@@ -837,6 +837,7 @@ struct ChapterDetailView: View {
     @State private var sessionCount = 0
     @State private var pointsTotal = 0
     @State private var attFiles: [String: [String: Any]] = [:] // nodeId -> {name,size,path,source,remote_path}
+    @State private var attachmentError: String?
     @State private var attShareURL: URL? = nil
     @State private var restorableJobId: Int? = nil
     @State private var selectedTask: TaskSheetItem? = nil
@@ -1360,8 +1361,11 @@ struct ChapterDetailView: View {
                 get: { attShareURL.map { AttShareItem(url: $0) } },
                 set: { attShareURL = $0?.url }
             )) { item in
-                ActivityView(activityItems: [item.url])
+                ActivityView(activityItems:[item.url]).onDisappear { try? FileManager.default.removeItem(at:item.url.deletingLastPathComponent()) }
             }
+            .alert("Pièce jointe", isPresented:Binding(get:{ attachmentError != nil },set:{ if !$0 { attachmentError = nil } })) {
+                Button("OK") { attachmentError = nil }
+            } message: { Text(attachmentError ?? "") }
             .sheet(item: $selectedTask) { item in
                 TaskDetailView(store: store, table: item.table, row: item.row) {
                     selectedTask = nil
@@ -1762,11 +1766,8 @@ struct ChapterDetailView: View {
                     var remote = J.str(meta, "remote_path")
                     if remote.isEmpty { remote = id }
                     guard !remote.isEmpty else { return }
-                    let (data, name) = try await store.api.edFileDownload(remote: remote)
-                    let tmp = FileManager.default.temporaryDirectory
-                        .appendingPathComponent(name.isEmpty ? "fichier" : name)
-                    try data.write(to: tmp, options: .atomic)
-                    await MainActor.run { attShareURL = tmp }
+                    let name = J.optStr(meta,"name") ?? remote.split(separator:"\\").last.map(String.init) ?? "Document"
+                    attShareURL = try await store.api.privateFile(remote,name:name,ed:true)
                     return
                 }
                 var path = J.str(meta, "path")
@@ -1777,9 +1778,9 @@ struct ChapterDetailView: View {
                     }
                 }
                 guard !path.isEmpty else { return }
-                let url = try await store.api.fileDownloadURL(path.replacingOccurrences(of: "^files/", with: "", options: .regularExpression))
-                openURL(url)
-            } catch {}
+                let remote = path.replacingOccurrences(of:"^files/",with:"",options:.regularExpression)
+                attShareURL = try await store.api.privateFile(remote,name:(remote as NSString).lastPathComponent,ed:false)
+            } catch { attachmentError = error.localizedDescription }
         }
     }
 

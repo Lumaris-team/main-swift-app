@@ -39,9 +39,19 @@ enum LiveActivityManager {
     /// todayCourses depuis l'App Group — même JSON que les widgets
     /// ({subject, start, end, teacher, room}).
     private static func todayCourses() -> [[String: Any]] {
+        if let snapshot = WidgetSnapshotStore.load(), snapshot.courses != nil {
+            let time = DateFormatter()
+            time.locale = Locale(identifier: "fr_FR")
+            time.dateFormat = "HH:mm"
+            return snapshot.classes(on: Date()).map {
+                ["subject": $0.subject, "room": $0.room, "start": time.string(from: $0.start), "end": time.string(from: $0.end)]
+            }
+        }
         guard let raw = ShortcutJSONStore.load("todayCourses"),
               let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let stamp = obj["generated_at"] as? String,
+              let date = ISO8601DateFormatter().date(from: stamp), Calendar.current.isDateInToday(date),
               let courses = obj["courses"] as? [[String: Any]] else { return [] }
         return courses
     }

@@ -5,6 +5,7 @@ import SwiftUI
 /// swipe to done/trash, detail sheet.
 struct TasksView: View {
     @ObservedObject var store: WorkspaceStore
+    var widgetRequest: Date? = nil
     /// Clé de filtre stable : "today" | "all" | "afterclass" | "trash".
     /// « afterclass » est la vue par défaut, comme le workspace web.
     @State private var filterKey = "afterclass"
@@ -416,6 +417,9 @@ struct TasksView: View {
                 let ok = await EDSessionKeeper.shared.refreshNow(api: store.api)
                 await store.loadAll()
                 if ok { await WidgetSync.refresh(store: store, force: true) }
+            }
+            .onChange(of: widgetRequest, initial: true) { _, request in
+                if request != nil { filterKey = "all"; durFilter = "" }
             }
             .sheet(item: Binding(
                 get: { selected.map { IdentifiedRow(id: "\($0.table)-\(J.int($0.row, "task_id"))", entry: $0) } },
