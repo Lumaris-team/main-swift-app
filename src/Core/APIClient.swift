@@ -86,6 +86,7 @@ final class APIClient {
         guard isCurrentAccount else { throw APIError.notAuthenticated }
         guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if path.hasPrefix("api/ed/"), http.statusCode == 409 { throw APIError.workerError("Reconnecte ÉcoleDirecte dans Lumaris.") }
         if http.statusCode >= 400 {
             throw APIError.http(http.statusCode, J.str(json ?? [:], "error"))
         }
@@ -253,20 +254,24 @@ final class APIClient {
         return (items("files", false), items("folders", true))
     }
 
-    /// GET /api/files/read/<path> — public MEGA download URL.
-    func fileDownloadURL(_ path: String) async throws -> URL {
-        let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
-        let resp = J.dict(try await call("api/files/read/\(encoded)", method: "GET")) ?? [:]
-        guard let urlStr = J.optStr(resp, "url"), let url = URL(string: urlStr) else {
-            throw APIError.workerError(J.optStr(resp, "error") ?? "Fichier introuvable")
-        }
-        return url
-    }
-
     /// POST /api/files/upload (multipart/form-data) — MEGA upload.
     /// Returns the worker payload ({nodeId, name, size, ...}).
     @discardableResult
     func fileUpload(data: Data, filename: String, mimeType: String, relativePath: String) async throws -> [String: Any] {
+        try await upload(data, filename, mimeType, relativePath, ed:false)
+    }
+
+    private func renewedFileToken(_ base:URL, viaWeb:Bool) async throws -> String? {
+        guard isCurrentAccount, auth.workerBase == base else { throw APIError.notAuthenticated }
+        var fresh = viaWeb ? await SessionBridge.shared.forceRenew(workerBase:base) : nil
+        if fresh == nil, isCurrentAccount, await auth.exchange() == .renewed { fresh = auth.jwt }
+        guard isCurrentAccount, auth.workerBase == base else { throw APIError.notAuthenticated }
+        return fresh
+    }
+
+    private func upload(_ data:Data, _ filename:String, _ mimeType:String, _ relativePath:String, ed:Bool) async throws -> [String:Any] {
+        guard data.count < 64*1024*1024-4096 else { throw APIError.workerError("Fichier trop volumineux (64 Mo maximum).") }
+        let filename = filename.replacingOccurrences(of:"\"",with:"%22").replacingOccurrences(of:"\r",with:"").replacingOccurrences(of:"\n",with:"")
         guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
         let viaWeb = SessionBridge.shared.webView != nil
         guard let token = viaWeb
@@ -279,13 +284,13 @@ final class APIClient {
         func field(_ name: String, _ value: String) {
             body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".data(using: .utf8)!)
         }
-        field("relativePath", relativePath)
+        field(ed ? "parent" : "relativePath", relativePath)
         body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
         body.append(data)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
 
         func makeReq(_ tok: String) -> URLRequest {
-            var req = URLRequest(url: base.appendingPathComponent("api/files/upload"))
+            var req = URLRequest(url: base.appendingPathComponent(ed ? "api/ed/files/upload" : "api/files/upload"))
             req.httpMethod = "POST"
             req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
             req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -297,8 +302,7 @@ final class APIClient {
 
         var (respData, response) = try await URLSession.shared.data(for: makeReq(token))
         if let http = response as? HTTPURLResponse, http.statusCode == 401 {
-            let outcome = await auth.exchange()
-            let fresh = outcome == .renewed ? auth.jwt : nil
+            let fresh = try await renewedFileToken(base, viaWeb: viaWeb)
             if let fresh {
                 (respData, response) = try await URLSession.shared.data(for: makeReq(fresh))
             }
@@ -309,7 +313,12 @@ final class APIClient {
         if http.statusCode >= 400 {
             throw APIError.http(http.statusCode, J.str(json ?? [:], "error"))
         }
-        return J.dict(json?["resp"]) ?? json ?? [:]
+        guard let result = J.dict(json?["resp"]), result["error"] == nil, !J.bool(result,"qcm_required"),
+              !J.bool(result,"ed_session_cold"), result["success"] as? Bool != false else {
+            throw APIError.workerError("Envoi refusé. Vérifie la connexion au stockage.")
+        }
+        FilesLocation.refresh()
+        return result
     }
 
     /// POST /api/storage/files/lookup {ids} → file metadata rows.
@@ -321,7 +330,8 @@ final class APIClient {
     /// — registers an ED cloud/workspace node so it behaves like a MEGA file
     /// in lookup/download flows (id = ED UNC path).
     func storageFilesRegister(_ file: [String: Any]) async throws {
-        _ = try await call("api/storage/files/register", body: ["file": file])
+        let result = J.dict(try await call("api/storage/files/register",body:["file":file]))
+        guard J.int(result ?? [:],"registered") == 1 else { throw APIError.badResponse }
     }
 
     /// POST /api/storage/files/list {search, limit} → registered file rows
@@ -363,7 +373,10 @@ final class APIClient {
 
     /// GET /api/ed/files/workspaces → [{id, titre, cloud, estMembre, …}]
     func edWorkspaces() async throws -> [[String: Any]] {
-        J.array(J.dict(try await call("api/ed/files/workspaces", method: "GET"))?["workspaces"])
+        guard let rows = J.dict(try await call("api/ed/files/workspaces", method:"GET"))?["workspaces"] as? [[String:Any]] else {
+            throw APIError.workerError("Reconnecte ÉcoleDirecte dans Lumaris.")
+        }
+        return rows
     }
 
     /// GET /api/ed/files/list/<scope>[/<idfolder>] — scope "E" (student cloud,
@@ -371,9 +384,10 @@ final class APIClient {
     func edFilesList(scope: String, idfolder: String = "") async throws -> EDDir {
         var sub = "api/ed/files/list/\(scope)"
         if !idfolder.isEmpty {
-            sub += "/" + (idfolder.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? idfolder)
+            sub += "/" + DriveAccess.segment(idfolder)
         }
         let resp = J.dict(try await call(sub, method: "GET")) ?? [:]
+        guard resp["files"] is [Any], resp["folders"] is [Any] else { throw APIError.workerError("Reconnecte ÉcoleDirecte dans Lumaris.") }
         func items(_ key: String, _ folder: Bool) -> [EDFileItem] {
             J.array(resp[key]).map {
                 EDFileItem(id: J.str($0, "id"), name: J.str($0, "name"),
@@ -403,69 +417,46 @@ final class APIClient {
     /// `parent` = UNC destination folder ("" = cloud root). Returns the node.
     @discardableResult
     func edFileUpload(data: Data, filename: String, mimeType: String, parent: String) async throws -> [String: Any] {
-        guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
-        let viaWeb = SessionBridge.shared.webView != nil
-        guard let token = viaWeb
-                ? await SessionBridge.shared.token(workerBase: base)
-                : auth.jwt else {
-            throw APIError.notAuthenticated
-        }
-        let boundary = "LumarisBoundary\(UUID().uuidString)"
-        var body = Data()
-        func field(_ name: String, _ value: String) {
-            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".data(using: .utf8)!)
-        }
-        field("parent", parent)
-        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
-        body.append(data)
-        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-
-        var req = URLRequest(url: base.appendingPathComponent("api/ed/files/upload"))
-        req.httpMethod = "POST"
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.httpBody = body
-        req.timeoutInterval = 300
-        let (respData, response) = try await URLSession.shared.data(for: req)
-        guard isCurrentAccount else { throw APIError.notAuthenticated }
-        guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
-        let json = (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any]
-        if http.statusCode >= 400 {
-            throw APIError.http(http.statusCode, J.str(json ?? [:], "error"))
-        }
-        return J.dict(json?["resp"]) ?? json ?? [:]
+        try await upload(data, filename, mimeType, parent, ed:true)
     }
 
-    /// GET /api/ed/files/download/<unc> — authenticated binary stream.
-    /// Returns (data, suggested filename). Caller writes it to a temp file.
-    func edFileDownload(remote: String) async throws -> (data: Data, name: String) {
+    func privateFile(_ path:String, name:String, ed:Bool) async throws -> URL {
         guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
         let viaWeb = SessionBridge.shared.webView != nil
-        guard let token = viaWeb
-                ? await SessionBridge.shared.token(workerBase: base)
-                : auth.jwt else {
-            throw APIError.notAuthenticated
-        }
-        let encoded = remote.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? remote
-        guard let url = URL(string: "api/ed/files/download/\(encoded)", relativeTo: base) else { throw APIError.badResponse }
-        var req = URLRequest(url: url)
-        req.httpMethod = "GET"
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        guard let token = viaWeb ? await SessionBridge.shared.token(workerBase:base) : auth.jwt else { throw APIError.notAuthenticated }
+        let route = (ed ? "api/ed/files/download/" : "api/files/content/") + DriveAccess.segment(path)
+        var req = try makeRequest(base:base,path:route,method:"GET",body:nil,token:token,extraHeaders:[:])
         req.timeoutInterval = 300
-        let (data, response) = try await URLSession.shared.data(for: req)
-        guard isCurrentAccount else { throw APIError.notAuthenticated }
-        guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
-        if http.statusCode >= 400 {
-            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            throw APIError.http(http.statusCode, J.optStr(json ?? [:], "error") ?? "Téléchargement impossible")
+        req.setValue("application/octet-stream",forHTTPHeaderField:"Accept")
+        var (tmp,response) = try await URLSession.shared.download(for:req)
+        defer { try? FileManager.default.removeItem(at:tmp) }
+        if (response as? HTTPURLResponse)?.statusCode == 401, let fresh = try await renewedFileToken(base,viaWeb:viaWeb) {
+            try? FileManager.default.removeItem(at:tmp)
+            req.setValue("Bearer "+fresh,forHTTPHeaderField:"Authorization")
+            (tmp,response) = try await URLSession.shared.download(for:req)
         }
-        let name = remote.split(separator: "\\").last.map(String.init) ?? "fichier"
-        return (data, name)
+        guard isCurrentAccount, auth.workerBase == base else { throw APIError.notAuthenticated }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.value(forHTTPHeaderField:"Content-Disposition")?.lowercased().hasPrefix("attachment") == true else {
+            throw APIError.workerError(ed ? "Téléchargement impossible. Vérifie la connexion ÉcoleDirecte." : "Fichier MEGA indisponible.")
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        let safe = name.components(separatedBy:CharacterSet.controlCharacters.union(CharacterSet(charactersIn:"/:\\"))).joined(separator:"-")
+        let file = dir.appendingPathComponent(["",".",".."].contains(safe) ? "Document" : safe)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        try FileManager.default.moveItem(at:tmp,to:file)
+        return file
     }
 
     // MARK: - AI (via /api/ai/*)
+
+    func aiQuota(provider: String, model: String) async throws -> String {
+        var params = URLComponents()
+        params.queryItems = [URLQueryItem(name: "provider", value: provider), URLQueryItem(name: "model", value: model)]
+        let query = (params.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        let raw = try await call("api/ai/quota?" + query, method: "GET")
+        return J.optStr(J.dict(raw) ?? [:], "quotaSummary") ?? "Quotas indisponibles"
+    }
 
     /// GET /api/ai/categories → {availableModels, categorizedModels}
     func aiCategories() async throws -> [String: Any] {

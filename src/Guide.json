@@ -130,7 +130,7 @@
       ],
       [
         "Préférences IA",
-        "Ordonnez les modèles selon l’usage, de la préparation du cours à la correction. Configurez les fournisseurs disponibles, dont Gemini et Groq."
+        "Choisissez parmi les modèles proposés par Gemini, Groq, Workers AI, OpenRouter, OpenAI (GPT) et Anthropic (Claude). Consultez les limites communiquées par chaque fournisseur et choisissez l’ordre des modèles pour les cours, les révisions, les exercices et l’assistant."
       ],
       [
         "Suivi de consommation",

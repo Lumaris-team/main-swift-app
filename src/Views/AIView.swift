@@ -8,6 +8,8 @@ struct AIView: View {
     @State private var categories: [String: Any] = [:]
     @State private var category = "basic"
     @State private var model = ""
+    @State private var provider = ""
+    @State private var quota = ""
     @State private var messages: [(role: String, text: String)] = []
     @State private var input = ""
     @State private var sending = false
@@ -83,7 +85,7 @@ struct AIView: View {
     }
 
     private var canSend: Bool {
-        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending
+        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending && effectiveModel() != nil
     }
 
     private var modelPicker: some View {
@@ -93,33 +95,56 @@ struct AIView: View {
             }
             .pickerStyle(.menu)
 
-            if let models = modelsForCategory, !models.isEmpty {
-                Picker("Modèle", selection: Binding(
-                    get: { effectiveModel() ?? "" },
-                    set: { model = $0 }
+            if let selected = selectedModel {
+                let brands = models.reduce(into: [String]()) { list, item in
+                    if !list.contains(item.brand) { list.append(item.brand) }
+                }
+                Picker("Fournisseur", selection: Binding(
+                    get: { selected.brand }, set: { provider = $0; model = "" }
                 )) {
-                    ForEach(models, id: \.id) { m in Text(m.name).tag(m.id) }
+                    ForEach(brands, id: \.self) { Text($0).tag($0) }
                 }
                 .pickerStyle(.menu)
-                .frame(maxWidth: .infinity)
+                Picker("Modèle", selection: Binding(get: { selected.id }, set: { model = $0 })) {
+                    ForEach(models.filter { $0.brand == selected.brand }) { item in
+                        Text(item.name).tag(item.id)
+                    }
+                }
+                .pickerStyle(.menu)
+                if !selected.limits.isEmpty { Text(selected.limits).font(.caption.bold()) }
+                Text(quota).font(.caption).foregroundStyle(.secondary)
+                    .task(id: selected.id + String(sending)) {
+                        guard !sending else { return }
+                        quota = "Lecture des quotas…"
+                        let result = try? await store.api.aiQuota(provider: selected.provider, model: selected.nativeId)
+                        if !Task.isCancelled { quota = result ?? "Quotas indisponibles" }
+                    }
             }
         }
     }
 
-    // MARK: - Data
+    private struct ChatModel: Identifiable {
+        let id, name, brand, provider, nativeId, limits: String
+    }
 
     private var categoryNames: [String] {
         let cats = J.dict(categories["categorizedModels"]) ?? [:]
         return cats.keys.filter { !J.array(cats[$0]).isEmpty }.sorted()
     }
 
-    private var modelsForCategory: [(name: String, id: String)]? {
-        let arr = J.array(J.dict(categories["categorizedModels"])?[category])
-        let list = arr.compactMap { row -> (String, String)? in
-            let name = J.str(row, "name"); let id = J.str(row, "id")
-            return name.isEmpty ? nil : (name, id.isEmpty ? name : id)
+    private var models: [ChatModel] {
+        J.array(J.dict(categories["categorizedModels"])?[category]).compactMap { row in
+            let id = J.str(row, "id")
+            guard !id.isEmpty else { return nil }
+            return ChatModel(id: id, name: J.str(row, "name"), brand: J.str(row, "brand"),
+                             provider: J.optStr(row, "provider") ?? "workers",
+                             nativeId: J.optStr(row, "nativeId") ?? id, limits: J.str(row, "limitSummary"))
         }
-        return list.isEmpty ? nil : list
+    }
+
+    private var selectedModel: ChatModel? {
+        let items = models
+        return items.first { $0.id == model } ?? items.first { $0.brand == provider } ?? items.first
     }
 
     private func label(for category: String) -> String {
@@ -127,10 +152,7 @@ struct AIView: View {
          "reasonning": "Raisonnement", "search_web": "Recherche web", "pictures": "Images", "basic": "Standard"][category] ?? category
     }
 
-    private func effectiveModel() -> String? {
-        if modelsForCategory?.contains(where: { $0.id == model }) == true { return model }
-        return modelsForCategory?.first?.id
-    }
+    private func effectiveModel() -> String? { selectedModel?.id }
 
     private func loadCategories() async {
         categories = (try? await store.api.aiCategories()) ?? [:]
@@ -139,7 +161,7 @@ struct AIView: View {
 
     private func send() async {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !sending else { return }
+        guard !text.isEmpty, !sending, effectiveModel() != nil else { return }
         input = ""
         sending = true
         error = nil

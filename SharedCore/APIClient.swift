@@ -194,6 +194,14 @@ final class APIClient {
 
     // MARK: - AI (via /api/ai/*)
 
+    func aiQuota(provider: String, model: String) async throws -> String {
+        var params = URLComponents()
+        params.queryItems = [URLQueryItem(name: "provider", value: provider), URLQueryItem(name: "model", value: model)]
+        let query = (params.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        let raw = try await call("api/ai/quota?" + query, method: "GET")
+        return J.optStr(J.dict(raw) ?? [:], "quotaSummary") ?? "Quotas indisponibles"
+    }
+
     /// GET /api/ai/categories → {availableModels, categorizedModels}
     func aiCategories() async throws -> [String: Any] {
         J.dict(try await call("api/ai/categories", method: "GET")) ?? [:]

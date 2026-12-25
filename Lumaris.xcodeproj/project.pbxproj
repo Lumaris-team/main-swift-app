@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		AA00000000000000000029 /* LumarisWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA00000000000000000018 /* LumarisWidgets.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		AA00000000000000000035 /* LumarisDeviceActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA00000000000000000034 /* LumarisDeviceActivity.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		AA00000000000000000055 /* LumarisFiles.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA00000000000000000054 /* LumarisFiles.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -26,6 +27,13 @@
 			remoteGlobalIDString = AA00000000000000000036;
 			remoteInfo = LumarisDeviceActivity;
 		};
+		AA0000000000000000005A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA00000000000000000012 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA00000000000000000056;
+			remoteInfo = LumarisFiles;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -37,6 +45,7 @@
 			files = (
 				AA00000000000000000029 /* LumarisWidgets.appex in Embed Foundation Extensions */,
 				AA00000000000000000035 /* LumarisDeviceActivity.appex in Embed Foundation Extensions */,
+				AA00000000000000000055 /* LumarisFiles.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -47,6 +56,7 @@
 		AA00000000000000000003 /* Lumaris.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Lumaris.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA00000000000000000018 /* LumarisWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LumarisWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA00000000000000000034 /* LumarisDeviceActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LumarisDeviceActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA00000000000000000054 /* LumarisFiles.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LumarisFiles.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -57,9 +67,11 @@
 			);
 			target = AA00000000000000000021 /* LumarisWidgets */;
 		};
-		AA00000000000000000090 /* DeviceActivity Info */ = {
+		AA00000000000000000090 /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = ("LumarisDeviceActivity-Info.plist", );
+			membershipExceptions = (
+				"LumarisDeviceActivity-Info.plist",
+			);
 			target = AA00000000000000000036 /* LumarisDeviceActivity */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -68,7 +80,9 @@
 		AA00000000000000000004 /* src */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = src; sourceTree = "<group>"; };
 		AA00000000000000000019 /* widgets */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = widgets; sourceTree = "<group>"; };
 		AA00000000000000000020 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (AA00000000000000000032 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = Shared; sourceTree = "<group>"; };
-		AA00000000000000000033 /* deviceactivity */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (AA00000000000000000090 /* DeviceActivity Info */, ); explicitFileTypes = {}; explicitFolders = (); path = deviceactivity; sourceTree = "<group>"; };
+		AA00000000000000000033 /* deviceactivity */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (AA00000000000000000090 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = deviceactivity; sourceTree = "<group>"; };
+		AA00000000000000000053 /* FileProvider */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = FileProvider; sourceTree = "<group>"; };
+		AA00000000000000000060 /* FileShared */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = FileShared; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -93,6 +107,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA00000000000000000058 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -103,6 +124,8 @@
 				AA00000000000000000019 /* widgets */,
 				AA00000000000000000020 /* Shared */,
 				AA00000000000000000033 /* deviceactivity */,
+				AA00000000000000000053 /* FileProvider */,
+				AA00000000000000000060 /* FileShared */,
 				AA00000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -113,6 +136,7 @@
 				AA00000000000000000003 /* Lumaris.app */,
 				AA00000000000000000018 /* LumarisWidgets.appex */,
 				AA00000000000000000034 /* LumarisDeviceActivity.appex */,
+				AA00000000000000000054 /* LumarisFiles.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -134,10 +158,12 @@
 			dependencies = (
 				AA00000000000000000031 /* PBXTargetDependency */,
 				AA0000000000000000003B /* PBXTargetDependency */,
+				AA0000000000000000005B /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				AA00000000000000000004 /* src */,
 				AA00000000000000000020 /* Shared */,
+				AA00000000000000000060 /* FileShared */,
 			);
 			name = Lumaris;
 			packageProductDependencies = (
@@ -191,6 +217,29 @@
 			productReference = AA00000000000000000034 /* LumarisDeviceActivity.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		AA00000000000000000056 /* LumarisFiles */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000005E /* Build configuration list for PBXNativeTarget "LumarisFiles" */;
+			buildPhases = (
+				AA00000000000000000057 /* Sources */,
+				AA00000000000000000058 /* Frameworks */,
+				AA00000000000000000059 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				AA00000000000000000053 /* FileProvider */,
+				AA00000000000000000060 /* FileShared */,
+			);
+			name = LumarisFiles;
+			packageProductDependencies = (
+			);
+			productName = LumarisFiles;
+			productReference = AA00000000000000000054 /* LumarisFiles.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -229,6 +278,7 @@
 				AA00000000000000000008 /* Lumaris */,
 				AA00000000000000000021 /* LumarisWidgets */,
 				AA00000000000000000036 /* LumarisDeviceActivity */,
+				AA00000000000000000056 /* LumarisFiles */,
 			);
 		};
 /* End PBXProject section */
@@ -249,6 +299,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AA00000000000000000039 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA00000000000000000059 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -279,6 +336,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA00000000000000000057 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -291,6 +355,11 @@
 			isa = PBXTargetDependency;
 			target = AA00000000000000000036 /* LumarisDeviceActivity */;
 			targetProxy = AA0000000000000000003A /* PBXContainerItemProxy */;
+		};
+		AA0000000000000000005B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA00000000000000000056 /* LumarisFiles */;
+			targetProxy = AA0000000000000000005A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -586,6 +655,58 @@
 			};
 			name = Release;
 		};
+		AA0000000000000000005C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = FileProvider/LumarisFiles.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = NM3KC7FRAU;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "LumarisFiles-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.danielersen.lumaris.files;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AA0000000000000000005D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = FileProvider/LumarisFiles.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = NM3KC7FRAU;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "LumarisFiles-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.danielersen.lumaris.files;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -621,6 +742,15 @@
 			buildConfigurations = (
 				AA0000000000000000003C /* Debug */,
 				AA0000000000000000003D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0000000000000000005E /* Build configuration list for PBXNativeTarget "LumarisFiles" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000005C /* Debug */,
+				AA0000000000000000005D /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

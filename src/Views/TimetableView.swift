@@ -5,6 +5,7 @@ import SwiftUI
 /// When ED demands the 2FA questionnaire, a sheet relays it to the user.
 struct TimetableView: View {
     @ObservedObject var store: WorkspaceStore
+    var widgetRequest: Date? = nil
 
     @State private var data: [String: Any]?
     @State private var loading = false
@@ -270,6 +271,13 @@ struct TimetableView: View {
             .refreshable { await refreshAll() }
             .aiLoading(edRefreshing, title: "ÉcoleDirecte",
                        status: "Connexion et récupération des données…")
+            .onChange(of: widgetRequest, initial: true) { _, date in
+                guard let date else { return }
+                let calendar = Calendar.current
+                let today = (calendar.component(.weekday, from: Date()) + 5) % 7
+                dayIndex = (calendar.component(.weekday, from: date) + 5) % 7
+                week = dayIndex < today ? 1 : 0
+            }
             .task { if data == nil { await load() }; await loadItems() }
             // Login ED silencieux réussi (keeper ou ailleurs) → recharger :
             // la session worker est chaude, les miroirs D1 ont été remplis.
@@ -380,8 +388,9 @@ struct TimetableView: View {
             if let tt = J.dict(resp["timetable"]), tt["json"] != nil || tt["ok"] as? Bool == false {
                 throw APIClient.APIError.workerError(J.str(resp, "error"))
             }
+            guard resp["semaineA"] != nil, resp["semaineB"] != nil else { throw APIClient.APIError.badResponse }
             data = resp
-            staleAt = nil
+            staleAt = J.bool(resp,"_mirror") ? Self.fmtDate(J.str(resp,"timetable_at")) : nil
             // Sonde ED en échec sans snapshot : grille vide, mais à signaler.
             if J.bool(resp, "ed_unreachable") { error = J.str(resp, "error") }
             updateAdjacentState()
@@ -420,16 +429,27 @@ struct TimetableView: View {
 
         let direct = J.dict(cached["timetable"]) ?? [:]
         if direct["semaineA"] != nil, direct["semaineB"] != nil {
-            return (direct, stale ?? "")
+            guard let date = J.date(direct,"weekStart") ?? J.date(["at":at],"at") else { return nil }
+            var calendar = Calendar(identifier:.iso8601)
+            calendar.timeZone = TimeZone(identifier:"Europe/Paris") ?? .current
+            guard let start = calendar.dateInterval(of:.weekOfYear,for:date)?.start,
+                  let current = calendar.dateInterval(of:.weekOfYear,for:Date())?.start else { return nil }
+            switch calendar.dateComponents([.day],from:start,to:current).day {
+            case 0: return (direct, stale ?? "")
+            case 7: return (["semaineA":direct["semaineB"] ?? [:], "semaineB":[String:Any]()],stale ?? "")
+            default: return nil
+            }
         }
 
         // Raw course array candidates, in priority order.
         var courses: [[String: Any]] = []
         if let raw = direct["raw"] as? [Any], !raw.isEmpty { courses = raw.compactMap { $0 as? [String: Any] } }
         if courses.isEmpty, let arr = direct["data"] as? [Any], !arr.isEmpty { courses = arr.compactMap { $0 as? [String: Any] } }
-        if courses.isEmpty, let payload = J.dict(J.dict(cached["payloads"]) ?? [:]["timetable"]) {
-            if let arr = payload["data"] as? [Any], !arr.isEmpty { courses = arr.compactMap { $0 as? [String: Any] } }
-            else if let arr = J.dict(payload["json"])?["data"] as? [Any] { courses = arr.compactMap { $0 as? [String: Any] } }
+        if courses.isEmpty { courses = J.array(J.dict(direct["data"])?["cours"]) }
+        if courses.isEmpty, let payload = J.dict(J.dict(cached["payloads"])?["timetable"]) {
+            let data = payload["data"] ?? J.dict(payload["json"])?["data"]
+            if let arr = data as? [Any], !arr.isEmpty { courses = arr.compactMap { $0 as? [String: Any] } }
+            else { courses = J.array(J.dict(data)?["cours"]) }
         }
         guard !courses.isEmpty else { return nil }
 
@@ -444,14 +464,22 @@ struct TimetableView: View {
         let monday = cal.date(byAdding: .day, value: -(weekday == 1 ? 6 : weekday - 2), to: cal.startOfDay(for: now))!
         let nextMonday = cal.date(byAdding: .day, value: 7, to: monday)!
 
-        for c in courses {
+        let end = cal.date(byAdding:.day,value:14,to:monday)!
+        let clock = DateFormatter()
+        clock.dateFormat = "HH:mm"
+        for var c in courses {
             let startStr = J.str(c, "horaireDebut").isEmpty ? J.str(c, "start") : J.str(c, "horaireDebut")
             guard !startStr.isEmpty else { continue }
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let d = iso.date(from: startStr) ?? ISO8601DateFormatter().date(from: startStr)
-                ?? { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"; return f.date(from: startStr) }()
-            guard let date = d else { continue }
+            guard let date = J.date(c,"date") ?? J.date(c,"start") ?? J.date(c,"horaireDebut"), date < end else { continue }
+            for (key,alias) in [("horaireDebut","start"),("horaireFin","end")] {
+                let value = J.optStr(c,key) ?? J.str(c,alias)
+                if let absolute = ISO8601DateFormatter().date(from:value) {
+                    c[key] = clock.string(from:absolute)
+                } else {
+                    let time = value.split(whereSeparator:{ $0 == "T" || $0 == " " }).last ?? ""
+                    c[key] = time.split(separator:":").prefix(2).joined(separator:":")
+                }
+            }
             // weekday: 1=dimanche…7=samedi → map to day name
             let wd = cal.component(.weekday, from: date)
             guard let dayName = [1: "dimanche", 2: "lundi", 3: "mardi", 4: "mercredi", 5: "jeudi", 6: "vendredi", 7: "samedi"][wd] else { continue }

@@ -31,6 +31,8 @@ struct FileLinkPickerSheet: View {
     @State private var edWorkspaces: [[String: Any]] = []
     @State private var edTrail: [Crumb] = [Crumb(label: "Cloud", scope: "E", idfolder: "")]
     @State private var edWsBrowse = false
+    @State private var revision = 0
+    @State private var linking = false
     @State private var loading = false
     @State private var error: String?
 
@@ -60,7 +62,8 @@ struct FileLinkPickerSheet: View {
                 if tab == .storage {
                     storageSearch
                 }
-                content
+                if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+                content.disabled(linking)
             }
             .background(store.theme.backgroundView())
             .navigationTitle("Lier un fichier")
@@ -295,30 +298,42 @@ struct FileLinkPickerSheet: View {
     }
 
     private func loadStorage() async {
+        revision += 1
+        let request = revision
         loading = true
         error = nil
-        defer { loading = false }
+        defer { if revision == request { loading = false } }
         do {
-            storageRows = try await store.api.storageFilesList(search: search, limit: 200)
+            let rows = try await store.api.storageFilesList(search:search,limit:200)
+            guard request == revision, tab == .storage else { return }
+            storageRows = rows
         } catch {
+            guard request == revision, !APIClient.isCancellation(error) else { return }
             self.error = error.localizedDescription
         }
     }
 
     private func loadEd() async {
+        edWorkspaces = []; edFiles = []; edFolders = []
+        revision += 1
+        let request = revision
         loading = true
         error = nil
-        defer { loading = false }
+        defer { if revision == request { loading = false } }
         do {
             if tab == .edWorkspaces && !edWsBrowse {
-                edWorkspaces = try await store.api.edWorkspaces()
+                let spaces = try await store.api.edWorkspaces()
+                guard request == revision else { return }
+                edWorkspaces = spaces
                 edFolders = []; edFiles = []
                 return
             }
             let dir = try await store.api.edFilesList(scope: edScope, idfolder: edIdfolder)
+            guard request == revision else { return }
             edFolders = dir.folders
             edFiles = dir.files
         } catch {
+            guard request == revision, !APIClient.isCancellation(error) else { return }
             self.error = error.localizedDescription
             edFolders = []; edFiles = []
         }
@@ -336,10 +351,18 @@ struct FileLinkPickerSheet: View {
     private func pickEd(_ f: APIClient.EDFileItem) async {
         let unc = f.id
         let path = unc.replacingOccurrences(of: "\\", with: "/")
-        try? await store.api.storageFilesRegister([
-            "id": unc, "path": path, "name": f.name,
-            "size": f.size, "source": "ed", "remote_path": unc,
-        ])
+        guard !linking else { return }
+        linking = true
+        defer { linking = false }
+        do {
+            try await store.api.storageFilesRegister([
+                "id": unc, "path": path, "name": f.name,
+                "size": f.size, "source": "ed", "remote_path": unc,
+            ])
+        } catch {
+            self.error = "Impossible de lier ce fichier. Réessaie dans un instant."
+            return
+        }
         pick(FileLinkItem(id: unc, name: f.name, size: f.size, source: "ed"))
     }
 }

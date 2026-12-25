@@ -14,6 +14,7 @@ struct AIModelOption: Decodable, Identifiable, Hashable {
     let id: String
     let label: String?
     let cost: String?
+    let limitSummary: String?
 
     /// Libellé affiché : « Nom · coût ».
     var title: String {
@@ -84,8 +85,10 @@ final class AIPrefsModel {
                        hint: "Questions/réponses, assistant de chapitre"),
     ]
 
-    static let providerOrder = ["gemini", "groq", "workers"]
-    private static let providerLabels = ["gemini": "Gemini", "groq": "Groq", "workers": "Workers AI"]
+    static let defaultOrder = ["gemini", "groq", "workers"]
+    static let providerOrder = defaultOrder + ["openrouter", "openai", "anthropic"]
+    static let providerLabels = ["gemini": "Gemini", "groq": "Groq", "workers": "Workers AI",
+                                 "openrouter": "OpenRouter", "openai": "OpenAI · GPT", "anthropic": "Anthropic · Claude"]
 
     private let api: APIClient
 
@@ -136,13 +139,12 @@ final class AIPrefsModel {
     }
 
     func plan(for key: String) -> [AIPlanEntry] {
-        plans[key] ?? defaultPlan()
+        plans[key] ?? []
     }
 
-    /// Défaut tant qu'aucun plan n'est enregistré : premier modèle du
-    /// catalogue live de chaque provider disponible pour ce compte.
+    /// Les nouveaux fournisseurs nécessitent un ajout explicite.
     private func defaultPlan() -> [AIPlanEntry] {
-        Self.providerOrder.compactMap { p in
+        Self.defaultOrder.compactMap { p in
             guard let first = catalogs[p]?.first else { return nil }
             return AIPlanEntry(provider: p, model: first.id, useSearch: p == "gemini")
         }
@@ -203,6 +205,10 @@ final class AIPrefsModel {
                 if let entries = Self.decodePlan(value), !entries.isEmpty {
                     plans[ctx.key] = entries
                     savedKeys.insert(ctx.key)
+                } else {
+                    // Conserver les UUID entre le rendu du sélecteur et sa première édition.
+                    plans[ctx.key] = defaultPlan()
+                    savedKeys.remove(ctx.key)
                 }
             }
         } catch {
@@ -221,7 +227,7 @@ final class AIPrefsModel {
                     return (p, models)
                 }
             }
-            for await (provider, models) in group where !models.isEmpty {
+            for await (provider, models) in group {
                 catalogs[provider] = models
             }
         }
@@ -259,7 +265,7 @@ final class AIPrefsModel {
         notice = nil
         do {
             try await api.workspacePrefDelete(setting: "ai.\(key)")
-            plans[key] = nil
+            plans[key] = defaultPlan()
             savedKeys.remove(key)
             notice = "Réinitialisé aux défauts"
         } catch {
@@ -415,6 +421,9 @@ struct AIPrefsSheet: View {
             .buttonStyle(.borderless)
 
             modelPicker(entry)
+            if let option = model.models(for: entry.provider).first(where: { $0.id == entry.model }) {
+                AIQuotaLabel(api: store.api, provider: entry.provider, option: option)
+            }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 8) {
                 Toggle("AI Search", systemImage: "globe", isOn: flag(entry, \.useSearch))
@@ -671,6 +680,27 @@ struct ExamTemplateSheet: View {
             await load()
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+}
+
+struct AIQuotaLabel: View {
+    let api: APIClient
+    let provider: String
+    let option: AIModelOption
+    @State private var summary = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let limits = option.limitSummary, !limits.isEmpty { Text(limits).bold() }
+            Text(summary)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .task(id: provider + ":" + option.id) {
+            summary = "Lecture des quotas…"
+            let result = try? await api.aiQuota(provider: provider, model: option.id)
+            if !Task.isCancelled { summary = result ?? "Quotas indisponibles" }
         }
     }
 }

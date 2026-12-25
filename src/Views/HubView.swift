@@ -5,6 +5,7 @@ import SwiftUI
 struct HubView: View {
     @ObservedObject var store: WorkspaceStore
 
+    @State private var school: WidgetDestination?
     @State private var guide = false
     private let sections: [(String, String, String)] = [
         ("sparkles", "Assistant IA", "ai"),
@@ -17,6 +18,14 @@ struct HubView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
+                VStack(alignment:.leading,spacing:12) {
+                    Text("ÉcoleDirecte").font(.headline)
+                    HStack {
+                        Button { school = .grades } label: { Label("Notes",systemImage:"chart.bar.fill").frame(maxWidth:.infinity) }
+                        Divider().frame(height:30)
+                        Button { school = .homework } label: { Label("Devoirs",systemImage:"book.closed.fill").frame(maxWidth:.infinity) }
+                    }.padding().liquidGlass().tint(store.theme.accent)
+                }.padding([.top,.horizontal])
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 146))], spacing: 14) {
                     ForEach(sections, id: \.2) { icon, title, key in
                         NavigationLink {
@@ -48,6 +57,10 @@ struct HubView: View {
                     .padding()
             }
             .navigationTitle("Autres espaces")
+            .sheet(item:$school) { page in
+                WidgetDetail(store:store,destination:page)
+                    .task { await WidgetSync.refresh(store:store,force:true) }
+            }
             .sheet(isPresented: $guide) { DiscoveryView() }
             .softTopScrollEdge()
             .background { store.theme.backgroundView() }

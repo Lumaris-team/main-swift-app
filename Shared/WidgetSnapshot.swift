@@ -37,6 +37,97 @@ struct WidgetSnapshot: Codable {
     var lastGradeDate: String = ""
     var average: Double?
     var averageLabel: String = ""
+    // Optional for compatibility with the first snapshot format and the
+    // other platforms. Nil means "not loaded", [] means a verified empty list.
+    struct Deadline: Codable, Equatable {
+        var title: String
+        var subject: String
+        var date: Date?
+    }
+    struct Mark: Codable, Equatable {
+        var subject: String
+        var title: String
+        var value: String
+        var date: String
+    }
+    struct Course: Codable, Equatable {
+        var subject: String
+        var room: String
+        var start: Date
+        var end: Date
+        var cancelled = false
+    }
+    var tasks: [Deadline]?
+    var homework: [Deadline]?
+    var exams: [Deadline]?
+    var courses: [Course]?
+    var scheduleUntil: Date?
+    var marks: [Mark]?
+    var newMarks: [Mark]?
+    var newMarksDate: Date?
+    var averages: [String: Double]?
+    var cardsUpdated: Date?
+    var scheduleUpdated: Date?
+    var gradesUpdated: Date?
+    var homeworkUpdated: Date?
+
+    func classes(on day: Date, calendar: Calendar = .current) -> [Course] {
+        (courses ?? []).filter { !$0.cancelled && calendar.isDate($0.start, inSameDayAs: day) }
+    }
+
+    func upcoming(at date: Date) -> Course? {
+        courses?.first { !$0.cancelled && $0.end > date }
+    }
+
+    func deadlines(_ items: [Deadline]?, on day: Date, calendar: Calendar = .current) -> [Deadline] {
+        (items ?? []).filter { item in
+            guard let date = item.date else { return false }
+            return calendar.isDate(date, inSameDayAs: day)
+        }
+    }
+
+    func nextExam(at date: Date, calendar: Calendar = .current) -> Deadline? {
+        let start = calendar.startOfDay(for: date)
+        return exams?.first { ($0.date ?? .distantPast) >= start }
+    }
+
+    func entryDates(from now: Date, calendar: Calendar = .current) -> [Date] {
+        let midnight = calendar.startOfDay(for: now)
+        let days = (1...3).compactMap { calendar.date(byAdding: .day, value: $0, to: midnight) }
+        let limit = days.last ?? now
+        let edges = (courses ?? []).flatMap { [$0.start, $0.end] }.filter { $0 > now && $0 < limit }
+        return Set([now] + days + edges).sorted()
+    }
+
+    // ED supplies both civil times and full date-times. Keep explicit
+    // dates so cached lessons never drift into a different school week.
+    static func lessonTime(_ raw: String, on day: Date, calendar: Calendar = .current) -> Date? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.contains("T") {
+            if let instant = try? Date.ISO8601FormatStyle(includingFractionalSeconds: text.contains(".")).parse(text) {
+                return instant
+            }
+        }
+        let parts = text.split(whereSeparator: { $0 == "T" || $0 == " " })
+        var base = day
+        if let first = parts.first, first.contains("-") {
+            guard let explicit = civilDay(String(first), calendar: calendar) else { return nil }
+            base = explicit
+        }
+        guard let clock = parts.last else { return nil }
+        let hm = clock.split(separator: ":")
+        guard hm.count >= 2, let h = Int(hm[0]), let m = Int(hm[1]), (0..<24).contains(h), (0..<60).contains(m) else { return nil }
+        return calendar.date(bySettingHour: h, minute: m, second: 0, of: base)
+    }
+
+    static func civilDay(_ raw: String, calendar: Calendar = .current) -> Date? {
+        let values = raw.prefix(10).split(separator: "-").compactMap { Int($0) }
+        guard values.count == 3 else { return nil }
+        let parts = DateComponents(year: values[0], month: values[1], day: values[2])
+        guard parts.isValidDate(in: calendar) else { return nil }
+        return calendar.date(from: parts)
+    }
+
 }
 
 enum WidgetSnapshotStore {
