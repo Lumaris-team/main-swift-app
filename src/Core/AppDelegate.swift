@@ -26,4 +26,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didFailToRegisterForRemoteNotificationsWithError error: Error) {
         PushManager.shared.didFailToRegister(error: error)
     }
+
+    /// Actions rapides de l'icône d'accueil — le type encode la
+    /// WidgetDestination (« …shortcut.tasks » → .tasks), routée comme
+    /// un deep-link widget une fois SwiftUI prêt.
+    func application(_ application: UIApplication,
+                     performActionFor shortcutItem: UIApplicationShortcutItem,
+                     withCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        let key = shortcutItem.type.split(separator: ".").last.map(String.init) ?? ""
+        if let dest = WidgetDestination(rawValue: key) {
+            ShortcutRouter.shared.pending = dest
+            completionHandler(true)
+        } else {
+            completionHandler(false)
+        }
+    }
 }

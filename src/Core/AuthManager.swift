@@ -37,15 +37,22 @@ final class AuthManager: ObservableObject {
 
     private func restore() {
         guard let user = Keychain.read("username"),
-              Self.validUsername(user),
-              let token = Keychain.read("oneTimeToken"),
-              let expStr = Keychain.read("jwtExp"),
-              let exp = Double(expStr) else { return }
+              Self.validUsername(user) else { return }
+        let token = Keychain.read("oneTimeToken")
+        let sid = Keychain.read("sessionId")
+        // Une session persistante (sessionId, 30 j) suffit à restaurer :
+        // elle peut re-minter JWT+OTT via session-resolve. Exiger l'OTT
+        // déconnectait l'utilisateur si cette clé manquait (rotation,
+        // ancienne version, pépin Keychain) alors que la session était
+        // encore valide — typiquement visible « après mise à jour ».
+        guard token != nil || sid != nil else { return }
+        if let expStr = Keychain.read("jwtExp"), let exp = Double(expStr) {
+            jwtExp = Date(timeIntervalSince1970: exp)
+        }
         username = user
         oneTimeToken = token
         seedId = Keychain.read("seedId")
-        sessionId = Keychain.read("sessionId")
-        jwtExp = Date(timeIntervalSince1970: exp)
+        sessionId = sid
         jwt = Keychain.read("jwt")
         // JWT may be expired — APIClient will renew lazily on first call.
         isAuthenticated = true
