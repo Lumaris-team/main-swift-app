@@ -60,16 +60,20 @@ struct LoginView: View {
                 .background(Color(red: 0.064, green: 0.08, blue: 0.17).opacity(0.92), in: .rect(cornerRadius: 28))
                 .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.16)) }
 
-                Button {
-                    focus = nil
-                    discover = true
-                } label: {
-                    Label("Découvrir sans compte", systemImage: "sparkles")
-                        .font(.headline).frame(minHeight: 44)
+                HStack(spacing: 10) {
+                    Button {
+                        focus = nil
+                        discover = true
+                    } label: {
+                        Label("Découvrir", systemImage: "sparkles")
+                    }
+                    .buttonStyle(.plain)
+                    .modifier(LoginGhostChip())
+                    Link(destination: URL(string: Config.siteBase + "/lumaquiz")!) {
+                        Label("LumaQuiz", systemImage: "gamecontroller")
+                    }
+                    .modifier(LoginGhostChip())
                 }
-                .buttonStyle(.plain)
-                Link("Rejoindre un LumaQuiz", destination: URL(string: Config.siteBase + "/lumaquiz")!)
-                    .font(.callout.weight(.medium)).tint(.white).frame(minHeight: 44)
             }
             .frame(maxWidth: 450)
             .frame(maxWidth: .infinity)
@@ -109,6 +113,21 @@ struct LoginView: View {
                 AccessibilityNotification.Announcement(error.localizedDescription).post()
             }
         }
+    }
+}
+
+/// Petit bouton secondaire de l'écran de connexion — capsule translucide
+/// discrète, ni lien texte nu ni bouton plein.
+private struct LoginGhostChip: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .padding(.horizontal, 12)
+            .foregroundStyle(.white.opacity(0.92))
+            .background(.white.opacity(0.08), in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.14)))
     }
 }
 
