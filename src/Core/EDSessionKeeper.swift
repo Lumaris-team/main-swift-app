@@ -31,6 +31,13 @@ final class EDSessionKeeper {
     /// manuelle pendant que l'essai est encore en cours.
     var isRunning: Bool { running }
 
+    /// Raison du dernier échec de login silencieux (refreshNow) — pour
+    /// que l'utilisateur sache pourquoi l'actualisation n'a rien donné.
+    private(set) var lastError: String?
+    /// Login réussi mais données partielles (session/full a signalé des
+    /// endpoints ED indisponibles) — les miroirs gardent leur vieille date.
+    private(set) var lastWarning: String?
+
     private var running = false
     private var lastAttempt: Date?
 
@@ -89,9 +96,21 @@ final class EDSessionKeeper {
     /// Retourne true si la session a été renouvelée avec succès.
     @discardableResult
     func refreshNow(api: APIClient) async -> Bool {
-        guard credentialsSaved, !running else { return false }
+        guard credentialsSaved else {
+            lastError = "Identifiants ÉcoleDirecte non enregistrés — reconnecte-toi pour activer l'actualisation."
+            return false
+        }
+        guard !running else {
+            lastError = "Une actualisation ÉcoleDirecte est déjà en cours."
+            return false
+        }
         // Garde-fou : pas deux logins complets à moins de 60 s d'écart.
-        if let last = lastAttempt, Date().timeIntervalSince(last) < Self.coldThrottle { return false }
+        if let last = lastAttempt, Date().timeIntervalSince(last) < Self.coldThrottle {
+            lastError = "Une actualisation a déjà été tentée il y a moins d'une minute."
+            return false
+        }
+        lastError = nil
+        lastWarning = nil
         return await runSilent(api: api)
     }
 
@@ -107,7 +126,10 @@ final class EDSessionKeeper {
                 guard let self, !resumed else { return }
                 resumed = true
                 self.running = false
-                cont.resume(returning: model?.phase == .done)
+                let done = model?.phase == .done
+                self.lastError = done ? nil : (model?.error ?? "La connexion à ÉcoleDirecte a échoué.")
+                self.lastWarning = done ? model?.dataWarning : nil
+                cont.resume(returning: done)
             }
             model.startSilent()
             // Garde-fou : si le flow n'a pas démarré (phase jamais .running),

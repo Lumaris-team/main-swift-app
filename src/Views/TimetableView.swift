@@ -15,6 +15,9 @@ struct TimetableView: View {
     @State private var dayIndex = -1 // -1 = aujourd'hui si possible
     @State private var reconnect: EDReconnectModel?
     @State private var staleAt: String?
+    /// Message non bloquant post-refresh : échec du login silencieux ou
+    /// données partielles — affiché sous les barres, sans cacher la grille.
+    @State private var notice: String?
     @State private var userItems: [String: [[String: Any]]] = [:]
     @State private var showSlotEditor = false
     @State private var showWakeUps = false
@@ -192,6 +195,13 @@ struct TimetableView: View {
                     .padding(.horizontal)
                     .padding(.top, 6)
             }
+            if let notice {
+                Label(notice, systemImage: "exclamationmark.bubble")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal)
+                    .padding(.top, 6)
+            }
         }
     }
 
@@ -331,14 +341,31 @@ struct TimetableView: View {
     /// la sheet de reconnexion comme avant.
     private func refreshAll() async {
         edRefreshing = true
+        notice = nil
         defer { edRefreshing = false }
-        let ok = await EDSessionKeeper.shared.refreshNow(api: store.api)
+        let keeper = EDSessionKeeper.shared
+        let ok = await keeper.refreshNow(api: store.api)
         // Login frais : le load() qui suit ne doit pas rouvrir la sheet si
         // la session semble encore froide depuis un autre point de présence.
-        if ok { suppressReconnectPrompt = true }
+        if ok {
+            suppressReconnectPrompt = true
+        } else if !keeper.credentialsSaved {
+            // Sans identifiants enregistrés le refresh silencieux est un
+            // no-op — la reconnexion manuelle est la seule voie (et elle
+            // proposera d'enregistrer les identifiants pour la suite).
+            openReconnect()
+        } else {
+            // Identifiants présents mais login impossible : dire pourquoi
+            // au lieu d'un refresh visiblement « sans effet ».
+            notice = keeper.lastError
+        }
         await load()
         await loadItems()
-        if ok { Task { await WidgetSync.refresh(store: store, force: true) } }
+        if ok {
+            Task { await WidgetSync.refresh(store: store, force: true) }
+            // Login OK mais session/full a signalé des endpoints indisponibles.
+            notice = keeper.lastWarning
+        }
     }
 
     private func load() async {

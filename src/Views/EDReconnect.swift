@@ -53,6 +53,10 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     @Published var phase: Phase = .idle
     @Published var status = ""
     @Published var error: String?
+    /// Login réussi mais session/full a signalé des endpoints ED
+    /// indisponibles (ex. timetable) — les miroirs D1 gardent alors
+    /// leur ancienne date. Remonté au keeper pour info utilisateur.
+    @Published var dataWarning: String?
 
     // Credentials — the whole ED flow (GTK → login → 2FA QCM → data) runs
     // natively on-device; nothing GTK-related is ever shown to the user.
@@ -661,6 +665,12 @@ final class EDReconnectModel: ObservableObject, Identifiable {
             let res = try await api.edSessionFull(fullPayload)
             if J.bool(res, "ok") == false, let err = J.optStr(res, "error"), !err.isEmpty {
                 throw APIClient.APIError.workerError(err)
+            }
+            // Succès global mais endpoints partiellement indisponibles :
+            // ED bloque aussi l'egress worker, donc sans payload client la
+            // donnée correspondante garde son ancienne date dans le miroir.
+            if let errs = J.dict(res["errors"]), !errs.isEmpty {
+                dataWarning = "Certaines données ED sont indisponibles (" + errs.keys.sorted().joined(separator: ", ") + ")."
             }
             // Identifiants déjà en Keychain et identiques → pas de question ;
             // sinon on demande le consentement avant de les enregistrer.
