@@ -3,6 +3,7 @@
     "title": "Organisation",
     "icon": "calendar",
     "intro": "De la première heure au dernier devoir",
+    "category": "Gérer mes études",
     "items": [
       [
         "Tableau de bord",
@@ -30,6 +31,7 @@
     "title": "ÉcoleDirecte",
     "icon": "school",
     "intro": "Votre établissement dans Lumaris",
+    "category": "Gérer mes études",
     "items": [
       [
         "Emploi du temps",
@@ -61,6 +63,7 @@
     "title": "Cours",
     "icon": "book",
     "intro": "Du cahier à la fiche de révision",
+    "category": "Apprendre et réviser",
     "items": [
       [
         "Matières et chapitres",
@@ -92,6 +95,7 @@
     "title": "Révisions",
     "icon": "cards",
     "intro": "Une séance adaptée à vos réponses",
+    "category": "Apprendre et réviser",
     "items": [
       [
         "Flashcards et répétition espacée",
@@ -119,6 +123,7 @@
     "title": "Assistant IA",
     "icon": "sparkles",
     "intro": "Des explications à partir de vos cours",
+    "category": "Outils",
     "items": [
       [
         "Conversation",
@@ -142,6 +147,7 @@
     "title": "Fichiers et outils",
     "icon": "folder",
     "intro": "Tout garder à portée de main",
+    "category": "Outils",
     "items": [
       [
         "Stockage MEGA",
@@ -177,6 +183,7 @@
     "title": "Compte et données",
     "icon": "settings",
     "intro": "Un espace à votre façon",
+    "category": "Outils",
     "items": [
       [
         "Apparence",
@@ -203,11 +210,20 @@
   {
     "title": "Apps Apple",
     "icon": "phone",
-    "intro": "Du bureau au poignet",
+    "intro": "iPhone, Mac, Apple Watch et widgets",
+    "category": "Outils",
     "items": [
       [
         "iPhone",
         "Retrouvez tâches, chapitres, planning, révisions, quiz, assistant, fichiers et outils dans l’app native."
+      ],
+      [
+        "Widgets et écran verrouillé",
+        "Une douzaine de widgets pour la journée, le prochain cours, l’emploi du temps, les tâches, les contrôles, les flashcards et les notes — sur l’écran d’accueil comme sur l’écran verrouillé, avec une activité en direct du cours en cours."
+      ],
+      [
+        "Actions rapides",
+        "Un appui long sur l’icône ouvre directement une nouvelle tâche, les tâches, le planning ou les révisions. Des automatisations existent aussi pour les notes, les devoirs ou le prochain contrôle."
       ],
       [
         "Calendrier Apple",
@@ -222,16 +238,12 @@
         "Sur iPhone, retrouvez les dernières tâches, matières et leçons chargées. Le guide de découverte reste accessible avant la connexion."
       ],
       [
-        "Écran verrouillé et widgets",
-        "Consultez le prochain cours et sa salle avec les activités en direct sur appareil compatible. Ajoutez les widgets Lumaris à votre écran."
+        "Apple Watch",
+        "Une app watchOS dédiée et des complications pour le poignet : cours du jour, tâches, devoirs, flashcards et notes."
       ],
       [
-        "Raccourcis",
-        "Créez des automatisations avec les notes, moyennes, cours du jour ou annulés, devoirs, tâches, flashcards ou prochain contrôle."
-      ],
-      [
-        "Mac et Apple Watch",
-        "Le projet Mac propose une navigation latérale et des widgets. La version montre donne accès aux listes et aux complications. Les fonctions varient selon l’appareil."
+        "Mac",
+        "Le projet Mac propose une navigation latérale et des widgets. Les fonctions varient selon l’appareil."
       ]
     ]
   },
@@ -239,6 +251,7 @@
     "title": "Apprendre un cours",
     "icon": "cards",
     "intro": "Méthodes de révision",
+    "category": "Méthodes de révision",
     "items": [
       [
         "Méthode Feynman",
@@ -278,6 +291,7 @@
     "title": "Réviser un cours",
     "icon": "cards",
     "intro": "Méthodes de révision",
+    "category": "Méthodes de révision",
     "items": [
       [
         "Répétition espacée",
@@ -309,6 +323,7 @@
     "title": "Relecture rapide",
     "icon": "cards",
     "intro": "Méthodes de révision",
+    "category": "Méthodes de révision",
     "items": [
       [
         "Skimming",
@@ -340,6 +355,7 @@
     "title": "Tester ses connaissances",
     "icon": "cards",
     "intro": "Méthodes de révision",
+    "category": "Méthodes de révision",
     "items": [
       [
         "Mini-test",
@@ -379,6 +395,7 @@
     "title": "Structurer le cours",
     "icon": "cards",
     "intro": "Méthodes de révision",
+    "category": "Méthodes de révision",
     "items": [
       [
         "Plan hiérarchique",
@@ -418,6 +435,7 @@
     "title": "Approfondir en s'exerçant",
     "icon": "cards",
     "intro": "Méthodes de révision",
+    "category": "Méthodes de révision",
     "items": [
       [
         "Exercices progressifs",
@@ -461,6 +479,7 @@
     "title": "Fiches de révision",
     "icon": "cards",
     "intro": "Méthodes de révision",
+    "category": "Méthodes de révision",
     "items": [
       [
         "Fiche synthétique",
@@ -500,6 +519,7 @@
     "title": "Flashcards",
     "icon": "cards",
     "intro": "Méthodes de révision",
+    "category": "Méthodes de révision",
     "items": [
       [
         "Flashcards",
@@ -511,6 +531,7 @@
     "title": "Revoir le cours du jour",
     "icon": "cards",
     "intro": "Méthodes de révision",
+    "category": "Méthodes de révision",
     "items": [
       [
         "Rappel actif immédiat",
@@ -538,6 +559,7 @@
     "title": "Fonctionnalités intelligentes",
     "icon": "cards",
     "intro": "Méthodes de révision",
+    "category": "Méthodes de révision",
     "items": [
       [
         "Analyse des erreurs",
@@ -553,6 +575,7 @@
     "title": "Révision globale",
     "icon": "cards",
     "intro": "Méthodes de révision",
+    "category": "Méthodes de révision",
     "items": [
       [
         "Révision globale",

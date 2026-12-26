@@ -6,6 +6,7 @@ struct DiscoveryView: View {
         let title: String
         let icon: String
         let intro: String
+        let category: String
         let items: [[String]]
         var id: String { title }
         var symbol: String {
@@ -21,6 +22,8 @@ struct DiscoveryView: View {
             }
         }
     }
+
+    private static let categories = ["Gérer mes études", "Apprendre et réviser", "Outils", "Méthodes de révision"]
 
     private static let guide: [SectionData] = {
         guard let url = Bundle.main.url(forResource: "Guide", withExtension: "json"),
@@ -40,7 +43,7 @@ struct DiscoveryView: View {
             }
             let items = section.items.filter { $0.joined(separator: " ").localizedStandardContains(query) }
             return items.isEmpty ? nil : SectionData(title: section.title, icon: section.icon,
-                                                       intro: section.intro, items: items)
+                                                       intro: section.intro, category: section.category, items: items)
         }
     }
 
@@ -49,6 +52,9 @@ struct DiscoveryView: View {
             List {
                 if search.isEmpty {
                     Section {
+                        Text("Lumaris réunit devoirs, planning, cours, révisions et assistant IA dans une seule app.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                         SampleWorkspace()
                             .listRowBackground(Color.indigo.opacity(0.25))
                         Link(destination: URL(string: Config.siteBase + "/lumaquiz")!) {
@@ -62,8 +68,8 @@ struct DiscoveryView: View {
                 if results.isEmpty {
                     ContentUnavailableView.search(text: search)
                 }
-                ForEach(["Espaces", "Méthodes de révision"], id: \.self) { category in
-                    let sections = results.filter { ($0.intro == "Méthodes de révision") == (category == "Méthodes de révision") }
+                ForEach(Self.categories, id: \.self) { category in
+                    let sections = results.filter { $0.category == category }
                     if !sections.isEmpty {
                         Section(category) {
                             ForEach(sections) { section in

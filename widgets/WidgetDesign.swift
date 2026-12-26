@@ -54,8 +54,8 @@ struct Masthead: View {
             if !detail.isEmpty {
                 Text(detail).font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
             }
-            Image("LumarisMark").renderingMode(.template).resizable().scaledToFit()
-                .frame(width: 17, height: 17).foregroundStyle(Color.iris).widgetAccentable().accessibilityHidden(true)
+            Image("LumarisMark").renderingMode(.original).resizable().scaledToFit()
+                .frame(width: 17, height: 17).accessibilityHidden(true)
         }
         .font(.subheadline.weight(.semibold))
     }
