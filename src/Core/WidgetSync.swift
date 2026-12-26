@@ -360,7 +360,7 @@ enum WidgetSync {
             saveJSON("cancelledCourses", ["count": cancelled.count, "courses": cancelled])
 
             // Today's courses (current week, not cancelled)
-            let todayName = dayNames[Calendar.current.component(.weekday, from: Date())]
+            let todayName = dayNames[Calendar.current.component(.weekday, from: Date()) - 1]
             let weekOffset = cal.dateComponents([.day],from:monday,to:cal.startOfDay(for:Date())).day ?? -1
             let currentWeek = (0..<7).contains(weekOffset) ? "semaineA" : (7..<14).contains(weekOffset) ? "semaineB" : ""
             let todayCourses = J.array(J.dict(t[currentWeek])?[todayName])
