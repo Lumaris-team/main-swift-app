@@ -47,6 +47,10 @@ struct WorkspaceTabs: View {
     @State private var widgetSheet: WidgetDestination?
     @State private var planningRequest: Date?
     @State private var tasksRequest: Date?
+    /// Login ED silencieux suspendu sur le QCM 2FA — présenté depuis
+    /// n'importe quel onglet : l'utilisateur répond sans ressaisir ses
+    /// identifiants (déjà validés par le flow de fond).
+    @State private var edQCM: EDReconnectModel?
 
     private func openWidget(_ destination: WidgetDestination?) {
         guard let destination else { return }
@@ -86,6 +90,13 @@ struct WorkspaceTabs: View {
                         .tag(3)
                 }
                 .onChange(of: pending, initial: true) { _, value in openWidget(value) }
+                .onReceive(NotificationCenter.default.publisher(for: .edQCMNeeded)) { _ in
+                    guard edQCM == nil, let model = EDSessionKeeper.shared.pendingQCMModel else { return }
+                    edQCM = model
+                }
+                .sheet(item: $edQCM) { model in
+                    EDReconnectSheet(model: model)
+                }
                 .sheet(item: $widgetSheet) { route in
                     switch route {
                     case .newTask:

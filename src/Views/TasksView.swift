@@ -414,9 +414,9 @@ struct TasksView: View {
                 // Login ED complet d'abord (données fraîches depuis ED via
                 // l'appareil) puis rechargement — les tâches synchronisées
                 // depuis ED (devoirs…) et les widgets en profitent.
-                let ok = await EDSessionKeeper.shared.refreshNow(api: store.api)
+                let outcome = await EDSessionKeeper.shared.refreshNow(api: store.api)
                 await store.loadAll()
-                if ok { await WidgetSync.refresh(store: store, force: true) }
+                if outcome == .done { await WidgetSync.refresh(store: store, force: true) }
             }
             .onChange(of: widgetRequest, initial: true) { _, request in
                 if request != nil { filterKey = "all"; durFilter = "" }

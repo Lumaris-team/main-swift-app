@@ -59,7 +59,10 @@ final class WorkspaceStore: ObservableObject {
             if !key.isEmpty, !value.isEmpty { themeSettings[key] = value }
         }
         // Compat ancien dump wide-row (background_color_1…) : une seule ligne.
-        if themeSettings.isEmpty, let row = customization.first, !row.isEmpty {
+        // Only when the row actually looks like settings — key/value rows
+        // would otherwise produce an all-default theme.
+        if themeSettings.isEmpty, let row = customization.first, !row.isEmpty,
+           row["color1"] != nil || row["background_color_1"] != nil || row["color2"] != nil {
             themeSettings = row
         }
         if !themeSettings.isEmpty {
@@ -107,6 +110,10 @@ final class WorkspaceStore: ObservableObject {
                 for (table, rows) in tableMap {
                     if db == "timetable" && tasksTablesCopy[table] != nil { continue }
                     if db == "subjects_data" && ["subjects", "chapters"].contains(table) { continue }
+                    // settings/customization belongs to persistTheme — the dump
+                    // only carries rows the user actually POSTed, so it would
+                    // clobber the canonical key set with a partial one.
+                    if db == "settings" && table == "customization" { continue }
                     mirror.save(database: db, table: table, rows: rows)
                 }
             }
@@ -168,7 +175,8 @@ final class WorkspaceStore: ObservableObject {
         guard version == loadVersion else { return }
         if let m { meta = J.dict(m["meta"])?.mapValues { J.array($0) } ?? [:] }
         if let tpl { templates = J.array(tpl["templates"]) }
-        if let settings = J.dict(J.dict(settingsResponse)?["settings"]) {
+        if let settings = J.dict(J.dict(settingsResponse)?["settings"]),
+           settings["color1"] != nil || settings["color2"] != nil || settings["background_color_1"] != nil {
             theme = AppTheme(settings: settings)
             persistTheme(settings)
         }

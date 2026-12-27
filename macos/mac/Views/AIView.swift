@@ -10,11 +10,14 @@ struct AIView: View {
     @State private var model = ""
     @State private var provider = ""
     @State private var quota = ""
-    @State private var messages: [(role: String, text: String)] = []
+    @State private var messages: [(role: String, text: String, at: Date)] = []
     @State private var input = ""
     @State private var sending = false
     @State private var conversationId: String?
     @State private var error: String?
+    @State private var sendTask: Task<Void, Never>?
+    @State private var editingIndex: Int?
+    @State private var editText = ""
 
     var body: some View {
         NavigationStack {
@@ -37,7 +40,7 @@ struct AIView: View {
                                 .padding(.top, 60)
                             }
                             ForEach(messages.indices, id: \.self) { i in
-                                bubble(messages[i])
+                                bubble(i, messages[i])
                                     .id(i)
                             }
                             if sending {
@@ -67,12 +70,14 @@ struct AIView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .liquidGlass()
-                    Button { Task { await send() } } label: {
-                        Image(systemName: "arrow.up.circle.fill")
+                    Button {
+                        if sending { stop() } else { sendTask = Task { await send() } }
+                    } label: {
+                        Image(systemName: sending ? "stop.circle.fill" : "arrow.up.circle.fill")
                             .font(.title)
-                            .foregroundStyle(canSend ? store.theme.accent : Color.secondary)
+                            .foregroundStyle(sending ? Color.red : (canSend ? store.theme.accent : Color.secondary))
                     }
-                    .disabled(!canSend)
+                    .disabled(!sending && !canSend)
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 10)
@@ -163,7 +168,7 @@ struct AIView: View {
         input = ""
         sending = true
         error = nil
-        messages.append(("user", text))
+        messages.append(("user", text, Date()))
         do {
             let backendCategory = ["ai": "basic", "search-web": "search_web",
                                    "reasoning": "reasonning", "pictures": "pictures"][category] ?? category
@@ -171,27 +176,101 @@ struct AIView: View {
                                                    category: backendCategory,
                                                    conversationId: conversationId)
             if let cid = reply.conversationId { conversationId = cid }
-            messages.append(("assistant", reply.text.isEmpty ? "(réponse vide)" : reply.text))
+            messages.append(("assistant", reply.text.isEmpty ? "(réponse vide)" : reply.text, Date()))
         } catch {
-            self.error = error.localizedDescription
-            messages.append(("assistant", "⚠️ \(error.localizedDescription)"))
+            if Task.isCancelled {
+                if let cid = conversationId, let lastUser = messages.lastIndex(where: { $0.role == "user" }) {
+                    try? await store.api.aiTruncateConversation(cid, role: "user", content: messages[lastUser].text)
+                    messages.remove(at: lastUser)
+                }
+                input = text
+                messages.append(("assistant", "Interrompu.", Date()))
+            } else {
+                self.error = error.localizedDescription
+                messages.append(("assistant", "⚠️ \(error.localizedDescription)", Date()))
+            }
         }
         sending = false
+        sendTask = nil
+    }
+
+    private func stop() {
+        sendTask?.cancel()
+    }
+
+    // MARK: - Édition
+
+    private func startEdit(_ i: Int) {
+        guard !sending, messages.indices.contains(i), messages[i].role == "user" else { return }
+        editingIndex = i
+        editText = messages[i].text
+    }
+
+    private func cancelEdit() { editingIndex = nil }
+
+    private func saveEdit(_ i: Int) async {
+        let newText = editText.trimmingCharacters(in: .whitespacesAndNewlines)
+        editingIndex = nil
+        guard !newText.isEmpty, messages.indices.contains(i), messages[i].role == "user" else { return }
+        let original = messages[i].text
+        guard newText != original else { return }
+        if let cid = conversationId {
+            _ = try? await store.api.aiTruncateConversation(cid, role: "user", content: original)
+        }
+        messages.removeSubrange(i...)
+        input = newText
+        sendTask = Task { await send() }
     }
 
     @ViewBuilder
-    private func bubble(_ m: (role: String, text: String)) -> some View {
-        HStack {
-            if m.role == "user" { Spacer(minLength: 40) }
-            Text(m.text)
+    private func bubble(_ i: Int, _ m: (role: String, text: String, at: Date)) -> some View {
+        if editingIndex == i {
+            editBubble(i)
+        } else {
+            HStack {
+                if m.role == "user" { Spacer(minLength: 40) }
+                VStack(alignment: m.role == "user" ? .trailing : .leading, spacing: 2) {
+                    Text(m.text)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .padding(12)
+                        .background(m.role == "user" ? store.theme.accent : Color.white.opacity(0.14))
+                        .foregroundStyle(m.role == "user" ? Color.white : Color.primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .contextMenu {
+                            if m.role == "user" && !sending {
+                                Button { startEdit(i) } label: { Label("Modifier et renvoyer", systemImage: "pencil") }
+                            }
+                        }
+                    Text(m.at, format: .dateTime.hour().minute())
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                }
+                if m.role != "user" { Spacer(minLength: 40) }
+            }
+            .padding(.horizontal)
+        }
+    }
+
+    @ViewBuilder
+    private func editBubble(_ i: Int) -> some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            TextEditor(text: $editText)
                 .font(.subheadline)
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .padding(12)
-                .background(m.role == "user" ? store.theme.accent : Color.white.opacity(0.14))
-                .foregroundStyle(m.role == "user" ? Color.white : Color.primary)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            if m.role != "user" { Spacer(minLength: 40) }
+                .frame(minHeight: 60)
+                .padding(8)
+                .background(Color.white.opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            HStack(spacing: 12) {
+                Button("Annuler") { cancelEdit() }
+                    .font(.subheadline)
+                Button("Envoyer") { Task { await saveEdit(i) } }
+                    .font(.subheadline.bold())
+                    .disabled(editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.horizontal, 4)
         }
         .padding(.horizontal)
     }

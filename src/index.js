@@ -1,3 +1,5 @@
+import { logError, errMsg } from "./log.js";
+
 // API funtion
 export default {
   async fetch(request, env, ctx) {
@@ -26,7 +28,7 @@ export default {
           headers: corsHeaders
         })
       } catch (e) {
-        console.error("API ERROR:", e?.stack || e);
+        logError("api.request.failed", { path: url.pathname, method, error: errMsg(e), stack: e?.stack });
         // await sendErrorEmail(env, e, `API ${url.pathname}`);
         return new Response(JSON.stringify({
           error: e?.message,

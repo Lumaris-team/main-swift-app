@@ -33,3 +33,21 @@ private struct LumaQuizBrowser: UIViewRepresentable {
         webView.load(URLRequest(url: url))
     }
 }
+
+/// « Rejoindre un LumaQuiz » — reste dans l'app : la page /lumaquiz du site
+/// (pseudo + code, ouverte sans compte) est présentée en WebView, comme pour
+/// les deep-links d'invitation. Sans ça, Link() ouvrirait Safari.
+struct LumaQuizJoinButton<Label: View>: View {
+    private let label: () -> Label
+    @State private var invite: LumaQuizInvite?
+
+    init(@ViewBuilder label: @escaping () -> Label) { self.label = label }
+
+    var body: some View {
+        Button {
+            invite = LumaQuizInvite(url: URL(string: Config.siteBase + "/lumaquiz")!)
+        } label: { label() }
+        .buttonStyle(.plain)
+        .sheet(item: $invite) { LumaQuizInviteView(invite: $0) }
+    }
+}

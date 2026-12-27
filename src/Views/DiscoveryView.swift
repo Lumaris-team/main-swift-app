@@ -57,7 +57,7 @@ struct DiscoveryView: View {
                             .foregroundStyle(.secondary)
                         SampleWorkspace()
                             .listRowBackground(Color.indigo.opacity(0.25))
-                        Link(destination: URL(string: Config.siteBase + "/lumaquiz")!) {
+                        LumaQuizJoinButton {
                             Label("Rejoindre un LumaQuiz", systemImage: "trophy")
                         }
                     } footer: {

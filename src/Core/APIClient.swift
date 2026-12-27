@@ -95,6 +95,11 @@ final class APIClient {
             // snapshot — they must reach the caller untouched (error field is
             // informational, not fatal).
             if (resp as? [String: Any])?["ed_session_cold"] as? Bool == true {
+                // Session ED froide vue par N'IMPORTE quel appel (sync,
+                // widgets, écrans) → tentative de login silencieux globale,
+                // throttlée dans le keeper (60 s) — couvre la
+                // « reconnexion en arrière-plan lors de la synchronisation ».
+                Task { @MainActor in EDSessionKeeper.shared.attemptSilent(api: self) }
                 return resp
             }
             if let err = (resp as? [String: Any]).flatMap({ $0["error"] as? String }), !err.isEmpty {
@@ -466,10 +471,11 @@ final class APIClient {
     /// POST /api/ai/chat — {prompt, model, category, conversationId, ...}
     /// Returns the assistant text and conversation identifiers.
     func aiChat(prompt: String, model: String? = nil, category: String = "basic",
-                conversationId: String? = nil) async throws -> (text: String, conversationId: String?) {
+                conversationId: String? = nil, conversationName: String? = nil) async throws -> (text: String, conversationId: String?) {
         var body: [String: Any] = ["prompt": prompt, "category": category]
         if let model, !model.isEmpty { body["model"] = model }
         if let conversationId { body["conversationId"] = conversationId }
+        if let conversationName { body["conversationName"] = conversationName }
         let resp = J.dict(try await call("api/ai/chat", method: "POST", body: body)) ?? [:]
         let result = J.dict(resp["result"]) ?? resp
         let text = J.str(result, "response")
@@ -489,6 +495,15 @@ final class APIClient {
         return J.array(resp["messages"]) + J.array(resp["conversation"])
     }
 
+    /// POST /api/ai/conversations/<id>/truncate — supprime le message ciblé
+    /// (role+content) et tout ce qui suit (édition de prompt / arrêt).
+    @discardableResult
+    func aiTruncateConversation(_ id: String, role: String, content: String) async throws -> Bool {
+        let resp = J.dict(try await call("api/ai/conversations/\(id)/truncate", method: "POST",
+                                         body: ["role": role, "content": content])) ?? [:]
+        return J.bool(resp, "success")
+    }
+
     // MARK: - Tools
 
     /// GET /api/tools/calcul-history → history entries.
@@ -501,6 +516,24 @@ final class APIClient {
         _ = try await call("api/tools/calcul-history", body: ["calculation": calculation, "result": result])
     }
 
+    /// DELETE /api/tools/calcul-history → efface tout l'historique.
+    func calcHistoryClear() async throws {
+        _ = try await call("api/tools/calcul-history", method: "DELETE")
+    }
+
+    /// GET /api/tools/convert → catalogue des types et unités de conversion.
+    func convertCatalog() async throws -> [ConvertType] {
+        let resp = J.dict(try await call("api/tools/convert", method: "GET")) ?? [:]
+        return J.array(resp["types"]).compactMap { raw in
+            guard let d = J.dict(raw), let key = J.optStr(d, "key"), let label = J.optStr(d, "label") else { return nil }
+            let units = J.array(d["units"]).compactMap { u -> ConvertUnit? in
+                guard let ud = J.dict(u), let id = J.optStr(ud, "id") else { return nil }
+                return ConvertUnit(unitId: id, label: J.optStr(ud, "label") ?? id)
+            }
+            return ConvertType(key: key, label: label, units: units)
+        }
+    }
+
     /// POST /api/tools/convert {type, value, from, to} → result
     func convert(type: String, value: Double, from: String, to: String) async throws -> String {
         let resp = J.dict(try await call("api/tools/convert",
@@ -509,4 +542,19 @@ final class APIClient {
         if let s = resp["result"] as? String { return s }
         return J.str(resp, "result")
     }
+}
+
+/// Unité de conversion exposée par GET /api/tools/convert.
+struct ConvertUnit: Hashable, Identifiable {
+    var id: String { unitId }
+    let unitId: String
+    let label: String
+}
+
+/// Catégorie de conversion (longueur, masse, température…).
+struct ConvertType: Hashable, Identifiable {
+    var id: String { key }
+    let key: String
+    let label: String
+    let units: [ConvertUnit]
 }

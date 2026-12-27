@@ -344,27 +344,34 @@ struct TimetableView: View {
         notice = nil
         defer { edRefreshing = false }
         let keeper = EDSessionKeeper.shared
-        let ok = await keeper.refreshNow(api: store.api)
+        let outcome = await keeper.refreshNow(api: store.api)
         // Login frais : le load() qui suit ne doit pas rouvrir la sheet si
         // la session semble encore froide depuis un autre point de présence.
-        if ok {
+        switch outcome {
+        case .done:
             suppressReconnectPrompt = true
-        } else if !keeper.credentialsSaved {
-            // Sans identifiants enregistrés le refresh silencieux est un
-            // no-op — la reconnexion manuelle est la seule voie (et elle
-            // proposera d'enregistrer les identifiants pour la suite).
-            openReconnect()
-        } else {
-            // Identifiants présents mais login impossible : dire pourquoi
-            // au lieu d'un refresh visiblement « sans effet ».
-            notice = keeper.lastError
+            notice = keeper.lastWarning
+        case .needsQCM:
+            // Identifiants validés, QCM en attente — RootView présente la
+            // sheet via .edQCMNeeded ; le load() ci-dessous attendra le
+            // résultat via les notifications du keeper.
+            suppressReconnectPrompt = true
+        case .skipped, .failed:
+            if !keeper.credentialsSaved {
+                // Sans identifiants enregistrés le refresh silencieux est un
+                // no-op — la reconnexion manuelle est la seule voie (et elle
+                // proposera d'enregistrer les identifiants pour la suite).
+                openReconnect()
+            } else {
+                // Identifiants présents mais login impossible : dire pourquoi
+                // au lieu d'un refresh visiblement « sans effet ».
+                notice = keeper.lastError
+            }
         }
         await load()
         await loadItems()
-        if ok {
+        if outcome == .done {
             Task { await WidgetSync.refresh(store: store, force: true) }
-            // Login OK mais session/full a signalé des endpoints indisponibles.
-            notice = keeper.lastWarning
         }
     }
 

@@ -17,10 +17,12 @@ enum ShortcutFormat: String, AppEnum {
 /// Période des notes (clés brutes de la réponse averages / labels des items).
 enum GradeTerm: String, AppEnum {
     case tous = "", t1 = "trimestre1", t2 = "trimestre2", t3 = "trimestre3",
+         s1 = "semestre1", s2 = "semestre2",
          eb = "examen_blanc", annee = "annee"
     static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Période")
     static var caseDisplayRepresentations: [GradeTerm: DisplayRepresentation] = [
         .tous: "Toutes", .t1: "Trimestre 1", .t2: "Trimestre 2", .t3: "Trimestre 3",
+        .s1: "Semestre 1", .s2: "Semestre 2",
         .eb: "Examen blanc", .annee: "Année",
     ]
     /// Libellé stocké dans les items de notes (T1, T2…).
@@ -28,6 +30,7 @@ enum GradeTerm: String, AppEnum {
         switch self {
         case .tous: return nil
         case .t1: return "T1"; case .t2: return "T2"; case .t3: return "T3"
+        case .s1: return "S1"; case .s2: return "S2"
         case .eb: return "EB"; case .annee: return "Année"
         }
     }
@@ -152,9 +155,10 @@ private func textOutput(_ key: String, _ obj: [String: Any]) -> String {
         return lines.joined(separator: "\n")
 
     case "averages":
-        let order = ["trimestre1", "trimestre2", "trimestre3", "examen_blanc", "annee"]
+        let order = ["trimestre1", "trimestre2", "trimestre3", "semestre1", "semestre2", "examen_blanc", "annee"]
         let labels = ["trimestre1": "Trimestre 1", "trimestre2": "Trimestre 2",
-                      "trimestre3": "Trimestre 3", "examen_blanc": "Examen blanc", "annee": "Année"]
+                      "trimestre3": "Trimestre 3", "semestre1": "Semestre 1", "semestre2": "Semestre 2",
+                      "examen_blanc": "Examen blanc", "annee": "Année"]
         var lines: [String] = []
         for k in order {
             guard let v = obj[k] as? Double, v > 0 else { continue }
@@ -267,7 +271,7 @@ struct AllGradesIntent: AppIntent {
 
 struct AveragesIntent: AppIntent {
     static var title: LocalizedStringResource = "Moyennes"
-    static var description = IntentDescription("Moyennes par période (trimestres, année) ÉcoleDirecte.")
+    static var description = IntentDescription("Moyennes par période (trimestres, semestres, année) ÉcoleDirecte.")
     static var openAppWhenRun: Bool = false
 
     @Parameter(title: "Format", default: .json) var format: ShortcutFormat

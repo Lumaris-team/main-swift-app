@@ -166,7 +166,7 @@ extension TileContent {
                 hint("Rien de neuf", "Voir mes résultats", "checkmark.seal.fill")
             }
         } else if tile == .averages {
-            let terms = [("trimestre1","T1"),("trimestre2","T2"),("trimestre3","T3"),("examen_blanc","Blanc"),("annee","Année")]
+            let terms = [("trimestre1","T1"),("trimestre2","T2"),("trimestre3","T3"),("semestre1","S1"),("semestre2","S2"),("examen_blanc","Blanc"),("annee","Année")]
             let scores = terms.compactMap { key, label in s.averages?[key].map { (label,$0) } }
             if scores.isEmpty {
                 refreshHint

@@ -31,6 +31,8 @@ struct SettingsView: View {
     @State private var saving = false
     @State private var savedFlash = false
     @State private var error: String?
+    /// Défauts usine (default_dark du worker) pour « Réinitialiser ».
+    @State private var defaults: [String: String] = [:]
 
     private let orientations = ["0deg", "45deg", "90deg", "135deg", "180deg", "225deg", "270deg", "315deg"]
     private let weights = [("400", "Normal"), ("500", "Moyen"), ("600", "Semibold"), ("700", "Gras"), ("800", "Très gras")]
@@ -112,6 +114,12 @@ struct SettingsView: View {
 
                 Section {
                     Button {
+                        resetCustomization()
+                    } label: {
+                        Label("Réinitialiser la personnalisation", systemImage: "arrow.counterclockwise")
+                            .foregroundStyle(.secondary)
+                    }
+                    Button {
                         Task { await save() }
                     } label: {
                         HStack {
@@ -122,6 +130,8 @@ struct SettingsView: View {
                     }
                     .disabled(saving)
                     .foregroundStyle(store.theme.accent)
+                } footer: {
+                    Text("Prévisualisation en direct — « Enregistrer » synchronise avec le site. « Réinitialiser » restaure les valeurs d'origine dans le brouillon.")
                 }
 
                 if let error {
@@ -154,33 +164,75 @@ struct SettingsView: View {
         }
     }
 
+    /// Lit une préférence : nouvelle API {clé: {value, default_dark, …}}
+    /// puis repli sur l'ancien format {clé: "valeur"} et noms legacy.
+    private func sval(_ s: [String: Any], _ keys: [String], fallback: String) -> String {
+        for key in keys {
+            if let entry = s[key] as? [String: Any] {
+                let v = J.str(entry, "value")
+                if !v.isEmpty { return v }
+            }
+            let v = J.str(s, key)
+            if !v.isEmpty { return v }
+        }
+        return fallback
+    }
+
+    private func dval(_ key: String, _ fallback: String) -> String {
+        guard let v = defaults[key], !v.isEmpty else { return fallback }
+        return v
+    }
+
     private func load() async {
         guard let s = try? await store.api.customization(), !s.isEmpty else { return }
-        backgroundType = J.str(s, "background_type").isEmpty ? "gradient" : J.str(s, "background_type")
-        gradientStyle = J.str(s, "background_gradient_style").isEmpty ? "linear" : J.str(s, "background_gradient_style")
-        gradientOrientation = J.str(s, "background_gradient_orientation").isEmpty ? "135deg" : J.str(s, "background_gradient_orientation")
-        if let c = AppTheme.hex(J.str(s, "background_color_1")) { color1 = c }
-        if let c = AppTheme.hex(J.str(s, "background_color_2")) { color2 = c }
-        if let c = AppTheme.hex(J.str(s, "background_color_3")) { color3 = c }
-        if let c = AppTheme.hex(J.str(s, "background_solid_color")) { solidColor = c }
-        fontWeight = J.str(s, "background_font_weight").isEmpty ? "500" : J.str(s, "background_font_weight")
-        let raw = s["background_font_size"]
-        let size = (raw as? Double) ?? (raw as? Int).map(Double.init) ?? (raw as? String).flatMap(Double.init) ?? 16
-        fontSize = size
+        var d: [String: String] = [:]
+        for (key, raw) in s {
+            guard let entry = raw as? [String: Any] else { continue }
+            let dark = J.str(entry, "default_dark")
+            let light = J.str(entry, "default_light")
+            let v = dark.isEmpty ? light : dark
+            if !v.isEmpty { d[key] = v }
+        }
+        defaults = d
+
+        backgroundType = sval(s, ["background_type"], fallback: "gradient")
+        gradientStyle = sval(s, ["gradient_style", "background_gradient_style"], fallback: "linear")
+        gradientOrientation = sval(s, ["gradient_orientation", "background_gradient_orientation"], fallback: "135deg")
+        if let c = AppTheme.hex(sval(s, ["color1", "background_color_1"], fallback: "")) { color1 = c }
+        if let c = AppTheme.hex(sval(s, ["color2", "background_color_2"], fallback: "")) { color2 = c }
+        if let c = AppTheme.hex(sval(s, ["color3", "background_color_3"], fallback: "")) { color3 = c }
+        if let c = AppTheme.hex(sval(s, ["solid_color", "background_solid_color"], fallback: "")) { solidColor = c }
+        fontWeight = sval(s, ["font_weight", "background_font_weight"], fallback: "500")
+        fontSize = Double(sval(s, ["font_size", "background_font_size"], fallback: "16")) ?? 16
     }
 
     private func payload() -> [String: Any] {
         [
             "background_type": backgroundType,
-            "background_gradient_style": gradientStyle,
-            "background_gradient_orientation": gradientOrientation,
-            "background_color_1": hex(color1),
-            "background_color_2": hex(color2),
-            "background_color_3": hex(color3),
-            "background_solid_color": hex(solidColor),
-            "background_font_weight": fontWeight,
-            "background_font_size": fontSize,
+            "gradient_style": gradientStyle,
+            "gradient_orientation": gradientOrientation,
+            "color1": hex(color1),
+            "color2": hex(color2),
+            "color3": hex(color3),
+            "solid_color": hex(solidColor),
+            "font_weight": fontWeight,
+            "font_size": Int(fontSize),
         ]
+    }
+
+    /// Restaure les défauts dans le brouillon — rien n'est persisté tant
+    /// que « Enregistrer » n'est pas tapé (comme le site).
+    private func resetCustomization() {
+        backgroundType = dval("background_type", "gradient")
+        gradientStyle = dval("gradient_style", "linear")
+        gradientOrientation = dval("gradient_orientation", "135deg")
+        if let c = AppTheme.hex(dval("color1", "#090D1F")) { color1 = c }
+        if let c = AppTheme.hex(dval("color2", "#192343")) { color2 = c }
+        if let c = AppTheme.hex(dval("color3", "#2C2052")) { color3 = c }
+        if let c = AppTheme.hex(dval("solid_color", "#08100f")) { solidColor = c }
+        fontWeight = dval("font_weight", "500")
+        fontSize = Double(dval("font_size", "16")) ?? 16
+        refreshTheme()
     }
 
     private func hex(_ color: Color) -> String {

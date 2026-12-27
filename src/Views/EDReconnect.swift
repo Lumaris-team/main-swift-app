@@ -57,6 +57,11 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     /// indisponibles (ex. timetable) — les miroirs D1 gardent alors
     /// leur ancienne date. Remonté au keeper pour info utilisateur.
     @Published var dataWarning: String?
+    /// Vrai quand un login SILENCIEUX est suspendu sur le QCM 2FA : les
+    /// identifiants sont validés, seule la question reste — le keeper
+    /// présente alors la sheet directement sur le QCM (flag lu par le
+    /// watcher $phase, pas besoin d'être @Published).
+    var qcmAwaitingUser = false
 
     // Credentials — the whole ED flow (GTK → login → 2FA QCM → data) runs
     // natively on-device; nothing GTK-related is ever shown to the user.
@@ -528,9 +533,20 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                     sel = props[known]
                     status = "Réponse 2FA connue — validation…"
                 } else if silent {
-                    // Login de fond : pas d'écran pour répondre — on échoue,
-                    // la reconnexion manuelle prendra le relais.
-                    throw APIClient.APIError.workerError("Vérification 2FA demandée sans réponse mémorisée — reconnexion manuelle requise")
+                    // Login de fond sans réponse 2FA mémorisée : on NE
+                    // échoue pas — on bascule en QCM interactif. Le keeper
+                    // présente la sheet sur la question : l'utilisateur ne
+                    // ressaisit pas ses identifiants (déjà validés).
+                    qcmAwaitingUser = true
+                    qcmQuestion = question
+                    qcmOptions = props
+                    phase = .qcm
+                    let idx = await waitQCMChoice()
+                    qcmAwaitingUser = false
+                    guard idx >= 0, idx < props.count else {
+                        throw APIClient.APIError.workerError("QCM 2FA annulé")
+                    }
+                    sel = props[idx]
                 } else {
                     qcmQuestion = question
                     qcmOptions = props

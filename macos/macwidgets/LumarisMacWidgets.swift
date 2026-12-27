@@ -613,15 +613,15 @@ struct AveragesWidget: Widget {
                 .containerBackground(widgetBG, for: .widget)
         }
         .configurationDisplayName("Moyennes")
-        .description("Moyennes par période : trimestres, examen blanc, année.")
+        .description("Moyennes par période : trimestres, semestres, examen blanc, année.")
         .supportedFamilies([.systemMedium, .systemLarge])
     }
 }
 
 struct AveragesWidgetView: View {
     let entry: SnapshotEntry
-    private let order = ["trimestre1", "trimestre2", "trimestre3", "examen_blanc", "annee"]
-    private let labels = ["trimestre1": "T1", "trimestre2": "T2", "trimestre3": "T3", "examen_blanc": "EB", "annee": "Année"]
+    private let order = ["trimestre1", "trimestre2", "trimestre3", "semestre1", "semestre2", "examen_blanc", "annee"]
+    private let labels = ["trimestre1": "T1", "trimestre2": "T2", "trimestre3": "T3", "semestre1": "S1", "semestre2": "S2", "examen_blanc": "EB", "annee": "Année"]
 
     var body: some View {
         let avgs = WP.averages()

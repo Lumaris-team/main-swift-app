@@ -69,10 +69,10 @@ struct LoginView: View {
                     }
                     .buttonStyle(.plain)
                     .modifier(LoginGhostChip())
-                    Link(destination: URL(string: Config.siteBase + "/lumaquiz")!) {
+                    LumaQuizJoinButton {
                         Label("LumaQuiz", systemImage: "gamecontroller")
+                            .modifier(LoginGhostChip())
                     }
-                    .modifier(LoginGhostChip())
                 }
             }
             .frame(maxWidth: 450)

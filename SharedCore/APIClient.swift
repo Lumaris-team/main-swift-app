@@ -233,6 +233,15 @@ final class APIClient {
         return J.array(resp["messages"]) + J.array(resp["conversation"])
     }
 
+    /// POST /api/ai/conversations/<id>/truncate — supprime le message ciblé
+    /// (role+content) et tout ce qui suit (édition de prompt / arrêt).
+    @discardableResult
+    func aiTruncateConversation(_ id: String, role: String, content: String) async throws -> Bool {
+        let resp = J.dict(try await call("api/ai/conversations/\(id)/truncate", method: "POST",
+                                         body: ["role": role, "content": content])) ?? [:]
+        return J.bool(resp, "success")
+    }
+
     // MARK: - Tools
 
     /// GET /api/tools/calcul-history → history entries.

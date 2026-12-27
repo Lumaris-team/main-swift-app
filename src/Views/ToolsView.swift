@@ -1,46 +1,89 @@
 import SwiftUI
 
-// MARK: - Outils — calculatrice, convertisseur et minuteur (mirrors account-pages/tools)
+// MARK: - Outils — tuiles comme « Autres », chaque outil est une page poussée
 
 struct ToolsView: View {
     @ObservedObject var store: WorkspaceStore
-    @State private var section = 0
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                GlassPicker(items: [
-                    (icon: nil, title: "Calculatrice"),
-                    (icon: nil, title: "Conversion"),
-                    (icon: nil, title: "Pomodoro"),
-                ], selection: $section, accent: store.theme.accent)
-                .padding(.horizontal)
-                .padding(.vertical, 10)
-                if section == 0 {
-                    CalculatorPane(store: store)
-                } else if section == 1 {
-                    ConverterPane(store: store)
-                } else {
-                    FocusPane(account: store.api.auth.username ?? "anonymous", accent: store.theme.accent)
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                    toolLink(icon: "plus.forwardslash.minus", title: "Calculatrice", tint: .orange) {
+                        CalculatorPane(store: store)
+                            .navigationTitle("Calculatrice")
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
+                    toolLink(icon: "arrow.left.arrow.right", title: "Conversion", tint: AppTheme.uiAccent) {
+                        ConverterPane(store: store)
+                            .navigationTitle("Conversion")
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
+                    toolLink(icon: "timer", title: "Pomodoro", tint: .pink) {
+                        FocusPane(store: store)
+                    }
+                    toolLink(icon: "globe", title: "Traducteur", tint: .purple) {
+                        TranslatorPane(store: store)
+                    }
+                    toolLink(icon: "chart.xyaxis.line", title: "Grapheur", tint: .mint) {
+                        GrapherPane(store: store)
+                    }
                 }
+                .padding(16)
             }
-                        .background { store.theme.backgroundView() }
+            .background { store.theme.backgroundView() }
             .navigationTitle("Outils")
         }
+    }
+
+    /// Tuile outil : même carte que « Autres » — squircle teinté + libellé.
+    private func toolLink<Destination: View>(icon: String, title: String, tint: Color,
+                                             @ViewBuilder destination: @escaping () -> Destination) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            VStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 50, height: 50)
+                    .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .strokeBorder(tint.opacity(0.3), lineWidth: 1)
+                    }
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 20)
+            .padding(.horizontal, 8)
+            .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(AppTheme.uiLine, lineWidth: 1)
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
 
 // MARK: - Pomodoro
 
 private struct FocusPane: View {
-    private let accent: Color
+    @ObservedObject var store: WorkspaceStore
+    private var accent: Color { store.theme.accent }
     @AppStorage private var resting: Bool
     @AppStorage private var deadline: Double
     @AppStorage private var remaining: Double
 
-    init(account: String, accent: Color) {
-        self.accent = accent
-        let key = "pomodoro.\(account)."
+    init(store: WorkspaceStore) {
+        _store = ObservedObject(wrappedValue: store)
+        let key = "pomodoro.\(store.api.auth.username ?? "anonymous")."
         _resting = AppStorage(wrappedValue: false, key + "resting")
         _deadline = AppStorage(wrappedValue: 0.0, key + "deadline")
         _remaining = AppStorage(wrappedValue: 1500.0, key + "remaining")
@@ -116,6 +159,10 @@ private struct FocusPane: View {
             }
             .padding(22)
         }
+        .scrollContentBackground(.hidden)
+        .background { store.theme.backgroundView() }
+        .navigationTitle("Pomodoro")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -132,58 +179,74 @@ struct CalculatorPane: View {
         ["4", "5", "6", "−"],
         ["1", "2", "3", "+"],
         ["0", ".", "(", ")"],
-        ["=", "±", "π", "√"],
+        ["±", "π", "√", "="],
     ]
 
-    var body: some View {
-        VStack(spacing: 12) {
-            // Display
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(expression.isEmpty ? "0" : expression)
-                    .font(.system(size: 40, weight: .light, design: .rounded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, 20)
-                if !history.isEmpty {
-                    let last = history[0]
-                    Text("= \(J.str(last, "result"))  •  \(J.str(last, "calculation"))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.horizontal, 20)
-                }
-            }
-            .padding(.vertical, 16)
-            .liquidGlass()
-            .padding(.horizontal)
+    /// Teinte menthe des touches « fonction » — #b8f4d9 du site.
+    private let functionTint = Color(.sRGB, red: 0.72, green: 0.96, blue: 0.85)
 
-            // Keypad
-            VStack(spacing: 10) {
-                ForEach(keys.indices, id: \.self) { r in
-                    HStack(spacing: 10) {
-                        ForEach(keys[r], id: \.self) { k in
-                            Button { press(k) } label: {
-                                Text(k)
-                                    .font(.title3.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 56)
-                                    .background(keyColor(k))
-                                    .foregroundStyle(keyForeground(k))
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    private func isOperator(_ k: String) -> Bool { ["÷", "×", "−", "+"].contains(k) }
+    private func isFunction(_ k: String) -> Bool { ["C", "⌫", "%", "±", "π", "√", "(", ")"].contains(k) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                // Display — .calculator-display : panneau surface, résultat + dernière expression.
+                VStack(alignment: .trailing, spacing: 4) {
+                    if !history.isEmpty {
+                        let last = history[0]
+                        Text("= \(J.str(last, "result"))  ·  \(J.str(last, "calculation"))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    Text(expression.isEmpty ? "0" : expression)
+                        .font(.system(size: 40, weight: .light, design: .rounded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity)
+                .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+
+                // Keypad — .calc-btn du site : surface + bordure, opérateurs accent-soft.
+                VStack(spacing: 8) {
+                    ForEach(keys.indices, id: \.self) { r in
+                        HStack(spacing: 8) {
+                            ForEach(keys[r], id: \.self) { k in
+                                Button { press(k) } label: {
+                                    Text(k)
+                                        .font(.title3.weight(.semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 56)
+                                        .background(keyBackground(k), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(keyBorder(k), lineWidth: 1))
+                                        .foregroundStyle(keyForeground(k))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
-            }
-            .padding(.horizontal)
 
-            // History
-            if !history.isEmpty {
-                ScrollView {
-                    LazyVStack(spacing: 6) {
+                // Historique — .calculator-history-container : panneau avec en-tête.
+                if !history.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Historique")
+                                .font(.headline)
+                            Spacer()
+                            Button("Effacer") {
+                                history = []
+                                Task { try? await store.api.calcHistoryClear() }
+                            }
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(AppTheme.uiAccent)
+                        }
                         ForEach(history.indices.prefix(30), id: \.self) { i in
                             let h = history[i]
                             Button {
@@ -194,29 +257,43 @@ struct CalculatorPane: View {
                                     Spacer()
                                     Text("= \(J.str(h, "result"))").font(.caption.weight(.semibold))
                                 }
-                                .padding(.horizontal, 14).padding(.vertical, 8)
-                                .liquidGlass()
+                                .padding(.horizontal, 12).padding(.vertical, 9)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
                 }
             }
+            .padding(16)
         }
+        .scrollContentBackground(.hidden)
+        .background { store.theme.backgroundView() }
         .task { history = (try? await store.api.calcHistory()) ?? [] }
     }
 
-    private func keyColor(_ k: String) -> Color {
-        if k == "=" { return store.theme.accent }
-        if ["÷", "×", "−", "+", "%"].contains(k) { return Color(.tertiarySystemFill) }
-        return Color(.secondarySystemFill)
+    private func keyBackground(_ k: String) -> Color {
+        if k == "=" { return AppTheme.uiAccent }
+        if isOperator(k) { return AppTheme.uiAccent.opacity(0.14) }
+        return AppTheme.uiPanel
+    }
+
+    private func keyBorder(_ k: String) -> Color {
+        if k == "=" { return AppTheme.uiAccent.opacity(0.4) }
+        if isOperator(k) { return AppTheme.uiAccent.opacity(0.3) }
+        return AppTheme.uiLine
     }
 
     private func keyForeground(_ k: String) -> Color {
         if k == "=" { return .white }
         if ["C", "⌫"].contains(k) { return .red }
-        return .primary
+        if isFunction(k) { return functionTint }
+        return Color.primary
     }
 
     private func press(_ k: String) {
@@ -263,96 +340,107 @@ struct CalculatorPane: View {
 
 struct ConverterPane: View {
     @ObservedObject var store: WorkspaceStore
-    @State private var type = "length"
-    @State private var from = "meter"
-    @State private var to = "kilometer"
+    @State private var catalog: [ConvertType] = []
+    @State private var catalogFailed = false
+    @State private var type = ""
+    @State private var from = ""
+    @State private var to = ""
     @State private var valueText = "1"
     @State private var result: String?
     @State private var resultText = ""
     @State private var converting = false
     @State private var convertTask: Task<Void, Never>?
 
-    private let types: [(String, String)] = [
-        ("length", "Longueur"), ("volume", "Volume"),
-        ("capacity", "Capacité"), ("currency", "Devise"),
-    ]
-
-    private let units: [String: [(String, String)]] = [
-        "length": [("meter", "m"), ("kilometer", "km"), ("centimeter", "cm"),
-                   ("millimeter", "mm"), ("micrometer", "µm"), ("inch", "in"),
-                   ("foot", "ft"), ("yard", "yd"), ("mile", "mi"),
-                   ("nautical-mile", "nmi"), ("light-year", "al"), ("parsec", "pc")],
-        "volume": [("liter", "L"), ("milliliter", "mL"), ("cubic-meter", "m³"),
-                   ("cubic-centimeter", "cm³"), ("gallon-us", "gal US"),
-                   ("gallon-uk", "gal UK"), ("pint-us", "pt US"), ("quart-us", "qt US"),
-                   ("cup-us", "cup US"), ("tablespoon-us", "c. à s."), ("teaspoon-us", "c. à c."),
-                   ("fluid-ounce-us", "fl oz US"), ("barrel", "baril")],
-        "capacity": [("liter", "L"), ("milliliter", "mL"), ("cubic-meter", "m³"),
-                     ("gallon-us", "gal US"), ("gallon-uk", "gal UK"), ("pint-us", "pt US"),
-                     ("quart-us", "qt US"), ("cup-us", "cup US"), ("decaliter", "daL"),
-                     ("hectoliter", "hL"), ("kiloliter", "kL"), ("peck", "pichet"), ("bushel", "boisseau")],
-        "currency": [("EUR", "€"), ("USD", "$"), ("GBP", "£"), ("CHF", "CHF"),
-                     ("JPY", "¥"), ("CAD", "CA$"), ("AUD", "A$"), ("CNY", "¥ CN"),
-                     ("INR", "₹"), ("BRL", "R$"), ("MXN", "MX$"), ("TRY", "₺")],
-    ]
+    private var typeDef: ConvertType? { catalog.first { $0.key == type } }
+    private var unitList: [ConvertUnit] { typeDef?.units ?? [] }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                // Types — pastilles .st-conv-type du site.
-                FlowLayout(spacing: 7) {
-                    ForEach(types, id: \.0) { t in
+            if catalogFailed {
+                ContentUnavailableView("Unités indisponibles",
+                                       systemImage: "wifi.exclamationmark",
+                                       description: Text("Impossible de charger le catalogue de conversion."))
+                    .padding(.top, 60)
+            } else if catalog.isEmpty {
+                ProgressView().padding(.top, 60)
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Catégories — pastilles .st-conv-type du site.
+                    FlowLayout(spacing: 7) {
+                        ForEach(catalog) { t in
+                            Button {
+                                selectType(t.key)
+                            } label: {
+                                Text(t.label)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .padding(.horizontal, 14).padding(.vertical, 8)
+                                    .background(type == t.key ? AppTheme.uiAccent.opacity(0.14) : AppTheme.uiPanel,
+                                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(type == t.key ? AppTheme.uiAccent.opacity(0.35) : AppTheme.uiLine,
+                                                lineWidth: 1))
+                                    .foregroundStyle(type == t.key ? AppTheme.uiAccent : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Grille De ⇄ Vers — .st-conv-grid du site.
+                    HStack(alignment: .bottom, spacing: 10) {
+                        convGroup(label: "De", isResult: false)
                         Button {
-                            type = t.0
-                            let list = units[t.0] ?? []
-                            from = list.first?.0 ?? ""
-                            to = list.count > 1 ? list[1].0 : list.first?.0 ?? ""
-                            result = nil
-                            resultText = ""
+                            swap(&from, &to)
                             scheduleConvert()
                         } label: {
-                            Text(t.1)
-                                .font(.system(size: 13, weight: .semibold))
-                                .padding(.horizontal, 14).padding(.vertical, 8)
-                                .background(type == t.0 ? AppTheme.uiAccent.opacity(0.14) : AppTheme.uiPanel,
-                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(type == t.0 ? AppTheme.uiAccent.opacity(0.35) : AppTheme.uiLine,
-                                            lineWidth: 1))
-                                .foregroundStyle(type == t.0 ? AppTheme.uiAccent : Color.secondary)
+                            Image(systemName: "arrow.left.arrow.right")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(AppTheme.uiAccent)
+                                .frame(width: 38, height: 38)
+                                .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
+                        convGroup(label: "Vers", isResult: true)
                     }
-                }
 
-                // Grille De ⇄ Vers — .st-conv-grid du site.
-                HStack(alignment: .bottom, spacing: 10) {
-                    convGroup(label: "De", isResult: false)
-                    Button {
-                        swap(&from, &to)
-                        scheduleConvert()
-                    } label: {
-                        Image(systemName: "arrow.left.arrow.right")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(AppTheme.uiAccent)
-                            .frame(width: 38, height: 38)
-                            .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    convGroup(label: "Vers", isResult: true)
+                    // Ligne résultat — .st-conv-result du site.
+                    Text(resultText)
+                        .font(.callout)
+                        .foregroundStyle(AppTheme.uiAccent)
+                        .frame(minHeight: 18, alignment: .leading)
                 }
-
-                // Ligne résultat — .st-conv-result du site.
-                Text(resultText)
-                    .font(.callout)
-                    .foregroundStyle(AppTheme.uiAccent)
-                    .frame(minHeight: 18, alignment: .leading)
+                .padding(16)
             }
-            .padding(16)
         }
         .scrollContentBackground(.hidden)
-        .task { scheduleConvert() }
+        .background { store.theme.backgroundView() }
+        .task { await loadCatalog() }
+    }
+
+    private func selectType(_ key: String) {
+        type = key
+        let list = unitList
+        from = list.first?.unitId ?? ""
+        to = list.count > 1 ? list[1].unitId : list.first?.unitId ?? ""
+        result = nil
+        resultText = ""
+        scheduleConvert()
+    }
+
+    private func loadCatalog() async {
+        do {
+            catalog = try await store.api.convertCatalog()
+            if let first = catalog.first {
+                type = first.key
+                from = first.units.first?.unitId ?? ""
+                to = first.units.count > 1 ? first.units[1].unitId : first.units.first?.unitId ?? ""
+                scheduleConvert()
+            } else {
+                catalogFailed = true
+            }
+        } catch {
+            catalogFailed = true
+        }
     }
 
     /// Groupe « De » / « Vers » — label + champ valeur + select unité,
@@ -388,8 +476,8 @@ struct ConverterPane: View {
     /// Select d'unité — .st-conv-group select : panel + bordure, menu.
     private func unitPicker(_ selection: Binding<String>) -> some View {
         Picker("Unité", selection: selection) {
-            ForEach(units[type] ?? [], id: \.0) { u in
-                Text("\(u.0) (\(u.1))").tag(u.0)
+            ForEach(unitList) { u in
+                Text(u.label).tag(u.unitId)
             }
         }
         .pickerStyle(.menu)
@@ -421,12 +509,169 @@ struct ConverterPane: View {
         do {
             let r = try await store.api.convert(type: type, value: value, from: from, to: to)
             result = r
-            let fLabel = units[type]?.first { $0.0 == from }?.1 ?? from
-            let tLabel = units[type]?.first { $0.0 == to }?.1 ?? to
+            let fLabel = unitList.first { $0.unitId == from }?.label ?? from
+            let tLabel = unitList.first { $0.unitId == to }?.label ?? to
             resultText = "\(valueText) \(fLabel) = \(r) \(tLabel)"
         } catch {
             result = nil
             resultText = "Échec de la conversion"
         }
+    }
+}
+
+// MARK: - Traducteur
+
+struct TranslatorPane: View {
+    @ObservedObject var store: WorkspaceStore
+    @State private var source = ""
+    @State private var target = "anglais"
+    @State private var output = ""
+    @State private var translating = false
+    @State private var error: String?
+    /// Une seule conversation « Traducteur » par appareil — pas de spam
+    /// dans l'historique IA.
+    @AppStorage("translator.conversationId") private var conversationId = ""
+
+    /// (clé picker, nom pour le prompt IA)
+    private let languages: [(String, String)] = [
+        ("français", "français"), ("anglais", "anglais"), ("espagnol", "espagnol"),
+        ("allemand", "allemand"), ("italien", "italien"), ("portugais", "portugais"),
+        ("néerlandais", "néerlandais"), ("polonais", "polonais"),
+        ("suédois", "suédois"), ("danois", "danois"), ("norvégien", "norvégien"),
+        ("finnois", "finnois"), ("turc", "turc"), ("russe", "russe"),
+        ("ukrainien", "ukrainien"), ("arabe", "arabe"), ("hébreu", "hébreu"),
+        ("persan", "persan"), ("chinois", "chinois simplifié"), ("japonais", "japonais"),
+        ("coréen", "coréen"), ("vietnamien", "vietnamien"), ("thaï", "thaï"),
+        ("latin", "latin"), ("espéranto", "espéranto"),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                // Texte source
+                TextEditor(text: $source)
+                    .font(.body)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .frame(minHeight: 120)
+                    .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+
+                // Langues + action
+                HStack(spacing: 10) {
+                    languagePicker(title: "Vers", selection: $target)
+                    Button {
+                        Task { await translate() }
+                    } label: {
+                        if translating {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(AppTheme.uiAccent)
+                    .disabled(source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || translating)
+                }
+
+                if let error {
+                    Text(error)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                }
+
+                // Résultat
+                if !output.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Traduction").font(.headline)
+                            Spacer()
+                            Button {
+                                UIPasteboard.general.string = output
+                            } label: {
+                                Label("Copier", systemImage: "doc.on.doc")
+                                    .font(.callout.weight(.semibold))
+                            }
+                            .foregroundStyle(AppTheme.uiAccent)
+                        }
+                        Text(output)
+                            .font(.body)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(14)
+                    .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+                }
+            }
+            .padding(16)
+        }
+        .scrollContentBackground(.hidden)
+        .background { store.theme.backgroundView() }
+        .navigationTitle("Traducteur")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func languagePicker(title: String, selection: Binding<String>) -> some View {
+        Menu {
+            ForEach(languages, id: \.0) { lang in
+                Button(lang.0) { selection.wrappedValue = lang.0 }
+            }
+        } label: {
+            HStack {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(selection.wrappedValue)
+                    .font(.system(size: 14, weight: .semibold))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+        }
+    }
+
+    private func translate() async {
+        let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !translating else { return }
+        translating = true
+        error = nil
+        defer { translating = false }
+        do {
+            if conversationId.isEmpty {
+                conversationId = UUID().uuidString
+            }
+            let prompt = """
+            Traduis le texte suivant en \(target). Réponds UNIQUEMENT avec la traduction, \
+            sans commentaire, sans guillemets ni préambule.
+
+            \(text)
+            """
+            let (reply, _) = try await store.api.aiChat(
+                prompt: prompt, category: "basic",
+                conversationId: conversationId,
+                conversationName: "Traducteur")
+            output = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch {
+            self.error = "Traduction impossible pour le moment."
+        }
+    }
+}
+
+// MARK: - Grapheur
+
+/// Outil en cours de développement — page volontairement vide pour l'instant.
+struct GrapherPane: View {
+    @ObservedObject var store: WorkspaceStore
+
+    var body: some View {
+        Color.clear
+            .background { store.theme.backgroundView() }
+            .navigationTitle("Grapheur")
+            .navigationBarTitleDisplayMode(.inline)
     }
 }

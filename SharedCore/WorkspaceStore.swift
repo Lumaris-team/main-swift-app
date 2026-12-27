@@ -38,9 +38,20 @@ final class WorkspaceStore: ObservableObject {
         if !s.isEmpty { subjects = s }
         let c = mirror.rows(database: "subjects_data", table: "chapters")
         if !c.isEmpty { chapters = c }
-        let customization = mirror.rows(database: "settings", table: "customization")
-        if let row = customization.first, !row.isEmpty {
-            theme = AppTheme(settings: row)
+        // customization est clé/valeur : une ligne par setting, `active` = valeur.
+        var themeSettings: [String: Any] = [:]
+        for row in mirror.rows(database: "settings", table: "customization") {
+            let key = J.str(row, "setting")
+            let value = J.str(row, "active")
+            if !key.isEmpty, !value.isEmpty { themeSettings[key] = value }
+        }
+        // Compat ancien dump wide-row (background_color_1…) : une seule ligne.
+        if themeSettings.isEmpty, let row = mirror.rows(database: "settings", table: "customization").first, !row.isEmpty,
+           row["color1"] != nil || row["background_color_1"] != nil || row["color2"] != nil {
+            themeSettings = row
+        }
+        if !themeSettings.isEmpty {
+            theme = AppTheme(settings: themeSettings)
         }
     }
 
@@ -104,7 +115,8 @@ final class WorkspaceStore: ObservableObject {
             lastError = error.localizedDescription
         }
         if let resp = try? await settingsResp,
-           let settings = J.dict(J.dict(resp)?["settings"]) {
+           let settings = J.dict(J.dict(resp)?["settings"]),
+           settings["color1"] != nil || settings["color2"] != nil || settings["background_color_1"] != nil {
             theme = AppTheme(settings: settings)
         }
         persistAndDump(tasksTables: tables, subjectsRows: subjects, chapterRows: chapters)

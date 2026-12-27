@@ -57,7 +57,9 @@ struct LoginView: View {
                 .padding(.horizontal, 32)
                 HStack(spacing: 24) {
                     Link("Découvrir sans compte", destination: URL(string: Config.siteBase + "/#fonctionnalites")!)
-                    Link("Rejoindre un quiz", destination: URL(string: Config.siteBase + "/lumaquiz")!)
+                    LumaQuizJoinButton {
+                        Text("Rejoindre un quiz")
+                    }
                 }
                 Spacer()
             }

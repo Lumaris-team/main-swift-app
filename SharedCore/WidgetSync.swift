@@ -11,8 +11,10 @@ enum WidgetSync {
     private static var lastRun: Date = .distantPast
     private static let minInterval: TimeInterval = 300 // 5 min
 
-    private static let gradeTerms = ["trimestre1", "trimestre2", "trimestre3", "examen_blanc", "annee"]
-    private static let termLabels = ["trimestre1": "T1", "trimestre2": "T2", "trimestre3": "T3", "examen_blanc": "EB", "annee": "Année"]
+    private static let gradeTerms = ["trimestre1", "trimestre2", "trimestre3", "semestre1", "semestre2", "examen_blanc", "annee"]
+    private static let termLabels = ["trimestre1": "T1", "trimestre2": "T2", "trimestre3": "T3",
+                                     "semestre1": "S1", "semestre2": "S2",
+                                     "examen_blanc": "EB", "annee": "Année"]
     private static let dayNames = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"]
     private static let dayOrder = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 
@@ -143,14 +145,14 @@ enum WidgetSync {
                 guard let t = J.dict(term), let avg = t["moyenne_generale"] as? Double, avg.isFinite, avg >= 0 else { continue }
                 avgPayload[key] = (avg * 100).rounded() / 100
             }
-            // Widget: prefer "annee"
-            if let year = avgPayload["annee"] as? Double {
-                snap.average = year
-                snap.averageLabel = "Moyenne année"
-            } else if let term = ["trimestre3", "trimestre2", "trimestre1", "examen_blanc"].first(where: { avgPayload[$0] != nil }),
-                      let average = avgPayload[term] as? Double {
+            // Widget: current school period first, then year, then latest term.
+            let preferred = [J.optStr(grades ?? [:], "currentPeriod"), "annee",
+                             "trimestre3", "semestre2", "trimestre2", "semestre1",
+                             "trimestre1", "examen_blanc"].compactMap { $0 }
+            if let term = preferred.first(where: { avgPayload[$0] != nil }),
+               let average = avgPayload[term] as? Double {
                 snap.average = average
-                snap.averageLabel = "Moyenne " + (termLabels[term] ?? term)
+                snap.averageLabel = term == "annee" ? "Moyenne année" : "Moyenne " + (termLabels[term] ?? term)
             }
         }
         saveJSON("averages", avgPayload)
