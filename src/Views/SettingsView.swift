@@ -115,7 +115,8 @@ struct SettingsView: View {
     }
 
     private var personalizationSection: some View {
-        Section("Personnalisation") {            Picker("Type", selection: $backgroundType) {
+        Section {
+            Picker("Type", selection: $backgroundType) {
                 Text("Dégradé").tag("gradient")
                 Text("Uni").tag("solid")
             }
@@ -185,6 +186,8 @@ struct SettingsView: View {
             if let error {
                 Text(error).foregroundStyle(AppTheme.uiDanger).font(.footnote)
             }
+        } header: {
+            Text("Personnalisation")
         } footer: {
             Text("Les réglages sont prévisualisés en direct — « Enregistrer » les synchronise avec le site. « Réinitialiser » restaure les valeurs d'origine dans le brouillon, sans rien sauvegarder.")
         }
