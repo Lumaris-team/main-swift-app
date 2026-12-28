@@ -4,6 +4,7 @@ import SwiftUI
 /// service est momentanément indisponible.
 struct WidgetDetail: View {
     @ObservedObject var store: WorkspaceStore
+    @ObservedObject private var edSession = EDSessionKeeper.shared
     let destination: WidgetDestination
     @Environment(\.dismiss) private var dismiss
     @State private var snapshot = WidgetSnapshotStore.load()
@@ -150,6 +151,14 @@ struct WidgetDetail: View {
     var body: some View {
         NavigationStack {
             List {
+                if (destination == .grades || destination == .homework),
+                   let error = edSession.lastError {
+                    Section {
+                        EDLoginErrorNotice(message: error)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                            .listRowBackground(Color.clear)
+                    }
+                }
                 switch destination {
                 case .grades:
                     if let average = snapshot?.average {

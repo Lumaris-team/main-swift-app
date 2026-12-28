@@ -26,14 +26,21 @@ final class LumaActivityManager: ObservableObject {
 
     func begin(phase: LumaActivityPhase, palette: LumaPalette) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let content = ActivityContent(state: .init(phase: phase), staleDate: Date().addingTimeInterval(30 * 60))
+        let content = ActivityContent<LumaActivityAttributes.ContentState>(
+            state: LumaActivityAttributes.ContentState(phase: phase),
+            staleDate: Date().addingTimeInterval(30 * 60)
+        )
         if let activity {
             Task { await activity.update(content) }
             isActive = true
             return
         }
         do {
-            let created = try Activity.request(attributes: .init(palette: palette.rawValue, startedAt: .now), content: content)
+            let attributes = LumaActivityAttributes(palette: palette.rawValue, startedAt: Date())
+            let created = try Activity<LumaActivityAttributes>.request(
+                attributes: attributes,
+                content: content
+            )
             activity = created
             isActive = true
             watch(created)
@@ -42,7 +49,10 @@ final class LumaActivityManager: ObservableObject {
 
     func update(phase: LumaActivityPhase) {
         guard let activity else { return }
-        let content = ActivityContent(state: .init(phase: phase), staleDate: Date().addingTimeInterval(30 * 60))
+        let content = ActivityContent<LumaActivityAttributes.ContentState>(
+            state: LumaActivityAttributes.ContentState(phase: phase),
+            staleDate: Date().addingTimeInterval(30 * 60)
+        )
         Task { await activity.update(content) }
     }
 

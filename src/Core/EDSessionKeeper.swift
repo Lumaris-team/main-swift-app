@@ -18,7 +18,7 @@ extension Notification.Name {
 /// la question et `pendingQCMModel` permet de la présenter sans refaire le
 /// login ; sans UI (tâche BG), l'attente est annulée proprement.
 @MainActor
-final class EDSessionKeeper {
+final class EDSessionKeeper: ObservableObject {
     static let shared = EDSessionKeeper()
     private init() {}
 
@@ -37,15 +37,28 @@ final class EDSessionKeeper {
 
     /// Raison du dernier refus/échec — pour que l'utilisateur sache pourquoi
     /// l'actualisation n'a rien donné.
-    private(set) var lastError: String?
+    @Published private(set) var lastError: String?
     /// Login réussi mais l'un des flux ED n'a pas pu être importé.
-    private(set) var lastWarning: String?
+    @Published private(set) var lastWarning: String?
     /// Modèle suspendu sur le QCM 2FA — présenté par RootView pour que
     /// l'utilisateur réponde sans ressaisir ses identifiants.
     private(set) var pendingQCMModel: EDReconnectModel?
 
     private var running = false
     private var lastAttempt: Date?
+
+    /// Publie aussi les erreurs d'une reconnexion manuelle, pas seulement
+    /// celles d'un login silencieux, afin que les espaces ED affichent le
+    /// message exact reçu par l'iPhone.
+    func recordLoginError(_ message: String) {
+        lastError = message
+        lastWarning = nil
+    }
+
+    func clearLoginStatus() {
+        lastError = nil
+        lastWarning = nil
+    }
 
     var enabled: Bool {
         get { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }

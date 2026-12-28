@@ -5,6 +5,7 @@ import SwiftUI
 /// + échéances, panneaux Devoirs ED / Notes / Contrôles, accès rapide.
 struct HomeView: View {
     @ObservedObject var store: WorkspaceStore
+    @ObservedObject private var edSession = EDSessionKeeper.shared
     @EnvironmentObject private var auth: AuthManager
     @Binding var tab: Int
     @State private var selected: Deadline?
@@ -69,6 +70,9 @@ struct HomeView: View {
                     if let error = store.lastError {
                         Label(error, systemImage: "exclamationmark.triangle").font(.callout)
                         Button("Réessayer") { Task { await store.loadAll() } }
+                    }
+                    if let error = edSession.lastError {
+                        EDLoginErrorNotice(message: error)
                     }
                     kpiStrip
                     weekPanel

@@ -4,6 +4,7 @@ import SwiftUI
 /// iPhone layout: week picker → day chips → course cards.
 struct TimetableView: View {
     @ObservedObject var store: WorkspaceStore
+    @ObservedObject private var edSession = EDSessionKeeper.shared
     var widgetRequest: Date? = nil
 
     @State private var data: [String: Any]?
@@ -194,6 +195,11 @@ struct TimetableView: View {
                     .padding(.horizontal)
                     .padding(.top, 6)
             }
+            if let error = edSession.lastError {
+                EDLoginErrorNotice(message: error)
+                    .padding(.horizontal)
+                    .padding(.top, 6)
+            }
             if let notice {
                 Label(notice, systemImage: "exclamationmark.bubble")
                     .font(.caption)
@@ -362,8 +368,8 @@ struct TimetableView: View {
                 openReconnect()
             } else {
                 // Identifiants présents mais login impossible : dire pourquoi
-                // au lieu d'un refresh visiblement « sans effet ».
-                notice = keeper.lastError
+                // via l'état partagé affiché dans Planning, Notes et Devoirs.
+                notice = nil
             }
         }
         await load()

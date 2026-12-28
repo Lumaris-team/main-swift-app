@@ -118,7 +118,12 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     func startFull() {
         let u = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let p = password
-        guard !u.isEmpty, !p.isEmpty else { error = "Identifiant et mot de passe requis."; return }
+        guard !u.isEmpty, !p.isEmpty else {
+            let message = "Identifiant et mot de passe requis."
+            error = message
+            EDSessionKeeper.shared.recordLoginError(message)
+            return
+        }
         run { await self.fullFlow(user: u, pass: p) }
     }
 
@@ -135,6 +140,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
 
     private func run(_ work: @escaping () async throws -> Void) {
         phase = .running; error = nil; status = ""
+        EDSessionKeeper.shared.clearLoginStatus()
         Task {
             do { try await work() } catch { self.fail(error.localizedDescription) }
         }
@@ -144,6 +150,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         phase = .failed
         error = message
         status = ""
+        EDSessionKeeper.shared.recordLoginError(message)
         // Mode silencieux : prévenir le keeper (onDone = reset + éventuel
         // fallback sheet côté vue) — sinon `running` resterait bloqué.
         if silent { complete() }

@@ -1,6 +1,31 @@
 import SwiftUI
 import UIKit
 
+/// Message reçu par l'iPhone pendant une connexion ÉcoleDirecte.
+/// Partagé entre les espaces Planning, Notes et Devoirs.
+struct EDLoginErrorNotice: View {
+    let message: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label("ÉcoleDirecte — connexion impossible", systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline.weight(.semibold))
+            Text(message)
+                .font(.footnote)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(AppTheme.uiDanger)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.uiDanger.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(AppTheme.uiDanger.opacity(0.22), lineWidth: 1)
+        }
+    }
+}
+
 /// Capsule filter bar — pill selector styled after the web accent.
 struct PillPicker: View {
     let options: [String]

@@ -273,7 +273,11 @@ struct LumaAssistantView: View {
                         }.buttonStyle(.plain)
                     }
                 }
-                Section { Text("Le même choix est utilisé sur le site, dans l’app et dans l’Îlot dynamique.").font(.footnote).foregroundStyle(.secondary) }
+                Section {
+                    Text("Le même choix est utilisé sur le site, dans l’app et dans l’Îlot dynamique.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Link("Voix et données personnelles", destination: URL(string: "https://lumaris.fr.eu.org/security#donnees")!)
+                }
             }
             .navigationTitle("Apparence de Luma")
             .navigationBarTitleDisplayMode(.inline)
