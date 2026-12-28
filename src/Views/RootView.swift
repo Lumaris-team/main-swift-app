@@ -57,7 +57,7 @@ struct WorkspaceTabs: View {
         pending = nil
         widgetSheet = nil
         switch destination {
-        case .planning, .tomorrow:
+        case .planning, .tomorrow, .week:
             tab = 2
             planningRequest = Calendar.current.date(byAdding: .day, value: destination == .tomorrow ? 1 : 0, to: Date())
         case .tasks:
@@ -65,6 +65,7 @@ struct WorkspaceTabs: View {
             tasksRequest = Date()
         case .subjects: tab = 1
         case .home: tab = 4
+        case .shortcuts: tab = 4
         case .pomodoro:
             tab = 3
             widgetSheet = .pomodoro

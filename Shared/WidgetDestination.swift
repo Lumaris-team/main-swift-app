@@ -1,8 +1,8 @@
 import Foundation
 
 // No account, personal data or executable payloads in widget URLs.
-enum WidgetDestination: String, Identifiable {
-    case home, tasks, newTask, planning, tomorrow, subjects, review, grades, homework, exams, assistant, pomodoro
+enum WidgetDestination: String, Identifiable, Hashable {
+    case home, tasks, newTask, planning, tomorrow, week, shortcuts, subjects, review, grades, homework, exams, assistant, pomodoro
     var id: String { rawValue }
     var url: URL { URL(string: "lumaris://widget/" + rawValue)! }
 

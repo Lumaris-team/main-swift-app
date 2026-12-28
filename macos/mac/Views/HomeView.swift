@@ -50,7 +50,10 @@ struct HomeView: View {
                         link("Tâches", "checklist", "checklist") { TasksView(store: store) }
                         link("Planning", "calendar", "calendar") { TimetableView(store: store) }
                         link("Matières", "book.fill", "book.closed") { SubjectsView(store: store) }
+                        link("Notes", "chart.bar.fill", "chart.bar.fill") { SchoolDataView(store: store, section: .grades) }
+                        link("Devoirs", "book.closed.fill", "book.closed.fill") { SchoolDataView(store: store, section: .homework) }
                         link("Intelligence IA", "sparkles", "sparkles") { AIView(store: store) }
+                        link("Pomodoro", "timer", "timer") { MacPomodoroView(store: store) }
                         link("Fichiers", "folder.fill", "folder") { FilesView(store: store) }
                         link("Websites", "globe", "globe") { WebsitesView(store: store) }
                         link("Outils", "wrench.and.screwdriver.fill", "wrench") { ToolsView(store: store) }

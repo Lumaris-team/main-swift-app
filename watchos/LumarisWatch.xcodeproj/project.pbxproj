@@ -51,6 +51,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				LearningSessionViews.swift,
+				LumarisWatch-Info.plist,
 			);
 			target = BB00000000000000000022 /* LumarisWatchWidgets */;
 		};
@@ -58,6 +59,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				LearningSessionViews.swift,
+				LumarisWatch-Info.plist,
 			);
 			target = BB00000000000000000008 /* LumarisWatch */;
 		};
@@ -366,9 +368,8 @@
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = NM3KC7FRAU;
 				ENABLE_PREVIEWS = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = Lumaris;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = watch/LumarisWatch-Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -394,9 +395,8 @@
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = NM3KC7FRAU;
 				ENABLE_PREVIEWS = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = Lumaris;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = watch/LumarisWatch-Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

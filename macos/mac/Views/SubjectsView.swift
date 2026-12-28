@@ -108,6 +108,7 @@ struct SubjectDetailView: View {
     @State private var newChapter = false
     @State private var confirmDelete = false
     @State private var showSynthesis = false
+    @State private var showQuiz = false
 
     private var chapters: [[String: Any]] {
         store.chaptersOf(J.int(subject, "subject_id"))
@@ -119,6 +120,9 @@ struct SubjectDetailView: View {
                 Section("Révision globale") {
                     Button { showSynthesis = true } label: {
                         Label("Synthèse de \(J.str(subject, "subject_name"))", systemImage: "sparkles")
+                    }
+                    Button { showQuiz = true } label: {
+                        Label("Créer un LumaQuiz", systemImage: "sparkles.rectangle.stack")
                     }
                 }
                 Section {
@@ -197,6 +201,10 @@ struct SubjectDetailView: View {
                 GlobalSynthesisView(store: store, subjectId: J.int(subject, "subject_id"),
                                     subjectName: J.str(subject, "subject_name"))
             }
+            .sheet(isPresented: $showQuiz) {
+                MacLumaQuizView(store: store, subjectID: J.int(subject, "subject_id"),
+                                subjectName: J.str(subject, "subject_name"))
+            }
         }
         .frostedSheet()
     }
@@ -220,6 +228,8 @@ struct ChapterDetailView: View {
     @State private var askModel = ""
     @State private var askQuota = ""
     @State private var showAskPreferences = false
+    @State private var showGrapher = false
+    @State private var showQuiz = false
     @AppStorage("ai.chat.style") private var chatStyle = "balanced"
     @AppStorage("ai.chat.detail") private var chatDetail = "balanced"
     @AppStorage("ai.chat.language") private var chatLanguage = "auto"
@@ -302,6 +312,19 @@ struct ChapterDetailView: View {
                 }
 
                 ChapterLearningSection(store: store, chapter: chapter)
+
+                Section("Outils du chapitre") {
+                    Button {
+                        showGrapher = true
+                    } label: {
+                        Label("Ouvrir le grapheur de cette matière", systemImage: "chart.xyaxis.line")
+                    }
+                    Text("Les études peuvent porter un titre, des explications et être enregistrées dans la matière ou exportées en fichier JSON.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button { showQuiz = true } label: {
+                        Label("Créer un LumaQuiz sur ce chapitre", systemImage: "sparkles.rectangle.stack")
+                    }
+                }
 
                 Section("Questionner l’IA sur ce chapitre") {
                     VStack(alignment: .leading, spacing: 10) {
@@ -441,6 +464,19 @@ struct ChapterDetailView: View {
                 AIChatPreferencesSheet(style: $chatStyle, detail: $chatDetail,
                                        language: $chatLanguage, presentation: $chatPresentation,
                                        customInstructions: $chatCustomInstructions)
+            }
+            .sheet(isPresented: $showGrapher) {
+                NavigationStack {
+                    MacGrapherView(store: store, initialSubjectID: J.int(chapter, "subject_id"))
+                }
+                .frame(minWidth: 1050, minHeight: 720)
+            }
+            .sheet(isPresented: $showQuiz) {
+                MacLumaQuizView(store: store,
+                                subjectID: J.int(chapter, "subject_id"),
+                                subjectName: store.subjectName(J.int(chapter, "subject_id")),
+                                chapterID: J.int(chapter, "lesson_id"),
+                                chapterName: J.str(chapter, "lesson_name"))
             }
             .task { await loadAskModels() }
         }

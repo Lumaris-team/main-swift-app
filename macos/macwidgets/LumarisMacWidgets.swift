@@ -519,7 +519,7 @@ struct CancelledWidget: Widget {
                 .containerBackground(widgetBG, for: .widget)
         }
         .configurationDisplayName("Cours annulés")
-        .description("Les cours annulés des semaines A et B.")
+        .description("Les prochaines annulations ÉcoleDirecte avec leur date et leur horaire.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -541,20 +541,29 @@ struct CancelledWidgetView: View {
             if family == .systemMedium {
                 ForEach(Array(courses.prefix(3).enumerated()), id: \.offset) { _, c in
                     HStack(spacing: 6) {
-                        Text("\(WP.str(c, "week"))·\(WP.str(c, "day").capitalized)")
-                            .font(.caption2.weight(.bold)).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
+                        Text(dateLabel(c))
+                            .font(.caption2.weight(.bold)).foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
                         Text(WP.str(c, "subject")).font(.caption.weight(.medium)).lineLimit(1)
                         Spacer(minLength: 0)
                         Text("\(WP.str(c, "start"))–\(WP.str(c, "end"))").font(.caption2).foregroundStyle(.tertiary)
                     }
                 }
             } else if let first = courses.first {
-                Text("\(WP.str(first, "day").capitalized) \(WP.str(first, "week")) : \(WP.str(first, "subject"))")
+                Text("\(dateLabel(first)) : \(WP.str(first, "subject"))")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
         }
         .padding(14)
+    }
+
+    private func dateLabel(_ course: [String: Any]) -> String {
+        if let date = WidgetSnapshot.civilDay(WP.str(course, "date")) {
+            return date.formatted(.dateTime.locale(Locale(identifier: "fr_FR")).weekday(.abbreviated).day().month(.abbreviated))
+        }
+        let week = WP.str(course, "week")
+        let day = WP.str(course, "day").capitalized
+        return [day, week.isEmpty ? "" : "semaine \(week)"].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -766,6 +775,206 @@ struct DashboardWidgetView: View {
     }
 }
 
+// MARK: - 14. Demain
+
+struct TomorrowWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "TomorrowWidget", provider: SnapshotProvider()) { entry in
+            TomorrowWidgetView(entry: entry)
+                .containerBackground(widgetBG, for: .widget)
+                .widgetURL(WidgetDestination.tomorrow.url)
+        }
+        .configurationDisplayName("Demain")
+        .description("Le premier cours, les devoirs et les échéances de demain.")
+        .supportedFamilies([.systemMedium, .systemLarge])
+    }
+}
+
+struct TomorrowWidgetView: View {
+    let entry: SnapshotEntry
+    @Environment(\.widgetFamily) private var family
+
+    private var tomorrow: Date { Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: entry.date)) ?? entry.date }
+    private var courses: [WidgetSnapshot.Course] {
+        (entry.snapshot?.courses ?? []).filter { !$0.cancelled && Calendar.current.isDate($0.start, inSameDayAs: tomorrow) }.sorted { $0.start < $1.start }
+    }
+    private var deadlines: [WidgetSnapshot.Deadline] {
+        ((entry.snapshot?.tasks ?? []) + (entry.snapshot?.homework ?? []) + (entry.snapshot?.exams ?? []))
+            .filter { $0.date.map { Calendar.current.isDate($0, inSameDayAs: tomorrow) } ?? false }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Label("Demain", systemImage: "sunrise.fill").font(.caption2.weight(.bold)).foregroundStyle(accent)
+                Spacer(); Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
+            }
+            if let next = courses.first {
+                Text(next.subject).font(.title3.bold()).lineLimit(1)
+                Text("\(next.start.formatted(date: .omitted, time: .shortened)) · \(next.room.isEmpty ? "salle à confirmer" : next.room)")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else { EmptyHint(text: "Pas de cours prévu") }
+            ForEach(Array(deadlines.prefix(family == .systemLarge ? 4 : 2).enumerated()), id: \.offset) { _, item in
+                HStack(spacing: 6) {
+                    Image(systemName: item.kind == "devoir" ? "book.closed" : "checkmark.circle").foregroundStyle(item.kind == "devoir" ? .orange : accent)
+                    Text(item.subject.isEmpty ? item.title : "\(item.subject) · \(item.title)").lineLimit(1)
+                }.font(.caption2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+    }
+}
+
+// MARK: - 15. Semaine
+
+struct WeekWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "WeekWidget", provider: SnapshotProvider()) { entry in
+            WeekWidgetView(entry: entry)
+                .containerBackground(widgetBG, for: .widget)
+                .widgetURL(WidgetDestination.week.url)
+        }
+        .configurationDisplayName("Ma semaine")
+        .description("Repère les jours chargés et les contrôles des sept prochains jours.")
+        .supportedFamilies([.systemMedium, .systemLarge])
+    }
+}
+
+struct WeekWidgetView: View {
+    let entry: SnapshotEntry
+    @Environment(\.widgetFamily) private var family
+    private var days: [Date] { (0..<7).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: Calendar.current.startOfDay(for: entry.date)) } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Label("Ma semaine", systemImage: "calendar.day.timeline.left").font(.caption2.weight(.bold)).foregroundStyle(accent)
+                Spacer(); Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
+            }
+            ForEach(days, id: \.self) { day in
+                let count = dayCount(day)
+                HStack(spacing: 8) {
+                    Text(day.formatted(.dateTime.locale(Locale(identifier: "fr_FR")).weekday(.abbreviated).day()))
+                        .font(.caption.weight(Calendar.current.isDateInToday(day) ? .bold : .medium))
+                        .frame(width: 72, alignment: .leading)
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.08))
+                            Capsule().fill(count.exams > 0 ? .orange : accent.opacity(0.8))
+                                .frame(width: count.total == 0 ? 0 : max(8, proxy.size.width * min(CGFloat(count.total) / 8, 1)))
+                        }
+                    }.frame(height: 7)
+                    Text("\(count.total)").font(.caption2.monospacedDigit().weight(.semibold)).frame(width: 18, alignment: .trailing)
+                    if count.exams > 0 { Image(systemName: "flag.fill").font(.caption2).foregroundStyle(.orange) }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+    }
+
+    private func dayCount(_ date: Date) -> (total: Int, exams: Int) {
+        let snap = entry.snapshot
+        let matches: ([WidgetSnapshot.Deadline]?) -> Int = { items in
+            (items ?? []).filter { $0.date.map { Calendar.current.isDate($0, inSameDayAs: date) } ?? false }.count
+        }
+        let courses = (snap?.courses ?? []).filter { !$0.cancelled && Calendar.current.isDate($0.start, inSameDayAs: date) }.count
+        return (matches(snap?.tasks) + matches(snap?.homework) + matches(snap?.exams) + courses, matches(snap?.exams))
+    }
+}
+
+// MARK: - 16. Accès rapide
+
+struct WorkspaceShortcutsWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "WorkspaceShortcutsWidget", provider: SnapshotProvider()) { entry in
+            WorkspaceShortcutsWidgetView(entry: entry)
+                .containerBackground(widgetBG, for: .widget)
+        }
+        .configurationDisplayName("Accès rapide")
+        .description("Crée une tâche ou ouvre les révisions, le planning et l’assistant.")
+        .supportedFamilies([.systemMedium, .systemLarge])
+    }
+}
+
+struct WorkspaceShortcutsWidgetView: View {
+    let entry: SnapshotEntry
+    private let actions: [(String, String, Color, WidgetDestination)] = [
+        ("Nouvelle tâche", "plus", accent, .newTask),
+        ("Réviser", "rectangle.stack.fill", violet, .review),
+        ("Planning", "calendar", .orange, .planning),
+        ("Assistant IA", "sparkles", .pink, .assistant),
+    ]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label("Accès rapide", systemImage: "bolt.fill").font(.caption2.weight(.bold)).foregroundStyle(accent)
+                Spacer(); Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
+            }
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                ForEach(Array(actions.enumerated()), id: \.offset) { item in
+                    let (title, symbol, tint, destination) = item.element
+                    Link(destination: destination.url) {
+                        Label(title, systemImage: symbol)
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .foregroundStyle(tint)
+                            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+    }
+}
+
+// MARK: - 17. Pomodoro
+
+struct PomodoroWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "PomodoroWidget", provider: SnapshotProvider()) { entry in
+            PomodoroWidgetView(entry: entry)
+                .containerBackground(widgetBG, for: .widget)
+                .widgetURL(WidgetDestination.pomodoro.url)
+        }
+        .configurationDisplayName("Pomodoro")
+        .description("Le compte à rebours de concentration ou de pause en cours.")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct PomodoroWidgetView: View {
+    let entry: SnapshotEntry
+    @Environment(\.widgetFamily) private var family
+    var body: some View {
+        let active = entry.snapshot?.pomodoroIsActive == true
+        let end = entry.snapshot?.pomodoroEnd
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Pomodoro", systemImage: "timer").font(.caption2.weight(.bold)).foregroundStyle(.pink)
+            if active, let end {
+                Text(end, style: .timer).font(.system(size: family == .systemSmall ? 27 : 36, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(accent)
+                Text(entry.snapshot?.pomodoroIsBreak == true ? "Pause active" : "Concentration").font(.caption).foregroundStyle(.secondary)
+            } else if active {
+                let seconds = Int(ceil(entry.snapshot?.pomodoroRemaining ?? 0))
+                Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
+                    .font(.system(size: family == .systemSmall ? 27 : 36, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(accent)
+                Text("En pause").font(.caption).foregroundStyle(.secondary)
+            } else {
+                let total = entry.snapshot?.pomodoroIsBreak == true ? 300 : 1500
+                Text(String(format: "%02d:%02d", total / 60, total % 60))
+                    .font(.system(size: family == .systemSmall ? 27 : 36, weight: .bold, design: .rounded)).monospacedDigit()
+                Text("Prêt à commencer").font(.caption).foregroundStyle(.secondary)
+            }
+            if family == .systemMedium { Text("Ouvrir pour démarrer ou reprendre").font(.caption2).foregroundStyle(.tertiary) }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+    }
+}
+
 // MARK: - Bundle
 
 @main
@@ -784,5 +993,9 @@ struct LumarisMacWidgetBundle: WidgetBundle {
         AveragesWidget()
         OverdueWidget()
         DashboardWidget()
+        TomorrowWidget()
+        WeekWidget()
+        WorkspaceShortcutsWidget()
+        PomodoroWidget()
     }
 }

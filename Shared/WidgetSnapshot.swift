@@ -82,6 +82,7 @@ struct WidgetSnapshot: Codable {
     var newMarksDate: Date?
     var averages: [String: Double]?
     var cardsUpdated: Date?
+    var tasksUpdated: Date?
     var scheduleUpdated: Date?
     var gradesUpdated: Date?
     var homeworkUpdated: Date?
@@ -90,6 +91,7 @@ struct WidgetSnapshot: Codable {
     var pomodoroIsBreak: Bool? = nil
     var pomodoroStart: Date? = nil
     var pomodoroEnd: Date? = nil
+    var pomodoroRemaining: Double? = nil
 
     func classes(on day: Date, calendar: Calendar = .current) -> [Course] {
         (courses ?? []).filter { !$0.cancelled && calendar.isDate($0.start, inSameDayAs: day) }
@@ -154,7 +156,7 @@ enum WidgetSnapshotStore {
     static let suiteName = "group.com.danielersen.lumaris"
     static let dataKey = "widget_snapshot_v1"
 
-    static var defaults: UserDefaults? { UserDefaults(suiteName: suiteName) }
+    static let defaults: UserDefaults? = UserDefaults(suiteName: suiteName)
 
     static func save(_ snapshot: WidgetSnapshot) {
         guard let defaults,

@@ -75,6 +75,7 @@ private enum MacSection: String, CaseIterable, Identifiable {
     case homework = "Devoirs"
     case timetable = "Planning"
     case ai = "Assistant IA"
+    case focus = "Pomodoro"
     case files = "Fichiers"
     case websites = "Sites favoris"
     case tools = "Outils"
@@ -91,6 +92,7 @@ private enum MacSection: String, CaseIterable, Identifiable {
         case .homework: return "book.closed.fill"
         case .timetable: return "calendar"
         case .ai: return "sparkles"
+        case .focus: return "timer"
         case .files: return "folder"
         case .websites: return "globe"
         case .tools: return "wrench.and.screwdriver"
@@ -136,10 +138,11 @@ struct MacWorkspaceView: View {
                     case .subjects, .review: section = .subjects
                     case .grades: section = .grades
                     case .homework: section = .homework
-                    case .planning, .tomorrow: section = .timetable
+                    case .planning, .tomorrow, .week: section = .timetable
+                    case .shortcuts: section = .home
                     case .assistant: section = .ai
                     case .exams: section = .subjects
-                    case .pomodoro: section = .tools
+                    case .pomodoro: section = .focus
                     }
                     widgetDestination = nil
                     if destination == .newTask {
@@ -183,6 +186,7 @@ struct MacWorkspaceView: View {
         case .homework: SchoolDataView(store: store, section: .homework)
         case .timetable: TimetableView(store: store)
         case .ai: AIView(store: store)
+        case .focus: MacPomodoroView(store: store)
         case .files: FilesView(store: store)
         case .websites: WebsitesView(store: store)
         case .tools: ToolsView(store: store)

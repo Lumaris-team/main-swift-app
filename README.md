@@ -9,7 +9,7 @@ Avant la connexion, « Découvrir sans compte » ouvre une démo et un catalogue
 | Dossier | Plateforme | Contenu |
 |---|---|---|
 | `Lumaris.xcodeproj` | iOS 17+ | App, widgets et extension Fichiers (`src/`, `widgets/`, `Shared/`, `FileProvider/`, `FileShared/`) |
-| `watchos/LumarisWatch.xcodeproj` | watchOS 10+ | App simplifiée (login, listes) + widgets Smart Stack / complications (`watch/`, `watchwidgets/`) |
+| `watchos/LumarisWatch.xcodeproj` | watchOS 10+ | App compacte (cours, tâches, devoirs, notes, révision, Pomodoro) + complications (`watch/`, `watchwidgets/`) |
 | `macos/LumarisMac.xcodeproj` | macOS 14+ | App complète (sidebar, menus ⌘N/⌘R, Settings) + widgets bureau/Notification Center (`mac/`, `macwidgets/`) |
 | `SharedCore/` | toutes | Code plateforme-neutre partagé par watchOS et macOS (Config, JSON, Keychain, Auth, APIClient, WorkspaceStore, WidgetSync…) |
 
@@ -22,6 +22,14 @@ Le fichier `src/Guide.json` est une ressource du bundle iOS. Depuis le dépôt v
 Les applications natives utilisent le formulaire de connexion de l’app et le trousseau Apple. Le client renouvelle les jetons à la demande. Les fichiers du miroir local sont classés par compte. Une première synchronisation en ligne est nécessaire pour remplir le miroir après la mise à jour. Les anciens fichiers sans identifiant de compte ne sont pas réimportés.
 
 Sur iPhone, le tableau de bord affiche les échéances et ouvre les fiches de tâches. Les modules métier se trouvent dans `src/Views`, les clients réseau et les données locales dans `src/Core`. Les versions Mac et montre utilisent `SharedCore`.
+
+## Application macOS
+
+Le guide de l’application Mac, de ses vues et de ses widgets est dans [docs/MACOS.md](docs/MACOS.md). La version Mac utilise une navigation native à trois zones, les menus clavier, les données du même compte Lumaris, les outils de traduction et de graphe, la création LumaQuiz et un groupe partagé avec ses widgets.
+
+## Application watchOS
+
+Le guide de l’app Apple Watch, de ses complications et de son minuteur Pomodoro est dans [docs/WATCHOS.md](docs/WATCHOS.md). Les complications utilisent le dernier snapshot synchronisé dans le groupe partagé de la montre ; ouvrir Lumaris puis tirer la liste d’accueil vers le bas pour actualiser les données.
 
 ## ÉcoleDirecte dans Autres
 
