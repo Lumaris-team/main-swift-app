@@ -65,6 +65,9 @@ struct WorkspaceTabs: View {
             tasksRequest = Date()
         case .subjects: tab = 1
         case .home: tab = 4
+        case .pomodoro:
+            tab = 3
+            widgetSheet = .pomodoro
         default: widgetSheet = destination
         }
     }
@@ -103,6 +106,8 @@ struct WorkspaceTabs: View {
                         TaskEditorView(store: store, table: "tasks", row: nil) { widgetSheet = nil }
                     case .assistant:
                         AIView(store: store)
+                    case .pomodoro:
+                        NavigationStack { FocusPane(store: store) }
                     default:
                         WidgetDetail(store: store, destination: route)
                     }

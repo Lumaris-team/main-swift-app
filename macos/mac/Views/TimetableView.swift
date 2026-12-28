@@ -37,6 +37,10 @@ struct TimetableView: View {
             .sorted { J.str($0, "horaireDebut") < J.str($1, "horaireDebut") }
     }
 
+    private var cancelledCourses: [[String: Any]] {
+        J.array(data?["cancelledNext3Months"])
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -69,16 +73,32 @@ struct TimetableView: View {
                     ContentUnavailableView("ÉcoleDirecte indisponible", systemImage: "exclamationmark.triangle",
                                            description: Text(error))
                 } else {
-                    List(courses, id: \.self.courseId) { c in
-                        CourseCard(course: c, accent: store.theme.accent)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                    List {
+                        if !courses.isEmpty {
+                            Section("Cours du jour") {
+                                ForEach(courses, id: \.self.courseId) { c in
+                                    CourseCard(course: c, accent: store.theme.accent)
+                                        .listRowBackground(Color.clear)
+                                        .listRowSeparator(.hidden)
+                                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                                }
+                            }
+                        }
+                        if !cancelledCourses.isEmpty {
+                            Section("Cours annulés · 3 prochains mois") {
+                                ForEach(Array(cancelledCourses.enumerated()), id: \.offset) { _, c in
+                                    MacCancellationCourseCard(course: c)
+                                        .listRowBackground(Color.clear)
+                                        .listRowSeparator(.hidden)
+                                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                                }
+                            }
+                        }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .overlay {
-                        if courses.isEmpty {
+                        if courses.isEmpty && cancelledCourses.isEmpty {
                             ContentUnavailableView("Aucun cours", systemImage: "calendar",
                                                    description: Text("Pas de cours ce jour-là."))
                         }
@@ -163,6 +183,51 @@ private struct CourseCard: View {
         }
         .themeCard()
         .opacity(cancelled ? 0.5 : 1)
+    }
+}
+
+private struct MacCancellationCourseCard: View {
+    let course: [String: Any]
+
+    private var dateLabel: String {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "fr_FR")
+        parser.timeZone = TimeZone(identifier: "Europe/Paris")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let date = parser.date(from: J.str(course, "date")) else { return "Date à confirmer" }
+        let output = DateFormatter()
+        output.locale = parser.locale
+        output.timeZone = parser.timeZone
+        output.dateFormat = "EEEE d MMMM"
+        return output.string(from: date).capitalized
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "calendar.badge.exclamationmark")
+                .foregroundStyle(.red)
+                .frame(width: 34, height: 34)
+                .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(J.str(course, "subject").isEmpty ? "Cours" : J.str(course, "subject"))
+                    .font(.body.weight(.semibold))
+                HStack(spacing: 5) {
+                    Text(dateLabel)
+                    let start = J.str(course, "horaireDebut")
+                    let end = J.str(course, "horaireFin")
+                    if !start.isEmpty || !end.isEmpty {
+                        Text("·")
+                        Text("\(start)\(end.isEmpty ? "" : "–\(end)")").monospacedDigit()
+                    }
+                    if !J.str(course, "salle").isEmpty { Text("· \(J.str(course, "salle"))") }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text("Annulé").font(.caption2.weight(.semibold)).foregroundStyle(.red)
+        }
+        .themeCard()
     }
 }
 

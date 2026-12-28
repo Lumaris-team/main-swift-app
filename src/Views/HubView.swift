@@ -7,41 +7,43 @@ struct HubView: View {
 
     @State private var school: WidgetDestination?
     @State private var guide = false
-    private let sections: [(icon: String, title: String, key: String, tint: Color)] = [
-        ("sparkles", "Assistant IA", "ai", AppTheme.uiAccent),
-        ("folder.fill", "Fichiers", "files", .orange),
-        ("globe", "Sites favoris", "websites", .blue),
-        ("wrench.and.screwdriver.fill", "Outils", "tools", .purple),
-        ("gearshape.fill", "Réglages", "settings", Color(.systemGray)),
+    private let sections: [(icon: String, title: String, subtitle: String, key: String, tint: Color)] = [
+        ("chart.bar.fill", "Notes", "Résultats et moyennes", "grades", .mint),
+        ("book.closed.fill", "Devoirs", "Contenu, matière et échéance", "homework", .orange),
+        ("sparkles", "Assistant IA", "Pose une question ou révise", "ai", AppTheme.uiAccent),
+        ("folder.fill", "Fichiers", "MEGA, ÉcoleDirecte et espace", "files", .orange),
+        ("globe", "Sites favoris", "Tes liens enregistrés", "websites", .blue),
+        ("wrench.and.screwdriver.fill", "Outils", "Calcul, traduction et Pomodoro", "tools", .purple),
+        ("gearshape.fill", "Réglages", "Compte et préférences", "settings", Color(.systemGray)),
     ]
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    // ÉcoleDirecte — accès rapides aux données synchronisées
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("ÉcoleDirecte")
-                            .font(.headline)
-                        HStack(spacing: 12) {
-                            hubCard(icon: "chart.bar.fill", title: "Notes", tint: .mint) {
-                                school = .grades
-                            }
-                            hubCard(icon: "book.closed.fill", title: "Devoirs", tint: .orange) {
-                                school = .homework
-                            }
-                        }
-                    }
-                    .padding([.top, .horizontal])
-
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 12)], spacing: 12) {
                         ForEach(sections, id: \.key) { section in
-                            NavigationLink {
-                                destination(for: section.key)
-                            } label: {
-                                hubCard(icon: section.icon, title: section.title, tint: section.tint) {}
+                            if section.key == "grades" {
+                                Button { school = .grades } label: {
+                                    hubCard(icon: section.icon, title: section.title,
+                                            subtitle: section.subtitle, tint: section.tint)
+                                }
+                                .buttonStyle(.plain)
+                            } else if section.key == "homework" {
+                                Button { school = .homework } label: {
+                                    hubCard(icon: section.icon, title: section.title,
+                                            subtitle: section.subtitle, tint: section.tint)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                NavigationLink {
+                                    destination(for: section.key)
+                                } label: {
+                                    hubCard(icon: section.icon, title: section.title,
+                                            subtitle: section.subtitle, tint: section.tint)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal)
@@ -76,37 +78,43 @@ struct HubView: View {
         }
     }
 
-    /// Tuile du hub : icône dans un squircle teinté + libellé, sur carte
-    /// discrète arrondie — même langage visuel que les panneaux du site.
-    private func hubCard(icon: String, title: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 12) {
+    /// Tuile partagée par toutes les pages du hub : icône, explication courte
+    /// et chevron, avec une surface de navigation cohérente.
+    private func hubCard(icon: String, title: String, subtitle: String, tint: Color) -> some View {
+            HStack(spacing: 14) {
                 Image(systemName: icon)
-                    .font(.system(size: 21, weight: .semibold))
+                    .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(tint)
-                    .frame(width: 50, height: 50)
+                    .frame(width: 46, height: 46)
                     .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 15, style: .continuous)
                             .strokeBorder(tint.opacity(0.3), lineWidth: 1)
                     }
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.tertiary)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 20)
-            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
             .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(AppTheme.uiLine, lineWidth: 1)
+                    .strokeBorder(LinearGradient(colors: [tint.opacity(0.32), AppTheme.uiLine],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
             }
-        }
-        .buttonStyle(.plain)
     }
 
     /// Ligne d'action dans la carte basse (guide, LumaQuiz).

@@ -74,7 +74,7 @@ struct ToolsView: View {
 
 // MARK: - Pomodoro
 
-private struct FocusPane: View {
+struct FocusPane: View {
     @ObservedObject var store: WorkspaceStore
     private var accent: Color { store.theme.accent }
     @AppStorage private var resting: Bool
@@ -102,6 +102,15 @@ private struct FocusPane: View {
         remaining = rest ? 300 : 1500
     }
 
+    private func syncLiveActivity() {
+        let end = deadline > 0 ? Date(timeIntervalSince1970: deadline) : nil
+        let isBreak = resting
+        let seconds = duration
+        Task {
+            await LiveActivityManager.syncPomodoro(isBreak: isBreak, deadline: end, duration: seconds)
+        }
+    }
+
     private func toggle() {
         let now = Date()
         let left = timeLeft(at: now)
@@ -114,13 +123,17 @@ private struct FocusPane: View {
         } else {
             deadline = now.timeIntervalSince1970 + remaining
         }
+        syncLiveActivity()
     }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 24) {
                 Picker("Minuteur", selection: Binding(get: { resting }, set: { rest in
-                    if rest != resting { reset(rest: rest) }
+                    if rest != resting {
+                        reset(rest: rest)
+                        syncLiveActivity()
+                    }
                 })) {
                     Text("Travail · 25 min").tag(false)
                     Text("Pause · 5 min").tag(true)
@@ -153,8 +166,14 @@ private struct FocusPane: View {
                         Button(action, action: toggle)
                             .buttonStyle(.borderedProminent).controlSize(.large).tint(accent)
                     }
+                    .onChange(of: finished) { _, isFinished in
+                        if isFinished { syncLiveActivity() }
+                    }
                 }
-                Button("Réinitialiser") { reset(rest: resting) }
+                Button("Réinitialiser") {
+                    reset(rest: resting)
+                    syncLiveActivity()
+                }
                     .tint(accent)
             }
             .padding(22)
@@ -163,6 +182,7 @@ private struct FocusPane: View {
         .background { store.theme.backgroundView() }
         .navigationTitle("Pomodoro")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { syncLiveActivity() }
     }
 }
 

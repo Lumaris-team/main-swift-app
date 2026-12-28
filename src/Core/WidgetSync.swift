@@ -164,7 +164,10 @@ enum WidgetSync {
             var notes = J.array(subjects[subject])
             notes.append(["titre":J.str(m,"titre"),"note":J.str(m,"note"),"noteSur":J.str(m,"note_sur"),
                           "coefficient":J.str(m,"coefficient"),"significatif":J.bool(m,"non_significatif"),
-                          "date":J.str(m,"date"),"commentaire":J.str(m,"commentaire")])
+                          "date":J.str(m,"date"),"dateSaisie":J.str(m,"date_saisie"),
+                          "moyenne":J.str(m,"classe_moyenne"),"min":J.str(m,"classe_min"),
+                          "max":J.str(m,"classe_max"),"commentaire":J.str(m,"commentaire"),
+                          "source":"manual"])
             subjects[subject] = notes
             tree[key] = subjects
             gradeSource = tree
@@ -174,7 +177,14 @@ enum WidgetSync {
             func mark(_ row: [String: Any]) -> WidgetSnapshot.Mark {
                 let value = J.optStr(row, "value20") ?? J.optStr(row, "note") ?? "—"
                 return .init(subject: J.str(row, "subject"), title: J.str(row, "title"),
-                             value: value.replacingOccurrences(of: ".", with: ","), date: J.str(row, "date"))
+                             value: value.replacingOccurrences(of: ".", with: ","), date: J.str(row, "date"),
+                             term: J.optStr(row, "term"), rawValue: J.optStr(row, "note"),
+                             scale: J.optStr(row, "noteSur"), coefficient: J.optStr(row, "coefficient"),
+                             isNonSignificant: J.bool(row, "significatif"),
+                             classAverage: J.optStr(row, "moyenne"), classMin: J.optStr(row, "min"),
+                             classMax: J.optStr(row, "max"), enteredAt: J.optStr(row, "dateSaisie"),
+                             comment: J.optStr(row, "commentaire"),
+                             source: J.str(row, "source") == "manual" ? "Lumaris" : "ÉcoleDirecte")
             }
             snap.marks = gradeItems.map(mark)
             snap.gradesUpdated = Date()
@@ -260,6 +270,8 @@ enum WidgetSync {
                         "date": date,
                         "title": hwTitle(d),
                         "subject": hwSubject(d),
+                        "content": hwContent(d),
+                        "kind": hwKind(d),
                         "done": done,
                     ])
                 }
@@ -276,8 +288,10 @@ enum WidgetSync {
         if receivedHomework {
             snap.homeworkUpdated = Date()
             snap.homework = hwItems.filter { !J.bool($0, "done") }.map {
-                .init(title: String((J.optStr($0, "title") ?? "Devoir").prefix(160)),
-                      subject: J.str($0, "subject"), date: WidgetSnapshot.civilDay(J.str($0, "date")))
+                .init(title: String((J.optStr($0, "title") ?? "Devoir").prefix(240)),
+                      subject: J.str($0, "subject"), date: WidgetSnapshot.civilDay(J.str($0, "date")),
+                      content: String(J.str($0, "content").prefix(1800)),
+                      kind: String(J.str($0, "kind").prefix(80)))
             }
             saveJSON("homeworksOpen", [
                 "count": hwItems.filter { !J.bool($0, "done") }.count,
@@ -309,19 +323,42 @@ enum WidgetSync {
             snap.scheduleUpdated = reference
             snap.scheduleUntil = cal.date(byAdding: .day, value: t["semaineB"] == nil ? 7 : 14, to: monday)
             var cancelled: [[String: Any]] = []
-            for (weekKey, weekLabel) in [("semaineA", "A"), ("semaineB", "B")] {
-                guard let week = J.dict(t[weekKey]) else { continue }
-                for day in dayOrder {
-                    for c in J.array(week[day]) where isCancelled(c) {
-                        cancelled.append([
-                            "week": weekLabel, "day": day,
-                            "subject": courseSubject(c),
-                            "start": J.str(c, "horaireDebut"), "end": J.str(c, "horaireFin"),
-                            "teacher": J.str(c, "enseignant"), "room": J.str(c, "salle"),
-                        ])
+            if let future = t["cancelledNext3Months"] as? [[String: Any]] {
+                for c in future {
+                    let dateKey = J.str(c, "date")
+                    guard let day = WidgetSnapshot.civilDay(dateKey, calendar: cal),
+                          let start = WidgetSnapshot.lessonTime(J.str(c, "horaireDebut"), on: day, calendar: cal),
+                          let end = WidgetSnapshot.lessonTime(J.str(c, "horaireFin"), on: day, calendar: cal), end > start else { continue }
+                    let subject = J.str(c, "subject").isEmpty ? "Cours" : J.str(c, "subject")
+                    cancelled.append([
+                        "date": dateKey,
+                        "day": dayNames[cal.component(.weekday, from: day) - 1],
+                        "subject": subject,
+                        "start": J.str(c, "horaireDebut"), "end": J.str(c, "horaireFin"),
+                        "room": J.str(c, "salle"),
+                    ])
+                    if !lessons.contains(where: { $0.subject == subject && $0.start == start }) {
+                        lessons.append(.init(subject: subject, room: J.str(c, "salle"), start: start, end: end, cancelled: true))
+                    }
+                }
+            } else {
+                for (weekKey, weekLabel) in [("semaineA", "A"), ("semaineB", "B")] {
+                    guard let week = J.dict(t[weekKey]) else { continue }
+                    for (dayIndex, dayName) in dayOrder.enumerated() {
+                        for c in J.array(week[dayName]) where isCancelled(c) {
+                            let day = cal.date(byAdding: .day, value: (weekLabel == "A" ? 0 : 7) + dayIndex, to: monday)!
+                            cancelled.append([
+                                "week": weekLabel, "day": dayName,
+                                "subject": courseSubject(c),
+                                "start": J.str(c, "horaireDebut"), "end": J.str(c, "horaireFin"),
+                                "room": J.str(c, "salle"),
+                            ])
+                        }
                     }
                 }
             }
+            lessons.sort { $0.start < $1.start }
+            snap.courses = lessons
             saveJSON("cancelledCourses", ["count": cancelled.count, "courses": cancelled])
 
             // Today's courses (current week, not cancelled)
@@ -359,6 +396,13 @@ enum WidgetSync {
                         "noteSur": J.str(n, "noteSur"),
                         "value20": gradeValue20(n),
                         "coefficient": J.str(n, "coefficient"),
+                        "significatif": J.bool(n, "significatif"),
+                        "moyenne": J.str(n, "moyenne"),
+                        "min": J.str(n, "min"),
+                        "max": J.str(n, "max"),
+                        "dateSaisie": J.str(n, "dateSaisie"),
+                        "commentaire": J.str(n, "commentaire"),
+                        "source": J.str(n, "source"),
                         "date": J.str(n, "date"),
                     ])
                 }
@@ -391,18 +435,135 @@ enum WidgetSync {
     }
 
     private static func hwTitle(_ d: [String: Any]) -> String {
-        for key in ["titre", "intitule", "devoir", "contenu"] {
+        for key in ["titre", "intitule", "title", "devoir"] {
             let s = J.str(d, key)
             if !s.isEmpty { return s }
         }
-        if let af = J.dict(d["aFaire"]), let s = J.optStr(af, "devoir") { return s }
-        if let af = J.dict(d["aFaire"]), let s = J.optStr(af, "intitule") { return s }
+        if let af = J.dict(d["aFaire"]) {
+            for key in ["devoir", "intitule", "titre"] {
+                if let s = J.optStr(af, key), !s.isEmpty { return s }
+            }
+        }
         return ""
     }
 
     private static func hwSubject(_ d: [String: Any]) -> String {
         if let m = J.dict(d["matiere"]), let s = J.optStr(m, "libelle") ?? J.optStr(m, "nom") { return s }
-        return J.str(d, "matiereEnseignement")
+        if let af = J.dict(d["aFaire"]) {
+            if let m = J.dict(af["matiere"]),
+               let s = J.optStr(m, "libelle") ?? J.optStr(m, "nom") { return s }
+            if let s = J.optStr(af, "matiereEnseignee") ?? J.optStr(af, "matiereEnseignement") ?? J.optStr(af, "matiere") {
+                return s
+            }
+        }
+        return J.optStr(d, "matiereEnseignee") ?? J.optStr(d, "matiereEnseignement")
+            ?? J.optStr(d, "subject") ?? J.str(d, "matiere")
+    }
+
+    private static func hwContent(_ d: [String: Any]) -> String {
+        if let af = J.dict(d["aFaire"]) {
+            if let value = J.optStr(af, "contenu"), !value.isEmpty { return cleanHomeworkContent(value) }
+            if let session = J.dict(af["contenuDeSeance"]), let value = J.optStr(session, "contenu"), !value.isEmpty {
+                return cleanHomeworkContent(value)
+            }
+        }
+        if let session = J.dict(d["contenuDeSeance"]), let value = J.optStr(session, "contenu"), !value.isEmpty {
+            return cleanHomeworkContent(value)
+        }
+        let content = J.optStr(d, "contenu") ?? J.optStr(d, "content") ?? ""
+        return cleanHomeworkContent(content)
+    }
+
+    /// ÉcoleDirecte peut renvoyer le contenu détaillé en base64 et en HTML.
+    /// Le worker sait aussi l'enrichir ; ce repli rend les réponses live
+    /// utilisables directement par l'app lorsque le miroir n'est pas servi.
+    private static func cleanHomeworkContent(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+        if !text.hasPrefix("<"), let decoded = decodeHomeworkBase64(text) { text = decoded }
+        text = text
+            .replacingOccurrences(of: #"(?i)<\s*br\s*/?\s*>"#, with: "\n", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)</\s*(p|div|li)\s*>"#, with: "\n", options: .regularExpression)
+            .replacingOccurrences(of: #"<[^>]*>"#, with: "", options: .regularExpression)
+        let entities: [(String, String)] = [
+            ("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
+            ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"),
+        ]
+        for (entity, value) in entities {
+            text = text.replacingOccurrences(of: entity, with: value, options: .caseInsensitive)
+        }
+        text = decodeHomeworkNumericEntities(text)
+        return text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
+
+    private static func decodeHomeworkBase64(_ raw: String) -> String? {
+        if raw.contains(where: { $0.isWhitespace }) { return nil }
+        let normalized = raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        guard normalized.count >= 8,
+              normalized.range(of: #"^[A-Za-z0-9+/]*={0,2}$"#, options: .regularExpression) != nil,
+              normalized.count % 4 != 1 else { return nil }
+        let padded = normalized + String(repeating: "=", count: (4 - normalized.count % 4) % 4)
+        guard let data = Data(base64Encoded: padded) else { return nil }
+        let decoded = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252)
+        guard let decoded,
+              !decoded.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0) && ![9, 10, 13].contains($0.value)
+              }) else { return nil }
+        return decoded
+    }
+
+    private static func decodeHomeworkNumericEntities(_ raw: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: #"&#(x[0-9a-f]+|[0-9]+);"#, options: [.caseInsensitive]) else { return raw }
+        let source = raw as NSString
+        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: source.length))
+        guard !matches.isEmpty else { return raw }
+        var result = ""
+        var cursor = 0
+        for match in matches {
+            result += source.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+            let code = source.substring(with: match.range(at: 1))
+            let scalarValue: UInt32?
+            if code.lowercased().hasPrefix("x") {
+                scalarValue = UInt32(code.dropFirst(), radix: 16)
+            } else {
+                scalarValue = UInt32(code)
+            }
+            if let scalarValue, let scalar = Unicode.Scalar(scalarValue) {
+                result.append(String(scalar))
+            } else {
+                result += source.substring(with: match.range)
+            }
+            cursor = NSMaxRange(match.range)
+        }
+        result += source.substring(from: cursor)
+        return result
+    }
+
+    private static func hwKind(_ d: [String: Any]) -> String {
+        func readable(_ value: Any?) -> String? {
+            if let text = value as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return text.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let object = J.dict(value) {
+                for key in ["libelle", "nom", "titre", "name"] {
+                    let text = J.str(object, key).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty { return text }
+                }
+            }
+            return nil
+        }
+        for key in ["typeDevoir", "type", "nature", "categorie", "category"] {
+            if let value = readable(d[key]) { return value }
+        }
+        if let af = J.dict(d["aFaire"]) {
+            for key in ["typeDevoir", "type", "nature", "categorie", "category"] {
+                if let value = readable(af[key]) { return value }
+            }
+        }
+        return ""
     }
 
     // MARK: - JSON helpers

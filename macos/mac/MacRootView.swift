@@ -47,17 +47,19 @@ final class MacActions {
 struct MacRootView: View {
     @EnvironmentObject var auth: AuthManager
     @State private var lumaQuizInvite: LumaQuizInvite?
+    @State private var widgetDestination: WidgetDestination?
 
     var body: some View {
         Group {
             if auth.isAuthenticated {
-                MacWorkspaceView()
+                MacWorkspaceView(widgetDestination: $widgetDestination)
             } else {
                 LoginView()
             }
         }
         .onOpenURL { url in
             if let invite = LumaQuizInvite(url: url) { lumaQuizInvite = invite }
+            else if let destination = WidgetDestination(url: url) { widgetDestination = destination }
         }
         .sheet(item: $lumaQuizInvite) { invite in
             LumaQuizInviteView(invite: invite)
@@ -66,37 +68,42 @@ struct MacRootView: View {
 }
 
 private enum MacSection: String, CaseIterable, Identifiable {
+    case home = "Accueil"
     case tasks = "Tâches"
     case subjects = "Matières"
+    case grades = "Notes"
+    case homework = "Devoirs"
     case timetable = "Planning"
-    case ai = "Intelligence IA"
+    case ai = "Assistant IA"
     case files = "Fichiers"
-    case websites = "Websites"
+    case websites = "Sites favoris"
     case tools = "Outils"
     case settings = "Réglages"
-    case home = "Accueil"
 
     var id: String { rawValue }
 
     var icon: String {
         switch self {
+        case .home: return "house"
         case .tasks: return "checklist"
         case .subjects: return "book.closed"
+        case .grades: return "chart.bar.fill"
+        case .homework: return "book.closed.fill"
         case .timetable: return "calendar"
         case .ai: return "sparkles"
         case .files: return "folder"
         case .websites: return "globe"
         case .tools: return "wrench.and.screwdriver"
         case .settings: return "gearshape"
-        case .home: return "house"
         }
     }
 }
 
 struct MacWorkspaceView: View {
     @EnvironmentObject var auth: AuthManager
+    @Binding var widgetDestination: WidgetDestination?
     @State private var store: WorkspaceStore?
-    @State private var section: MacSection = .tasks
+    @State private var section: MacSection = .home
 
     var body: some View {
         Group {
@@ -120,6 +127,27 @@ struct MacWorkspaceView: View {
                     await store.loadAll()
                     Task { await WidgetSync.refresh(store: store, force: true) }
                     PushManager.shared.bind(api: store.api)
+                }
+                .onChange(of: widgetDestination, initial: true) { _, destination in
+                    guard let destination else { return }
+                    switch destination {
+                    case .home: section = .home
+                    case .tasks, .newTask: section = .tasks
+                    case .subjects, .review: section = .subjects
+                    case .grades: section = .grades
+                    case .homework: section = .homework
+                    case .planning, .tomorrow: section = .timetable
+                    case .assistant: section = .ai
+                    case .exams: section = .subjects
+                    case .pomodoro: section = .tools
+                    }
+                    widgetDestination = nil
+                    if destination == .newTask {
+                        Task { @MainActor in
+                            await Task.yield()
+                            MacActions.shared.newTask?()
+                        }
+                    }
                 }
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
@@ -151,6 +179,8 @@ struct MacWorkspaceView: View {
         switch section {
         case .tasks: TasksView(store: store)
         case .subjects: SubjectsView(store: store)
+        case .grades: SchoolDataView(store: store, section: .grades)
+        case .homework: SchoolDataView(store: store, section: .homework)
         case .timetable: TimetableView(store: store)
         case .ai: AIView(store: store)
         case .files: FilesView(store: store)

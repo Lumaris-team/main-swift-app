@@ -39,16 +39,31 @@ struct WidgetSnapshot: Codable {
     var averageLabel: String = ""
     // Optional for compatibility with the first snapshot format and the
     // other platforms. Nil means "not loaded", [] means a verified empty list.
-    struct Deadline: Codable, Equatable {
+    struct Deadline: Codable, Equatable, Identifiable {
         var title: String
         var subject: String
         var date: Date?
+        var content: String? = nil
+        var kind: String? = nil
+        var id: String { "\(title)|\(subject)|\(date?.timeIntervalSince1970 ?? 0)|\(kind ?? "")|\(content ?? "")" }
     }
-    struct Mark: Codable, Equatable {
+    struct Mark: Codable, Equatable, Identifiable {
         var subject: String
         var title: String
         var value: String
         var date: String
+        var term: String? = nil
+        var rawValue: String? = nil
+        var scale: String? = nil
+        var coefficient: String? = nil
+        var isNonSignificant: Bool? = nil
+        var classAverage: String? = nil
+        var classMin: String? = nil
+        var classMax: String? = nil
+        var enteredAt: String? = nil
+        var comment: String? = nil
+        var source: String? = nil
+        var id: String { [subject, title, date, term ?? "", rawValue ?? "", scale ?? "", coefficient ?? ""].joined(separator: "|") }
     }
     struct Course: Codable, Equatable {
         var subject: String
@@ -70,6 +85,11 @@ struct WidgetSnapshot: Codable {
     var scheduleUpdated: Date?
     var gradesUpdated: Date?
     var homeworkUpdated: Date?
+    // macOS Pomodoro widget state; nil keeps older snapshots compatible.
+    var pomodoroIsActive: Bool? = nil
+    var pomodoroIsBreak: Bool? = nil
+    var pomodoroStart: Date? = nil
+    var pomodoroEnd: Date? = nil
 
     func classes(on day: Date, calendar: Calendar = .current) -> [Course] {
         (courses ?? []).filter { !$0.cancelled && calendar.isDate($0.start, inSameDayAs: day) }

@@ -23,6 +23,12 @@ Les applications natives utilisent le formulaire de connexion de l’app et le t
 
 Sur iPhone, le tableau de bord affiche les échéances et ouvre les fiches de tâches. Les modules métier se trouvent dans `src/Views`, les clients réseau et les données locales dans `src/Core`. Les versions Mac et montre utilisent `SharedCore`.
 
+## ÉcoleDirecte dans Autres
+
+Notes et Devoirs sont deux entrées distinctes. Les notes se consultent en liste chronologique ou en tableau ; toucher une note ouvre sa fiche avec le résultat, la période, le barème, le coefficient, les indicateurs de moyenne de classe, la date de saisie et le commentaire lorsqu’ils sont disponibles. Les devoirs affichent la matière, l’échéance et un aperçu du contenu. Ils peuvent être regroupés par jour, matière ou type, filtrés avec les pastilles de date, puis ouverts pour lire le contenu complet.
+
+Le snapshot partagé avec les widgets conserve ces champs dans le groupe App Group local. Pour les devoirs reconstruits depuis le miroir `ed_homeworks`, `ed_client_worker` réinjecte le titre et la matière normalisés dans la réponse que l’app sait lire.
+
 ## Lumaris dans Fichiers sur iPhone
 
 Après connexion au compte élève, ouvrir Fichiers, puis **Explorer → ••• → Modifier → Emplacements → Lumaris**. Selon la version d’iOS, toucher directement Lumaris et accepter l’activation suffit. Dans Lumaris → Fichiers, le bouton en haut à gauche permet de redemander la connexion de l’emplacement.
@@ -74,3 +80,11 @@ Ce test vérifie les horaires, le passage à l’heure d’été, les annulation
 swiftc Shared/WidgetSnapshot.swift Shared/WidgetDestination.swift Tests/WidgetTimelineTests.swift -o /tmp/lumaris-widget-tests
 /tmp/lumaris-widget-tests
 ```
+
+## Activités en direct
+
+Lumaris propose une Activité en direct pour le prochain cours et une autre pour le minuteur Pomodoro. Le prochain cours apparaît autour de son horaire selon le réglage de l’app ; le Pomodoro affiche le compte à rebours d’une séance ou d’une pause active. Chaque activité a son interrupteur dans **Réglages → Écran verrouillé** et s’ouvre vers la vue correspondante. iOS garde le contrôle de leur autorisation et de leur durée d’affichage. Les activités n’affichent ni identifiant de compte ni contenu privé.
+
+## Préparation App Store
+
+Le brouillon de fiche, les notes de revue et la liste des éléments à renseigner dans App Store Connect sont dans [docs/APP_STORE.md](docs/APP_STORE.md). Les captures et métadonnées doivent correspondre à la version soumise. Vérifier également les déclarations de confidentialité à partir des flux réellement activés pour cette version.

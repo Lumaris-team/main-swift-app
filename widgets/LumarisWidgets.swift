@@ -95,5 +95,6 @@ struct LumarisWidgetBundle: WidgetBundle {
         OverdueWidget()
         CancelledWidget()
         CourseLiveActivity()
+        PomodoroLiveActivity()
     }
 }

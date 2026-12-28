@@ -114,7 +114,7 @@ private func applyFilters(
         }
     case "cancelledCourses":
         guard var arr = obj["courses"] as? [[String: Any]] else { break }
-        if week != .toutes { arr = arr.filter { J.str($0, "week") == week.rawValue } }
+        if week != .toutes { arr = arr.filter { !J.str($0, "date").isEmpty || J.str($0, "week") == week.rawValue } }
         if day != .tous { arr = arr.filter { J.str($0, "day") == day.rawValue } }
         out["courses"] = arr
         out["count"] = arr.count
@@ -170,11 +170,13 @@ private func textOutput(_ key: String, _ obj: [String: Any]) -> String {
         let items = obj["courses"] as? [[String: Any]] ?? []
         var lines = ["\(items.count) cours annulé\(items.count > 1 ? "s" : "")"]
         for c in items {
-            let day = J.str(c, "day").capitalized
+            let date = J.str(c, "date")
+            let day = date.isEmpty ? J.str(c, "day").capitalized : cancellationDateOutput(date)
             let week = J.str(c, "week")
             let subj = J.str(c, "subject")
-            let hours = "\(J.str(c, "start"))–\(J.str(c, "end"))"
-            var line = "\(day) \(week) · \(subj) \(hours)"
+            let start = J.str(c, "start"), end = J.str(c, "end")
+            let hours = start.isEmpty && end.isEmpty ? "" : " \(start)–\(end)"
+            var line = "\(day)\(week.isEmpty ? "" : " · \(week)") · \(subj)\(hours)"
             let room = J.str(c, "room")
             if !room.isEmpty { line += " · \(room)" }
             lines.append(line)
@@ -239,6 +241,15 @@ private func textOutput(_ key: String, _ obj: [String: Any]) -> String {
     }
 }
 
+private func cancellationDateOutput(_ raw: String) -> String {
+    guard let date = WidgetSnapshot.civilDay(raw) else { return raw }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "fr_FR")
+    formatter.dateStyle = .medium
+    formatter.timeStyle = .none
+    return formatter.string(from: date)
+}
+
 // MARK: - Intents
 
 struct NewGradesIntent: AppIntent {
@@ -284,7 +295,7 @@ struct AveragesIntent: AppIntent {
 
 struct CancelledCoursesIntent: AppIntent {
     static var title: LocalizedStringResource = "Cours annulés"
-    static var description = IntentDescription("Tous les cours annulés des semaines A et B.")
+    static var description = IntentDescription("Les cours annulés des trois prochains mois.")
     static var openAppWhenRun: Bool = false
 
     @Parameter(title: "Format", default: .json) var format: ShortcutFormat

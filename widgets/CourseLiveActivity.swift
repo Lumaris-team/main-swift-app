@@ -120,3 +120,72 @@ private struct CourseLiveActivityView: View {
         .padding(.vertical, 12)
     }
 }
+
+/// Séance Pomodoro — compte à rebours système sur l’écran verrouillé et dans
+/// l’Îlot dynamique. Une séance en pause n’occupe pas l’Îlot.
+struct PomodoroLiveActivity: Widget {
+    private let accent = Color(red: 0.96, green: 0.55, blue: 0.83)
+
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: PomodoroActivityAttributes.self) { context in
+            HStack(spacing: 14) {
+                Image(systemName: context.state.isBreak ? "cup.and.saucer.fill" : "timer")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 42, height: 42)
+                    .background(accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(context.state.isBreak ? "PAUSE POMODORO" : "SÉANCE POMODORO")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(accent)
+                    Text(context.state.isBreak ? "Fais une vraie pause." : "Reste concentré sur une chose.")
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text(context.state.endDate, style: .timer)
+                    .font(.title3.weight(.bold).monospacedDigit())
+                    .multilineTextAlignment(.trailing)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .activityBackgroundTint(Color.black.opacity(0.4))
+            .activitySystemActionForegroundColor(.white)
+            .widgetURL(WidgetDestination.pomodoro.url)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    Label(context.state.isBreak ? "Pause" : "Travail",
+                          systemImage: context.state.isBreak ? "cup.and.saucer.fill" : "timer")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(accent)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text(context.state.endDate, style: .timer)
+                        .font(.title3.weight(.bold).monospacedDigit())
+                        .contentTransition(.numericText())
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(context.state.isBreak ? "Pause en cours" : "Concentration en cours")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ProgressView(timerInterval: context.state.startDate...context.state.endDate, countsDown: true)
+                            .tint(accent)
+                    }
+                }
+            } compactLeading: {
+                Image(systemName: context.state.isBreak ? "cup.and.saucer.fill" : "timer")
+                    .foregroundStyle(accent)
+            } compactTrailing: {
+                Text(context.state.endDate, style: .timer)
+                    .font(.caption2.monospacedDigit())
+            } minimal: {
+                Image(systemName: context.state.isBreak ? "cup.and.saucer.fill" : "timer")
+                    .foregroundStyle(accent)
+            }
+            .widgetURL(WidgetDestination.pomodoro.url)
+            .keylineTint(accent)
+        }
+    }
+}

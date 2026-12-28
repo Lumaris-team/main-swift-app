@@ -22,4 +22,15 @@ struct CourseActivityAttributes: ActivityAttributes {
         var ongoing: Bool
     }
 }
+
+/// Séance Pomodoro affichée dans la Live Activity et l’Îlot dynamique.
+/// Le texte reste générique : le contenu de l’espace ou le nom du compte
+/// ne sont pas exposés sur l’écran verrouillé.
+struct PomodoroActivityAttributes: ActivityAttributes {
+    struct ContentState: Codable, Hashable {
+        var isBreak: Bool
+        var startDate: Date
+        var endDate: Date
+    }
+}
 #endif

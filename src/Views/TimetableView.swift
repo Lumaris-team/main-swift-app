@@ -50,6 +50,10 @@ struct TimetableView: View {
             .sorted { J.str($0, "horaireDebut") < J.str($1, "horaireDebut") }
     }
 
+    private var cancelledCourses: [[String: Any]] {
+        J.array(data?["cancelledNext3Months"])
+    }
+
     /// Date réelle du jour affiché (semaine courante ou suivante).
     private var selectedDate: Date {
         let cal = Calendar.current
@@ -234,6 +238,20 @@ struct TimetableView: View {
                                 }
                             }
                         }
+                        if !cancelledCourses.isEmpty {
+                            Section {
+                                ForEach(Array(cancelledCourses.enumerated()), id: \.offset) { _, course in
+                                    CancellationCourseRow(course: course)
+                                        .listRowBackground(Color.clear)
+                                        .listRowSeparator(.hidden)
+                                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                                }
+                            } header: {
+                                SectionChip(title: "Cours annulés · 3 prochains mois", count: cancelledCourses.count,
+                                            accent: store.theme.accent)
+                                    .padding(.top, 8)
+                            }
+                        }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
@@ -243,7 +261,7 @@ struct TimetableView: View {
                         topBars
                     }
                     .overlay {
-                        if daySections.isEmpty {
+                        if daySections.isEmpty && cancelledCourses.isEmpty {
                             ContentUnavailableView("Journée libre", systemImage: "calendar",
                                                    description: Text("Aucun cours ni tâche — ajoute quelque chose avec ＋."))
                         }
@@ -712,6 +730,68 @@ private struct CourseCard: View {
         }
         .themeCard()
         .opacity(cancelled ? 0.5 : 1)
+    }
+}
+
+private struct CancellationCourseRow: View {
+    let course: [String: Any]
+
+    private var dateLabel: String {
+        let value = J.str(course, "date")
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "fr_FR")
+        parser.timeZone = TimeZone(identifier: "Europe/Paris")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let date = parser.date(from: value) else { return value.isEmpty ? "Date à confirmer" : value }
+        let output = DateFormatter()
+        output.locale = Locale(identifier: "fr_FR")
+        output.timeZone = parser.timeZone
+        output.dateFormat = "EEEE d MMMM"
+        return output.string(from: date).capitalized
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "calendar.badge.exclamationmark")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.red)
+                .frame(width: 34, height: 34)
+                .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(J.str(course, "subject").isEmpty ? "Cours" : J.str(course, "subject"))
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(dateLabel)
+                    let start = J.str(course, "horaireDebut")
+                    let end = J.str(course, "horaireFin")
+                    if !start.isEmpty || !end.isEmpty {
+                        Text("·")
+                        Text("\(start)\(end.isEmpty ? "" : "–\(end)")")
+                            .monospacedDigit()
+                    }
+                    if !J.str(course, "salle").isEmpty {
+                        Text("·")
+                        Text(J.str(course, "salle")).lineLimit(1)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Text("Annulé")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.red)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(.red.opacity(0.1), in: Capsule())
+        }
+        .padding(12)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(.red.opacity(0.15), lineWidth: 1)
+        }
     }
 }
 

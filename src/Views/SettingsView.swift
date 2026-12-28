@@ -77,14 +77,18 @@ struct SettingsView: View {
 
     private var lockedScreenSection: some View {
         Section {
-            Toggle("Prochain cours sur l'écran verrouillé", isOn: Binding(
+            Toggle("Activité du prochain cours", isOn: Binding(
                 get: { LiveActivityManager.isEnabled },
                 set: { LiveActivityManager.setEnabled($0) }
+            ))
+            Toggle("Pomodoro dans l’Îlot dynamique", isOn: Binding(
+                get: { LiveActivityManager.isPomodoroEnabled },
+                set: { LiveActivityManager.setPomodoroEnabled($0) }
             ))
         } header: {
             Text("Écran verrouillé")
         } footer: {
-            Text("Affiche la salle du prochain cours en direct sur l'écran verrouillé, de 20 min avant le début à 5 min après — comme un enregistrement en cours, l'app décide seule de l'afficher.")
+            Text("Le prochain cours apparaît de 20 min avant le début à 5 min après, sur l’écran verrouillé et dans l’Îlot dynamique compatible. Le Pomodoro affiche son compte à rebours pendant une séance ou une pause active. iOS garde le contrôle de l’affichage.")
         }
     }
 

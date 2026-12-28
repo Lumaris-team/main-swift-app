@@ -246,9 +246,98 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     /// la réponse est vide — l'appelant saute alors la clé au lieu de faire
     /// échouer tout l'import.
     private func edPayload(_ url: String, token: String?, fields: [(String, String)]) async -> [String: Any]? {
-        guard let json = try? await edFormPOST(url, token: token, formFields: fields),
+        guard let json = try? await edFormPOST(url, token: latestEdToken ?? token, formFields: fields),
               !json.isEmpty else { return nil }
         return json
+    }
+
+    private func parisDateKey(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Paris") ?? .current
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    private func nextThreeMonthRange(from date: Date) -> (start: String, end: String) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Paris") ?? .current
+        let start = calendar.startOfDay(for: date)
+        let parts = calendar.dateComponents([.year, .month, .day], from: start)
+        let monthStart = calendar.date(from: DateComponents(year: parts.year, month: parts.month, day: 1)) ?? start
+        let targetMonth = calendar.date(byAdding: .month, value: 3, to: monthStart) ?? start
+        let followingMonth = calendar.date(byAdding: .month, value: 1, to: targetMonth) ?? targetMonth
+        let lastTargetDay = calendar.component(.day, from: calendar.date(byAdding: .day, value: -1, to: followingMonth) ?? targetMonth)
+        let end = calendar.date(byAdding: .day, value: min(parts.day ?? 1, lastTargetDay) - 1, to: targetMonth) ?? targetMonth
+        return (parisDateKey(start), parisDateKey(end))
+    }
+
+    private func homeworkID(_ row: [String: Any]) -> String {
+        let assignment = J.dict(row["aFaire"]) ?? [:]
+        return J.optStr(assignment, "idDevoir") ?? J.optStr(row, "idDevoir")
+            ?? J.optStr(assignment, "id") ?? J.optStr(row, "id") ?? ""
+    }
+
+    private func homeworkHasContent(_ row: [String: Any]) -> Bool {
+        let assignment = J.dict(row["aFaire"]) ?? [:]
+        let session = J.dict(row["contenuDeSeance"]) ?? [:]
+        let nestedSession = J.dict(assignment["contenuDeSeance"]) ?? [:]
+        return [J.optStr(row, "contenu"), J.optStr(assignment, "contenu"),
+                J.optStr(session, "contenu"), J.optStr(nestedSession, "contenu")]
+            .contains { !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    private func homeworkDatesMissingDetails(_ payload: [String: Any]) -> [String] {
+        let byDate = edObject(payload["data"])
+        return byDate.keys.sorted().filter { date in
+            guard date.range(of: #"^\d{4}-\d\d-\d\d$"#, options: .regularExpression) != nil else { return false }
+            return J.array(byDate[date]).contains { row in
+                let assignment = J.dict(row["aFaire"])
+                let hasAssignment = assignment != nil || !J.str(row, "idDevoir").isEmpty
+                return hasAssignment && !homeworkHasContent(row)
+            }
+        }
+    }
+
+    private func detailHomeworkRows(_ detail: [String: Any]) -> [[String: Any]] {
+        let data = edObject(detail["data"])
+        let rows = J.array(data["matieres"]).isEmpty
+            ? (J.array(data["cours"]).isEmpty ? J.array(detail["matieres"]) : J.array(data["cours"]))
+            : J.array(data["matieres"])
+        return rows.flatMap { row -> [[String: Any]] in
+            let assignments = J.array(row["aFaire"])
+            guard !assignments.isEmpty else { return [row] }
+            return assignments.map { item in
+                var merged = row
+                merged["aFaire"] = item
+                return merged
+            }
+        }
+    }
+
+    private func mergeHomeworkDetails(_ payload: [String: Any], date: String, detail: [String: Any]) -> [String: Any] {
+        var result = payload
+        var byDate = edObject(payload["data"])
+        let original = J.array(byDate[date])
+        let details = detailHomeworkRows(detail)
+        guard !original.isEmpty, !details.isEmpty else { return payload }
+        let detailsByID = Dictionary(details.compactMap { item -> (String, [String: Any])? in
+            let id = homeworkID(item)
+            return id.isEmpty ? nil : (id, item)
+        }, uniquingKeysWith: { first, _ in first })
+        let rows = original.map { row -> [String: Any] in
+            guard let detailRow = detailsByID[homeworkID(row)], !homeworkID(row).isEmpty else { return row }
+            var merged = row.merging(detailRow, uniquingKeysWith: { _, newer in newer })
+            var assignment = (J.dict(row["aFaire"]) ?? [:]).merging(J.dict(detailRow["aFaire"]) ?? [:], uniquingKeysWith: { _, newer in newer })
+            for key in ["fait", "effectue", "done"] {
+                if let value = row[key] { merged[key] = value }
+                if let value = J.dict(row["aFaire"])?[key] { assignment[key] = value }
+            }
+            if !assignment.isEmpty { merged["aFaire"] = assignment }
+            return merged
+        }
+        byDate[date] = rows
+        result["data"] = byDate
+        return result
     }
 
     // Requête native vers ED. browserHeaders=false reproduit le verbe=post du QCM
@@ -337,6 +426,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                 || compact == "fa" || compact == "cn" || compact == "cv" || compact == "login"
                 || compact.contains("password") || compact.contains("motdepasse") || compact.contains("identifiant")
                 || compact.contains("authorization") || compact.contains("username") || compact.contains("email")
+                || compact == "commentaires" || compact == "comments"
                 || compact == "mail" || compact.contains("telephone") || compact.contains("phone")
                 || compact.contains("adresse") || compact.contains("address") || compact.contains("enseignant")
                 || compact.contains("professeur") || compact == "prof" || compact.contains("teacher")
@@ -667,20 +757,27 @@ final class EDReconnectModel: ObservableObject, Identifiable {
 
             status = "Récupération des données…"
             let now = Date()
-            let year = Calendar.current.component(.month, from: now) >= 9
-                ? Calendar.current.component(.year, from: now)
-                : Calendar.current.component(.year, from: now) - 1
+            let timetableRange = nextThreeMonthRange(from: now)
             // Chaque endpoint est best-effort : un seul refus ED (notes.awp,
             // timeline.awp…) ne doit JAMAIS empêcher la session d'être
             // postée — sinon aucune donnée n'est récupérée du tout.
             var payloads: [String: Any] = [:]
             if let tt = await edPayload("\(ED)/eleves/\(eleveId)/emploidutemps.awp?verbe=get&v=\(V)",
-                token: token, fields: [("data", edDataJSON(["dateDebut": "\(year)-09-01", "dateFin": "\(year + 1)-08-31", "avecTrous": true]))]) {
+                token: token, fields: [("data", edDataJSON(["dateDebut": timetableRange.start, "dateFin": timetableRange.end, "avecTrous": true]))]) {
                 payloads["timetable"] = tt
             }
             if let hw = await edPayload("\(ED)/Eleves/\(eleveId)/cahierdetexte.awp?verbe=get&v=\(V)",
                 token: token, fields: [("data", edDataJSON(["anneeScolaire": ""]))]) {
-                payloads["homeworks"] = hw
+                var enriched = hw
+                let dates = homeworkDatesMissingDetails(hw)
+                for (index, date) in dates.enumerated() {
+                    status = "Récupération des consignes ED (\(index + 1)/\(dates.count))…"
+                    if let detail = await edPayload("\(ED)/Eleves/\(eleveId)/cahierdetexte/\(date).awp?verbe=get&v=\(V)",
+                        token: token, fields: [("data", "{}")]), J.int(detail, "code") == 200 {
+                        enriched = mergeHomeworkDetails(enriched, date: date, detail: detail)
+                    }
+                }
+                payloads["homeworks"] = enriched
             }
             if let notes = await edPayload("\(ED)/eleves/\(eleveId)/notes.awp?verbe=get&v=\(V)",
                 token: token, fields: [("data", edDataJSON(["anneeScolaire": ""]))]) {

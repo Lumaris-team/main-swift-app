@@ -108,7 +108,10 @@ struct WatchCoursesView: View {
         List {
             if cancelledOnly {
                 ForEach(Array(cancelled.enumerated()), id: \.offset) { _, c in
-                    courseRow(c, badge: "\(J.str(c, "week")) · \(J.str(c, "day").capitalized)")
+                    let date = J.str(c, "date")
+                    let time = [J.str(c, "start"), J.str(c, "end")].filter { !$0.isEmpty }.joined(separator: "–")
+                    let legacy = [J.str(c, "week"), J.str(c, "day").capitalized].filter { !$0.isEmpty }.joined(separator: " · ")
+                    courseRow(c, badge: [date.isEmpty ? legacy : date, time].filter { !$0.isEmpty }.joined(separator: " · "))
                 }
             } else {
                 ForEach(Array(today.enumerated()), id: \.offset) { _, c in
@@ -122,7 +125,7 @@ struct WatchCoursesView: View {
             if empty {
                 ContentUnavailableView(cancelledOnly ? "Aucun cours annulé" : "Aucun cours",
                                        systemImage: "calendar",
-                                       description: Text("Rien à afficher."))
+                                       description: Text(cancelledOnly ? "Aucune annulation sur les trois prochains mois." : "Rien à afficher."))
             }
         }
     }

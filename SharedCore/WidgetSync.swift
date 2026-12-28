@@ -25,6 +25,12 @@ enum WidgetSync {
 
         var snap = WidgetSnapshot()
         snap.updatedAt = Date()
+        if let prior = WidgetSnapshotStore.load() {
+            snap.pomodoroIsActive = prior.pomodoroIsActive
+            snap.pomodoroIsBreak = prior.pomodoroIsBreak
+            snap.pomodoroStart = prior.pomodoroStart
+            snap.pomodoroEnd = prior.pomodoroEnd
+        }
 
         // --- Tasks (already loaded, no extra call) ---
         var open: [(title: String, date: Date?, subject: String)] = []
@@ -188,16 +194,36 @@ enum WidgetSync {
         // ----- Timetable: cancelled courses + today -----
         if let t = timetable, !J.bool(t, "qcm_required") {
             var cancelled: [[String: Any]] = []
-            for (weekKey, weekLabel) in [("semaineA", "A"), ("semaineB", "B")] {
-                guard let week = J.dict(t[weekKey]) else { continue }
-                for day in dayOrder {
-                    for c in J.array(week[day]) where isCancelled(c) {
-                        cancelled.append([
-                            "week": weekLabel, "day": day,
-                            "subject": courseSubject(c),
-                            "start": J.str(c, "horaireDebut"), "end": J.str(c, "horaireFin"),
-                            "teacher": J.str(c, "enseignant"), "room": J.str(c, "salle"),
-                        ])
+            if let future = t["cancelledNext3Months"] as? [[String: Any]] {
+                cancelled = future.map { c -> [String: Any] in
+                    let dateKey = J.str(c, "date")
+                    let weekday: String
+                    if let day = WidgetSnapshot.civilDay(dateKey) {
+                        let formatter = DateFormatter()
+                        formatter.locale = Locale(identifier: "fr_FR")
+                        formatter.dateFormat = "EEEE"
+                        weekday = formatter.string(from: day)
+                    } else { weekday = "" }
+                    return [
+                        "date": dateKey,
+                        "day": weekday,
+                        "subject": J.str(c, "subject").isEmpty ? "Cours" : J.str(c, "subject"),
+                        "start": J.str(c, "horaireDebut"), "end": J.str(c, "horaireFin"),
+                        "room": J.str(c, "salle"),
+                    ]
+                }
+            } else {
+                for (weekKey, weekLabel) in [("semaineA", "A"), ("semaineB", "B")] {
+                    guard let week = J.dict(t[weekKey]) else { continue }
+                    for day in dayOrder {
+                        for c in J.array(week[day]) where isCancelled(c) {
+                            cancelled.append([
+                                "week": weekLabel, "day": day,
+                                "subject": courseSubject(c),
+                                "start": J.str(c, "horaireDebut"), "end": J.str(c, "horaireFin"),
+                                "room": J.str(c, "salle"),
+                            ])
+                        }
                     }
                 }
             }

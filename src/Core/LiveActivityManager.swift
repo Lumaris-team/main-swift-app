@@ -16,6 +16,7 @@ import BackgroundTasks
 @MainActor
 enum LiveActivityManager {
     static let enabledKey = "lumaris.liveActivity.nextCourse"
+    static let pomodoroEnabledKey = "lumaris.liveActivity.pomodoro"
 
     /// 20 min avant le début → 5 min après : la fenêtre « prochain cours ».
     private static let leadMinutes = 20
@@ -25,13 +26,22 @@ enum LiveActivityManager {
         UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
     }
 
+    static var isPomodoroEnabled: Bool {
+        UserDefaults.standard.object(forKey: pomodoroEnabledKey) as? Bool ?? true
+    }
+
     static func setEnabled(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: enabledKey)
         if on {
             Task { await refresh() }
         } else {
-            Task { await endAll() }
+            Task { await endCourses() }
         }
+    }
+
+    static func setPomodoroEnabled(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: pomodoroEnabledKey)
+        if !on { Task { await endPomodoro() } }
     }
 
     // MARK: - Données
@@ -102,14 +112,14 @@ enum LiveActivityManager {
     /// l'activity selon la fenêtre du prochain cours.
     static func refresh() async {
         guard isEnabled, ActivityAuthorizationInfo().areActivitiesEnabled else {
-            await endAll()
+            await endCourses()
             return
         }
         let courses = todayCourses()
         if let hit = courseInWindow(courses, now: Date()) {
             await upsert(hit)
         } else {
-            await endAll()
+            await endCourses()
         }
         scheduleWake(for: courses)
     }
@@ -151,10 +161,58 @@ enum LiveActivityManager {
         )
     }
 
-    static func endAll() async {
+    private static func endCourses() async {
         for activity in Activity<CourseActivityAttributes>.activities {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
+    }
+
+    /// Synchronise le compte à rebours Pomodoro avec la Live Activity.
+    /// Le système anime le timer lui-même, même quand Lumaris est en arrière-plan.
+    static func syncPomodoro(isBreak: Bool, deadline: Date?, duration: TimeInterval) async {
+        guard isPomodoroEnabled,
+              ActivityAuthorizationInfo().areActivitiesEnabled,
+              let deadline, deadline > Date(), duration > 0 else {
+            await endPomodoro()
+            return
+        }
+
+        let state = PomodoroActivityAttributes.ContentState(
+            isBreak: isBreak,
+            startDate: deadline.addingTimeInterval(-duration),
+            endDate: deadline
+        )
+        let content = ActivityContent(
+            state: state,
+            staleDate: deadline.addingTimeInterval(20)
+        )
+        let activities = Activity<PomodoroActivityAttributes>.activities
+        if let existing = activities.first {
+            if existing.content.state != state {
+                await existing.update(content)
+            }
+            for duplicate in activities where duplicate.id != existing.id {
+                await duplicate.end(nil, dismissalPolicy: .immediate)
+            }
+            return
+        }
+        _ = try? Activity.request(
+            attributes: PomodoroActivityAttributes(),
+            content: content,
+            pushType: nil
+        )
+    }
+
+    private static func endPomodoro() async {
+        for activity in Activity<PomodoroActivityAttributes>.activities {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
+    /// Appelé à la déconnexion pour retirer les activités du compte courant.
+    static func endAll() async {
+        await endCourses()
+        await endPomodoro()
     }
 
     // MARK: - Réveil BG à l'heure de la fenêtre
