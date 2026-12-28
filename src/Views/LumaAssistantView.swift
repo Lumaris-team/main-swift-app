@@ -33,6 +33,10 @@ struct LumaAssistantView: View {
     @State private var historyLoaded = false
     @State private var isBouncing = false
     @State private var error: String?
+    @State private var stoppedByUser = false
+    @State private var sessionEpoch = 0
+    @State private var activeRequestID: UUID?
+    @State private var activeRequest: Task<Void, Never>?
 
     private var palette: LumaPalette { LumaPalette(rawValue: paletteRaw) ?? .aurora }
 
@@ -78,14 +82,17 @@ struct LumaAssistantView: View {
         } message: { Text("Les messages enregistrés dans ton compte et leur mémoire sémantique seront supprimés.") }
         .sheet(isPresented: $showSettings) { paletteSettings }
         .task {
-            voice.onFinalTranscript = { text in Task { await send(text, fromVoice: true) } }
+            voice.onFinalTranscript = { text in submit(text, fromVoice: true) }
             voice.onRecognitionFailure = { message in
                 error = message
                 phase = nil
                 statusText = nil
                 activity.stop()
             }
-            voice.onSpeechFinished = { activity.stop(); phase = nil }
+            voice.onSpeechFinished = {
+                guard voiceMode, !stoppedByUser else { phase = nil; return }
+                Task { await toggleListening() }
+            }
             async let historyTask = loadHistory()
             async let paletteTask = loadPalette()
             await historyTask
@@ -96,10 +103,22 @@ struct LumaAssistantView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .lumaStopRequested)) { _ in
+            stoppedByUser = true
+            sessionEpoch += 1
+            activeRequest?.cancel()
+            activeRequest = nil
+            activeRequestID = nil
+            isLoading = false
             voice.stopAll()
             phase = nil
+            statusText = nil
         }
         .onDisappear {
+            stoppedByUser = true
+            sessionEpoch += 1
+            activeRequest?.cancel()
+            activeRequest = nil
+            activeRequestID = nil
             voice.stopAll()
             activity.stop()
         }
@@ -192,7 +211,7 @@ struct LumaAssistantView: View {
                     TextField("Écris à Luma…", text: $draft, axis: .vertical)
                         .lineLimit(1...4).padding(.horizontal, 14).padding(.vertical, 11)
                         .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    Button { Task { await send(draft, fromVoice: false) } } label: {
+                    Button { submit(draft, fromVoice: false) } label: {
                         Image(systemName: isLoading ? "ellipsis" : "arrow.up")
                             .font(.headline.weight(.bold)).foregroundStyle(.white)
                             .frame(width: 44, height: 44).background(palette.colors[0], in: Circle())
@@ -283,8 +302,13 @@ struct LumaAssistantView: View {
     private func toggleListening() async {
         if voice.isListening {
             voice.stopListening()
+            stoppedByUser = true
+            phase = nil
+            activity.stop()
             return
         }
+        stoppedByUser = false
+        sessionEpoch += 1
         voice.stopAll()
         await voice.startListening()
         if voice.isListening {
@@ -299,16 +323,31 @@ struct LumaAssistantView: View {
         if !voiceMode { voice.stopAll(); activity.stop(); phase = nil }
     }
 
+    private func submit(_ raw: String, fromVoice: Bool) {
+        guard !isLoading else { return }
+        activeRequest = Task { await send(raw, fromVoice: fromVoice) }
+    }
+
     private func send(_ raw: String, fromVoice: Bool) async {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isLoading else { return }
+        let requestEpoch = sessionEpoch
+        let requestID = UUID()
+        activeRequestID = requestID
         messages.append(LumaMessage(role: "user", text: text))
         if !fromVoice { draft = "" }
         isLoading = true; error = nil; phase = .thinking; statusText = nil
         if fromVoice { activity.update(phase: .thinking) }
-        defer { isLoading = false }
+        defer {
+            if activeRequestID == requestID {
+                activeRequestID = nil
+                activeRequest = nil
+                isLoading = false
+            }
+        }
         do {
             let result = try await store.api.lumaTurn(text)
+            guard requestEpoch == sessionEpoch, !stoppedByUser else { return }
             let events = result["events"] as? [[String: Any]] ?? []
             for event in events {
                 let phaseName = event["phase"] as? String ?? "analyse"
@@ -332,6 +371,7 @@ struct LumaAssistantView: View {
                 voice.speak(reply)
             } else { phase = nil }
         } catch {
+            guard requestEpoch == sessionEpoch, !stoppedByUser else { return }
             self.error = error.localizedDescription
             phase = nil; statusText = nil
             activity.stop()
