@@ -82,7 +82,10 @@ struct LumaAssistantView: View {
         } message: { Text("Les messages enregistrés dans ton compte et leur mémoire sémantique seront supprimés.") }
         .sheet(isPresented: $showSettings) { paletteSettings }
         .task {
-            voice.onFinalTranscript = { text in submit(text, fromVoice: true) }
+            voice.onFinalTranscript = { text in
+                voice.stopListening(cancel: true)
+                submit(text, fromVoice: true)
+            }
             voice.onRecognitionFailure = { message in
                 error = message
                 phase = nil
@@ -325,6 +328,11 @@ struct LumaAssistantView: View {
 
     private func submit(_ raw: String, fromVoice: Bool) {
         guard !isLoading else { return }
+        guard !fromVoice || !stoppedByUser else { return }
+        if !fromVoice {
+            stoppedByUser = false
+            sessionEpoch += 1
+        }
         activeRequest = Task { await send(raw, fromVoice: fromVoice) }
     }
 
@@ -338,6 +346,7 @@ struct LumaAssistantView: View {
         if !fromVoice { draft = "" }
         isLoading = true; error = nil; phase = .thinking; statusText = nil
         if fromVoice { activity.update(phase: .thinking) }
+        if voiceMode { voice.speak("Je réfléchis.") }
         defer {
             if activeRequestID == requestID {
                 activeRequestID = nil
