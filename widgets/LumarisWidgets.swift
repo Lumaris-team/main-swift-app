@@ -94,6 +94,8 @@ struct LumarisWidgetBundle: WidgetBundle {
         NewGradesWidget()
         OverdueWidget()
         CancelledWidget()
+        LumaLaunchWidget()
+        LumaLiveActivity()
         CourseLiveActivity()
         PomodoroLiveActivity()
     }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 // MARK: - Préférences IA — mirrors account-pages/settings/ai-prefs.js
-// Chaque contexte (lesson / revision / exercise / assistant) stocke un plan
+// Chaque contexte (lesson / revision / exercise / assistant / luma) stocke un plan
 // ordonné de providers dans workspace_prefs « ai.<contexte> » :
 //   { providers: [{provider, model, use_search, halt_on_error, enabled}] }
 // Les catalogues de modèles viennent de /api/settings/ai-models?provider=…
@@ -83,6 +83,10 @@ final class AIPrefsModel {
                        hint: "Activités, examens blancs, sessions exercice"),
         AIPrefsContext(key: "assistant", label: "Assistant",
                        hint: "Questions/réponses, assistant de chapitre"),
+        AIPrefsContext(key: "luma", label: "Luma · assistant vocal",
+                       hint: "Ordre des modèles et recherche IA pour la conversation vocale"),
+        AIPrefsContext(key: "luma_guard", label: "Luma · vérification des actions",
+                       hint: "Modèle indépendant qui contrôle les modifications avant confirmation"),
     ]
 
     static let defaultOrder = ["gemini", "groq", "workers"]
@@ -143,9 +147,13 @@ final class AIPrefsModel {
     }
 
     /// Les nouveaux fournisseurs nécessitent un ajout explicite.
-    private func defaultPlan() -> [AIPlanEntry] {
-        Self.defaultOrder.compactMap { p in
-            guard let first = catalogs[p]?.first else { return nil }
+    private func defaultPlan(for context: String? = nil) -> [AIPlanEntry] {
+        let order = (context ?? contextKey) == "luma_guard" ? ["workers"] : Self.defaultOrder
+        return order.compactMap { p in
+            let first = (context ?? contextKey) == "luma_guard"
+                ? (catalogs[p]?.first { $0.id == "@cf/meta/llama-3.3-70b-instruct-fp8-fast" } ?? catalogs[p]?.first)
+                : catalogs[p]?.first
+            guard let first else { return nil }
             return AIPlanEntry(provider: p, model: first.id, useSearch: p == "gemini")
         }
     }
@@ -207,7 +215,7 @@ final class AIPrefsModel {
                     savedKeys.insert(ctx.key)
                 } else {
                     // Conserver les UUID entre le rendu du sélecteur et sa première édition.
-                    plans[ctx.key] = defaultPlan()
+                    plans[ctx.key] = defaultPlan(for: ctx.key)
                     savedKeys.remove(ctx.key)
                 }
             }

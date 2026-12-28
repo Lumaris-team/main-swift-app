@@ -500,6 +500,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Lumaris utilise l'appareil photo pour importer des leçons en image.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Lumaris utilise le micro pour importer des leçons vocales.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Luma utilise la reconnaissance vocale pour comprendre tes demandes parlées.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -536,6 +537,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Lumaris utilise l'appareil photo pour importer des leçons en image.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Lumaris utilise le micro pour importer des leçons vocales.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Luma utilise la reconnaissance vocale pour comprendre tes demandes parlées.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

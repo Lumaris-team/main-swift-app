@@ -71,7 +71,7 @@ struct SettingsView: View {
         } header: {
             Text("Préférences IA")
         } footer: {
-            Text("Ordre et modèles des fournisseurs par contexte (leçon, révision, exercices, assistant) — synchronisé avec le site. Le template d'évaluation propose les étapes par défaut du plan de contrôle.")
+            Text("Ordre des modèles et AI Search par contexte, dont Luma et son contrôle indépendant des modifications — synchronisé avec le site. La galaxie et ses cinq palettes se règlent depuis Luma.")
         }
     }
 

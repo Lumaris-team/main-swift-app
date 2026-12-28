@@ -18,6 +18,10 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
+            if url.scheme == "lumaris", url.host == "luma", url.path == "/stop" {
+                LumaActivityManager.shared.stop()
+                return
+            }
             if let invite = LumaQuizInvite(url: url) {
                 lumaQuizInvite = invite
                 return
@@ -107,6 +111,8 @@ struct WorkspaceTabs: View {
                         TaskEditorView(store: store, table: "tasks", row: nil) { widgetSheet = nil }
                     case .assistant:
                         AIView(store: store)
+                    case .luma:
+                        LumaAssistantView(store: store, startListeningOnAppear: true)
                     case .pomodoro:
                         NavigationStack { FocusPane(store: store) }
                     default:

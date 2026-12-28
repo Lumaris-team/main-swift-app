@@ -10,6 +10,7 @@ struct HubView: View {
     private let sections: [(icon: String, title: String, subtitle: String, key: String, tint: Color)] = [
         ("chart.bar.fill", "Notes", "Résultats et moyennes", "grades", .mint),
         ("book.closed.fill", "Devoirs", "Contenu, matière et échéance", "homework", .orange),
+        ("waveform", "Luma", "Ton assistante vocale Lumaris", "luma", Color(red: 0.53, green: 0.52, blue: 1)),
         ("sparkles", "Assistant IA", "Pose une question ou révise", "ai", AppTheme.uiAccent),
         ("folder.fill", "Fichiers", "MEGA, ÉcoleDirecte et espace", "files", .orange),
         ("globe", "Sites favoris", "Tes liens enregistrés", "websites", .blue),
@@ -141,6 +142,7 @@ struct HubView: View {
     @ViewBuilder
     private func destination(for key: String) -> some View {
         switch key {
+        case "luma": LumaAssistantView(store: store)
         case "ai": AIView(store: store)
         case "files": FilesView(store: store)
         case "websites": WebsitesView(store: store)

@@ -189,6 +189,22 @@ final class APIClient {
         _ = try await call("api/settings/workspace", method: "DELETE", body: ["setting": setting])
     }
 
+    func lumaTurn(_ text: String) async throws -> [String: Any] {
+        J.dict(try await call("api/luma/turn", body: ["text": text])) ?? [:]
+    }
+
+    func lumaHistory() async throws -> [[String: Any]] {
+        J.array(J.dict(try await call("api/luma/history", method: "GET"))?["messages"])
+    }
+
+    func lumaConfirm(_ id: String, confirm: Bool) async throws -> [String: Any] {
+        J.dict(try await call("api/luma/confirm", body: ["id": id, "confirm": confirm])) ?? [:]
+    }
+
+    func lumaReset() async throws {
+        _ = try await call("api/luma/reset", body: [:])
+    }
+
     /// GET /api/settings/ai-models?provider=… → catalogue live du compte (vide si absent).
     func aiModelCatalog(provider: String) async throws -> [AIModelOption] {
         let raw = try await call("api/settings/ai-models?provider=\(provider)", method: "GET")

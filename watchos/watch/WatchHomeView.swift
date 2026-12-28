@@ -64,7 +64,7 @@ struct WatchHomeView: View {
             WatchTestsView()
         case .pomodoro:
             WatchPomodoroView()
-        case .shortcuts, .subjects, .assistant:
+        case .shortcuts, .subjects, .assistant, .luma:
             WatchUnavailableView(destination: destination)
         }
     }

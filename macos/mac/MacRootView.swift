@@ -141,6 +141,7 @@ struct MacWorkspaceView: View {
                     case .planning, .tomorrow, .week: section = .timetable
                     case .shortcuts: section = .home
                     case .assistant: section = .ai
+                    case .luma: section = .ai
                     case .exams: section = .subjects
                     case .pomodoro: section = .focus
                     }
