@@ -32,6 +32,11 @@ struct SettingsView: View {
     @ObservedObject private var screenTime = ScreenTimeManager.shared
     @ObservedObject private var calendarSync = CalendarSyncManager.shared
     @State private var confirmClearCalendar = false
+    @State private var edRequestsPaused = false
+    @State private var edPauseUntil: Date?
+    @State private var edPauseChoice = "manual"
+    @State private var edPauseBusy = false
+    @State private var edPauseMessage: String?
 
     @State private var backgroundType = "gradient"
     @State private var gradientStyle = "linear"
@@ -296,6 +301,7 @@ struct SettingsView: View {
             .task {
                 await load()
                 await loadStats()
+                await loadEDRequestPolicy()
             }
             .refreshable { await loadStats() }
             .sheet(isPresented: $showWorkspaceAdmin) {
@@ -419,6 +425,38 @@ struct SettingsView: View {
 
     private var edSection: some View {
         Section {
+            if edRequestsPaused {
+                Label(edPauseUntil.map { "En pause jusqu’au \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "En pause jusqu’à réactivation manuelle",
+                      systemImage: "pause.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.orange)
+                Button {
+                    Task { await saveEDRequestPolicy(paused: false, until: nil) }
+                } label: {
+                    Label(edPauseBusy ? "Réactivation…" : "Réactiver les requêtes ÉcoleDirecte", systemImage: "play.circle")
+                }
+                .disabled(edPauseBusy)
+            } else {
+                Picker("Mettre en pause", selection: $edPauseChoice) {
+                    Text("1 heure").tag("1")
+                    Text("6 heures").tag("6")
+                    Text("24 heures").tag("24")
+                    Text("7 jours").tag("168")
+                    Text("Jusqu’à réactivation manuelle").tag("manual")
+                }
+                Button {
+                    let until = edPauseChoice == "manual"
+                        ? nil
+                        : Date().addingTimeInterval((Double(edPauseChoice) ?? 1) * 3600)
+                    Task { await saveEDRequestPolicy(paused: true, until: until) }
+                } label: {
+                    Label(edPauseBusy ? "Mise en pause…" : "Suspendre les requêtes ÉcoleDirecte", systemImage: "pause.circle")
+                }
+                .disabled(edPauseBusy)
+            }
+            if let edPauseMessage {
+                Text(edPauseMessage).font(.caption).foregroundStyle(.secondary)
+            }
             Toggle("Connexion automatique en arrière-plan", isOn: Binding(
                 get: { EDSessionKeeper.shared.enabled },
                 set: { EDSessionKeeper.shared.enabled = $0 }
@@ -438,7 +476,7 @@ struct SettingsView: View {
         } header: {
             Text("ÉcoleDirecte")
         } footer: {
-            Text("Si tu as choisi d'enregistrer tes identifiants, Lumaris peut actualiser ÉcoleDirecte en arrière-plan et au lancement. Si ÉcoleDirecte demande une nouvelle vérification 2FA, une reconnexion manuelle sera nécessaire. iOS décide du moment exact du passage planifié ; l'intervalle choisi est un minimum.")
+            Text("La pause empêche les connexions, actualisations et accès directs aux fichiers ÉcoleDirecte depuis Lumaris. Les données déjà synchronisées dans les D1 restent lisibles. Si tu as enregistré tes identifiants, l’actualisation de fond reprend après réactivation. iOS décide du moment exact de chaque passage planifié ; l’intervalle choisi est un minimum.")
         }
     }
 
@@ -631,6 +669,44 @@ struct SettingsView: View {
     private func dval(_ key: String, _ fallback: String) -> String {
         guard let v = defaults[key], !v.isEmpty else { return fallback }
         return v
+    }
+
+    private func loadEDRequestPolicy() async {
+        guard let entry = try? await store.api.workspacePrefs()["ed.requests.policy"] else { return }
+        let value = J.dict(J.dict(entry)?["value"]) ?? [:]
+        let paused = value["paused"] as? Bool == true || (value["paused"] as? NSNumber)?.boolValue == true
+        let untilValue = value["until"]
+        let until: Date?
+        if untilValue is NSNull { until = nil }
+        else if let milliseconds = untilValue as? NSNumber { until = Date(timeIntervalSince1970: milliseconds.doubleValue / 1000) }
+        else { until = nil }
+        edRequestsPaused = paused && (until.map { $0 > Date() } ?? true)
+        edPauseUntil = edRequestsPaused ? until : nil
+        var cached: [String: Any] = ["paused": edRequestsPaused]
+        if let edPauseUntil { cached["until"] = NSNumber(value: edPauseUntil.timeIntervalSince1970 * 1000) }
+        else { cached["until"] = NSNull() }
+        EDSessionKeeper.shared.cacheEDRequestPolicy(cached, scope: store.api.auth.workerBase?.absoluteString ?? store.api.auth.username ?? "anonymous")
+    }
+
+    private func saveEDRequestPolicy(paused: Bool, until: Date?) async {
+        edPauseBusy = true
+        edPauseMessage = nil
+        var policy: [String: Any] = ["paused": paused]
+        if let until { policy["until"] = NSNumber(value: until.timeIntervalSince1970 * 1000) }
+        else { policy["until"] = NSNull() }
+        do {
+            try await store.api.workspacePrefPut(setting: "ed.requests.policy", value: policy)
+            edRequestsPaused = paused && (until.map { $0 > Date() } ?? true)
+            edPauseUntil = edRequestsPaused ? until : nil
+            var cached: [String: Any] = ["paused": edRequestsPaused]
+            if let edPauseUntil { cached["until"] = NSNumber(value: edPauseUntil.timeIntervalSince1970 * 1000) }
+            else { cached["until"] = NSNull() }
+            EDSessionKeeper.shared.cacheEDRequestPolicy(cached, scope: store.api.auth.workerBase?.absoluteString ?? store.api.auth.username ?? "anonymous")
+            edPauseMessage = edRequestsPaused
+                ? (until.map { "Pause active jusqu’au \($0.formatted(date: .abbreviated, time: .shortened))." } ?? "Pause active jusqu’à réactivation manuelle.")
+                : "Les requêtes directes ÉcoleDirecte sont réactivées."
+        } catch { edPauseMessage = error.localizedDescription }
+        edPauseBusy = false
     }
 
     private func load() async {

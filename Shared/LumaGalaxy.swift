@@ -25,51 +25,70 @@ enum LumaPalette: String, CaseIterable, Identifiable {
 }
 
 enum LumaActivityPhase: String, Codable, Hashable {
-    case listening, thinking, speaking
+    case listening, hearing, thinking, speaking
 }
 
-/// A small, animated projection of a single-twist Möbius ribbon.
-/// No text or user content is ever drawn into the Live Activity.
+/// A point-cloud projection of an inverted, single-twist Möbius ribbon.
+/// The same view is used in Luma and in its text-free Live Activity.
 struct LumaGalaxy: View {
     var palette: LumaPalette = .aurora
     var phase: LumaActivityPhase = .listening
+    var voiceLevel: Double = 0
+    @State private var motionTime = 0.0
+
+    private var animationSpeed: Double {
+        switch phase {
+        case .listening: 0.24
+        case .hearing: 0.55 + min(1, max(0, voiceLevel)) * 1.65
+        case .thinking: 1.25
+        case .speaking: 0.82
+        }
+    }
+
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { timeline in
+            let speed = animationSpeed
             Canvas { context, size in
-                let t = timeline.date.timeIntervalSinceReferenceDate * (phase == .thinking ? 1.4 : 0.55)
-                let width = min(size.width, size.height)
-                let scale = width * 0.34
-                let tilt = sin(t) * 0.20
+                let canvasWidth = Double(size.width)
+                let canvasHeight = Double(size.height)
+                let t = motionTime
+                let scale = min(canvasWidth / 3.12, canvasHeight / 2.12)
+                let yaw = sin(t * 0.37) * 0.26 + min(1, max(0, voiceLevel)) * 0.18
+                let pitch = cos(t * 0.29) * 0.13
+                let pulse = 1 + sin(t * 1.8) * 0.012 + min(1, max(0, voiceLevel)) * 0.10
                 let colors = palette.colors
-                for band in -9...9 {
-                    let v = Double(band) / 18.0
-                    var path = Path()
-                    for step in 0...180 {
-                        let u = Double(step) / 180.0 * Double.pi * 2.0 + t * 0.14
-                        let radius = 1.0 + v * cos(u / 2.0)
-                        let x = radius * cos(u)
-                        let y = radius * sin(u)
-                        let z = v * sin(u / 2.0)
-                        let projectedX = x * cos(tilt) - z * sin(tilt)
-                        let projectedZ = x * sin(tilt) + z * cos(tilt)
-                        let depth = 1.0 / (1.0 + projectedZ * 0.12)
-                        let point = CGPoint(x: size.width / 2 + projectedX * scale * depth,
-                                            y: size.height / 2 + y * scale * depth * 0.72)
-                        if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                context.blendMode = .plusLighter
+                for band in 0..<25 {
+                    let v = (Double(band) + 0.5) / 25.0 * 1.12 - 0.56
+                    for step in 0..<144 {
+                        let u = Double(step) / 144.0 * Double.pi * 2.0 + t * 0.12
+                        let ribbonRadius = 1.0 + v * cos(u / 2.0)
+                        let x = ribbonRadius * cos(u)
+                        let y = ribbonRadius * sin(u)
+                        let z = -v * sin(u / 2.0)
+                        let rotatedX = x * cos(yaw) + z * sin(yaw)
+                        let rotatedZ0 = -x * sin(yaw) + z * cos(yaw)
+                        let rotatedY = y * cos(pitch) - rotatedZ0 * sin(pitch)
+                        let rotatedZ = y * sin(pitch) + rotatedZ0 * cos(pitch)
+                        let depth = 1.0 / (1.0 + rotatedZ * 0.16)
+                        let point = CGPoint(x: CGFloat(canvasWidth / 2 + rotatedX * scale * pulse * depth),
+                                            y: CGFloat(canvasHeight / 2 + rotatedY * scale * pulse * depth * 0.70))
+                        let speckle = abs(sin(Double(band + 1) * 127.1 + Double(step + 1) * 311.7) * 43758.5453)
+                        let brightness = speckle - floor(speckle)
+                        let dotRadius = CGFloat(max(0.65, (0.72 + brightness * 0.78 + voiceLevel * 0.28) * depth))
+                        let colorIndex = (step / 48 + band / 9 + Int(t * 0.08)) % colors.count
+                        let alpha = min(0.97, 0.34 + brightness * 0.54 + max(0, rotatedZ) * 0.08)
+                        let dot = Path(ellipseIn: CGRect(x: point.x - dotRadius / 2, y: point.y - dotRadius / 2,
+                                                         width: dotRadius, height: dotRadius))
+                        context.fill(dot, with: .color(colors[colorIndex].opacity(alpha)))
                     }
-                    let alpha = 0.23 + (Double(band + 9) / 18.0) * 0.65
-                    context.stroke(path, with: .linearGradient(
-                        Gradient(colors: colors.map { $0.opacity(alpha) }),
-                        startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: size.width, y: size.height)),
-                        lineWidth: band == 0 ? max(1.7, width * 0.025) : max(0.65, width * 0.009))
                 }
-                let glow = CGRect(x: size.width * 0.43, y: size.height * 0.43,
-                                  width: size.width * 0.14, height: size.height * 0.14)
-                context.fill(Path(ellipseIn: glow), with: .radialGradient(
-                    Gradient(colors: [colors[0].opacity(0.6), colors[1].opacity(0.03), .clear]),
-                    center: CGPoint(x: size.width / 2, y: size.height / 2), startRadius: 0, endRadius: width * 0.44))
             }
             .accessibilityHidden(true)
+            .onChange(of: timeline.date) { previous, current in
+                let delta = min(0.1, max(0, current.timeIntervalSince(previous)))
+                motionTime += delta * speed
+            }
         }
     }
 }

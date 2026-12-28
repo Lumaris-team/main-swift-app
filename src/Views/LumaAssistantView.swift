@@ -28,6 +28,7 @@ struct LumaAssistantView: View {
     @State private var showSettings = false
     @State private var showReset = false
     @State private var pending: LumaPending?
+    @State private var pendingDetailsExpanded = false
     @State private var autoStartConsumed = false
     @State private var statusText: String?
     @State private var historyLoaded = false
@@ -41,28 +42,9 @@ struct LumaAssistantView: View {
     private var palette: LumaPalette { LumaPalette(rawValue: paletteRaw) ?? .aurora }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 18) {
-                        hero
-                        if messages.isEmpty {
-                            Text("Dis-moi ce que tu veux retrouver ou faire dans Lumaris.")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center).padding(.horizontal, 28).padding(.top, 8)
-                        }
-                        ForEach(messages) { message in messageBubble(message).id(message.id) }
-                        if let pending { confirmationCard(pending) }
-                        if let error, !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal) }
-                    }
-                    .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 18)
-                }
-                .onChange(of: messages.count) { _, _ in
-                    guard let id = messages.last?.id else { return }
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .bottom) }
-                }
-            }
-            composer
+        Group {
+            if voiceMode { voiceExperience }
+            else { chatExperience }
         }
         .navigationTitle("Luma")
         .navigationBarTitleDisplayMode(.inline)
@@ -83,7 +65,6 @@ struct LumaAssistantView: View {
         .sheet(isPresented: $showSettings) { paletteSettings }
         .task {
             voice.onFinalTranscript = { text in
-                voice.stopListening(cancel: true)
                 submit(text, fromVoice: true)
             }
             voice.onRecognitionFailure = { message in
@@ -92,8 +73,14 @@ struct LumaAssistantView: View {
                 statusText = nil
                 activity.stop()
             }
+            voice.onVoiceActivity = { active in
+                guard voice.isListening else { return }
+                let next: LumaActivityPhase = active ? .hearing : .listening
+                phase = next
+                activity.update(phase: next)
+            }
             voice.onSpeechFinished = {
-                guard voiceMode, !stoppedByUser else { phase = nil; return }
+                guard voiceMode, !stoppedByUser, !isLoading else { phase = nil; return }
                 Task { await toggleListening() }
             }
             async let historyTask = loadHistory()
@@ -126,6 +113,83 @@ struct LumaAssistantView: View {
             activity.stop()
         }
         .background { store.theme.backgroundView() }
+    }
+
+    private var chatExperience: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 18) {
+                        hero
+                        if messages.isEmpty {
+                            Text("Dis-moi ce que tu veux retrouver ou faire dans Lumaris.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center).padding(.horizontal, 28).padding(.top, 8)
+                        }
+                        ForEach(messages) { message in messageBubble(message).id(message.id) }
+                        if let pending { confirmationCard(pending) }
+                        if let error, !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal) }
+                    }
+                    .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 18)
+                }
+                .onChange(of: messages.count) { _, _ in
+                    guard let id = messages.last?.id else { return }
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .bottom) }
+                }
+            }
+            composer
+        }
+    }
+
+    private var voiceExperience: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 6) {
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.42)) { isBouncing = true }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { isBouncing = false }
+                } label: {
+                    LumaGalaxy(palette: palette, phase: phase ?? .listening, voiceLevel: voice.inputLevel)
+                        .frame(width: min(geometry.size.width - 12, geometry.size.height * 1.28),
+                               height: min(geometry.size.height * 0.62, geometry.size.width * 0.94))
+                        .scaleEffect(isBouncing ? 1.045 : 1)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Galaxie de Luma")
+
+                Text(phaseLabel)
+                    .font(.caption.weight(.semibold)).tracking(1.4).textCase(.uppercase)
+                    .foregroundStyle(palette.colors[0]).contentTransition(.opacity)
+                if voice.isListening {
+                    Text("Envoi après 3 secondes de silence")
+                        .font(.caption2).foregroundStyle(.tertiary)
+                }
+                Button {
+                    if voice.isListening { voice.finishListening() }
+                    else { Task { await toggleListening() } }
+                } label: {
+                    Image(systemName: voice.isListening ? "stop.fill" : "mic.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 62, height: 62)
+                        .background(LinearGradient(colors: palette.colors, startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.26), lineWidth: 1))
+                        .shadow(color: palette.colors[0].opacity(0.28), radius: 16, y: 5)
+                }
+                .buttonStyle(.plain)
+                .disabled(isLoading || !historyLoaded)
+                .accessibilityLabel(voice.isListening ? "Terminer et envoyer" : "Parler à Luma")
+                Spacer(minLength: 0)
+
+                if let pending { voiceConfirmationCard(pending) }
+                if let error, !error.isEmpty {
+                    Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)
+                        .multilineTextAlignment(.center).padding(.horizontal, 12)
+                }
+            }
+            .padding(.horizontal, 10).padding(.bottom, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 
     private var hero: some View {
@@ -166,7 +230,7 @@ struct LumaAssistantView: View {
 
     private var phaseLabel: String {
         if !historyLoaded { return "Je prépare notre conversation" }
-        if voice.isListening { return "Je t’écoute" }
+        if voice.isListening { return voice.isVoiceActive ? "Je t’entends" : "Je t’écoute" }
         if isLoading { return "Je réfléchis" }
         if voice.isSpeaking { return "Je te réponds" }
         return "Prête quand tu veux"
@@ -255,6 +319,41 @@ struct LumaAssistantView: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.colors[0].opacity(0.35), lineWidth: 1))
     }
 
+    private func voiceConfirmationCard(_ item: LumaPending) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.shield.fill").foregroundStyle(palette.colors[0])
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("À confirmer").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+                    Text(item.summary).font(.caption.weight(.semibold)).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Button(pendingDetailsExpanded ? "Masquer" : "Détails") {
+                    withAnimation(.easeInOut(duration: 0.18)) { pendingDetailsExpanded.toggle() }
+                }
+                .font(.caption2.weight(.semibold))
+                .buttonStyle(.plain)
+            }
+            if pendingDetailsExpanded {
+                ForEach(item.changes.keys.sorted(), id: \.self) { key in
+                    let old = item.before[key].map(String.init(describing:)) ?? "—"
+                    let new = item.changes[key].map(String.init(describing:)) ?? "—"
+                    Text("\(key.replacingOccurrences(of: "_", with: " "))  \(old) → \(new)")
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            HStack(spacing: 8) {
+                Button("Annuler", role: .cancel) { Task { await confirm(item, yes: false) } }
+                    .buttonStyle(.bordered).controlSize(.small)
+                Button("Confirmer") { Task { await confirm(item, yes: true) } }
+                    .buttonStyle(.borderedProminent).tint(palette.colors[0]).controlSize(.small)
+            }
+        }
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.colors[0].opacity(0.30), lineWidth: 1))
+    }
+
     private var paletteSettings: some View {
         NavigationStack {
             List {
@@ -308,10 +407,7 @@ struct LumaAssistantView: View {
 
     private func toggleListening() async {
         if voice.isListening {
-            voice.stopListening()
-            stoppedByUser = true
-            phase = nil
-            activity.stop()
+            voice.finishListening()
             return
         }
         stoppedByUser = false
@@ -319,8 +415,9 @@ struct LumaAssistantView: View {
         voice.stopAll()
         await voice.startListening()
         if voice.isListening {
-            phase = .listening
-            activity.begin(phase: .listening, palette: palette)
+            let next: LumaActivityPhase = voice.isVoiceActive ? .hearing : .listening
+            phase = next
+            activity.begin(phase: next, palette: palette)
         }
         if let error = voice.error { self.error = error }
     }
@@ -377,6 +474,7 @@ struct LumaAssistantView: View {
             if let raw = result["pending"] as? [String: Any], let id = raw["id"] as? String {
                 pending = LumaPending(id: id, summary: raw["summary"] as? String ?? "Confirmer la modification",
                                       changes: raw["changes"] as? [String: Any] ?? [:], before: raw["before"] as? [String: Any] ?? [:])
+                pendingDetailsExpanded = false
             }
             if voiceMode {
                 phase = .speaking
@@ -397,7 +495,7 @@ struct LumaAssistantView: View {
             let line = yes && result["confirmed"] as? Bool == true ? "C’est fait." : "D’accord, je n’ai rien changé."
             messages.append(LumaMessage(role: "assistant", text: line))
             if voiceMode { voice.speak(line) }
-            pending = nil
+            pending = nil; pendingDetailsExpanded = false
         } catch { self.error = error.localizedDescription }
     }
 

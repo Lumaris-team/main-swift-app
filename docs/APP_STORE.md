@@ -34,6 +34,7 @@ Lumaris rassemble ton espace de travail scolaire dans une seule app : organise t
 - Retrouve les devoirs par jour, matière ou type, avec leur contenu lorsqu’il est transmis par ÉcoleDirecte.
 - Consulte le planning et les fichiers accessibles depuis ton compte.
 - La connexion ÉcoleDirecte est facultative et s’effectue depuis l’app.
+- Les requêtes directes vers ÉcoleDirecte peuvent être suspendues depuis les réglages, pour une durée choisie ou jusqu’à réactivation manuelle ; les données déjà synchronisées restent accessibles.
 
 **Accès rapide sur iPhone**
 - L’Activité en direct peut afficher le prochain cours et le compte à rebours d’un Pomodoro.

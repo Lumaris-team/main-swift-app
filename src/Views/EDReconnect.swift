@@ -200,6 +200,9 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     }
 
     private func edGET(_ url: String, token: String? = nil) async throws -> (json: [String: Any], response: HTTPURLResponse?, body: String) {
+        if let message = await EDSessionKeeper.shared.edRequestPauseMessage(api: api) {
+            throw APIClient.APIError.workerError(message)
+        }
         var req = URLRequest(url: URL(string: url)!)
         req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         req.setValue(edUA, forHTTPHeaderField: "User-Agent")
@@ -350,6 +353,9 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     // Requête native vers ED. browserHeaders=false reproduit le verbe=post du QCM
     // (Content-Type + X-Token + Cookie + UA uniquement, pas de Referer/Origin).
     private func edPost(_ url: String, token: String?, formFields: [(String, String)], extraHeaders: [String: String] = [:], browserHeaders: Bool = true) async throws -> EDHTTPResult {
+        if let message = await EDSessionKeeper.shared.edRequestPauseMessage(api: api) {
+            throw APIClient.APIError.workerError(message)
+        }
         var req = URLRequest(url: URL(string: url)!)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")

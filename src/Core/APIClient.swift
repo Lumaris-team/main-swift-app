@@ -379,6 +379,7 @@ final class APIClient {
     /// Lists workspaces directly from ÉcoleDirecte on this device.
     func edWorkspaces() async throws -> [[String: Any]] {
         guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        if let message = await EDSessionKeeper.shared.edRequestPauseMessage(api: self) { throw APIError.workerError(message) }
         do { return try await EDDirectClient.workspaces(domain:DriveAccess.domain(for:base)) }
         catch { throw APIError.workerError(error.localizedDescription) }
     }
@@ -386,6 +387,7 @@ final class APIClient {
     /// Lists a student cloud or a read-only workspace directly on the device.
     func edFilesList(scope: String, idfolder: String = "") async throws -> EDDir {
         guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        if let message = await EDSessionKeeper.shared.edRequestPauseMessage(api: self) { throw APIError.workerError(message) }
         let resp: [String:Any]
         do { resp = try await EDDirectClient.list(scope:scope,folder:idfolder,domain:DriveAccess.domain(for:base)) }
         catch { throw APIError.workerError(error.localizedDescription) }
@@ -412,18 +414,21 @@ final class APIClient {
     /// Mutates the student's cloud directly on the device.
     func edMkdir(parent: String, name: String) async throws {
         guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        if let message = await EDSessionKeeper.shared.edRequestPauseMessage(api: self) { throw APIError.workerError(message) }
         do { try await EDDirectClient.mkdir(parent:parent,name:name,domain:DriveAccess.domain(for:base)); FilesLocation.refresh() }
         catch { throw APIError.workerError(error.localizedDescription) }
     }
 
     func edRename(node: [String: Any], newLibelle: String) async throws {
         guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        if let message = await EDSessionKeeper.shared.edRequestPauseMessage(api: self) { throw APIError.workerError(message) }
         do { try await EDDirectClient.rename(node:node,name:newLibelle,domain:DriveAccess.domain(for:base)); FilesLocation.refresh() }
         catch { throw APIError.workerError(error.localizedDescription) }
     }
 
     func edDelete(nodes: [[String: Any]]) async throws {
         guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        if let message = await EDSessionKeeper.shared.edRequestPauseMessage(api: self) { throw APIError.workerError(message) }
         do { try await EDDirectClient.delete(nodes:nodes,domain:DriveAccess.domain(for:base)); FilesLocation.refresh() }
         catch { throw APIError.workerError(error.localizedDescription) }
     }
@@ -432,6 +437,7 @@ final class APIClient {
     @discardableResult
     func edFileUpload(data: Data, filename: String, mimeType: String, parent: String) async throws -> [String: Any] {
         guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        if let message = await EDSessionKeeper.shared.edRequestPauseMessage(api: self) { throw APIError.workerError(message) }
         do {
             try await EDDirectClient.upload(data,filename:filename,parent:parent,domain:DriveAccess.domain(for:base))
             FilesLocation.refresh()
@@ -442,6 +448,7 @@ final class APIClient {
     func privateFile(_ path:String, name:String, ed:Bool) async throws -> URL {
         guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
         if ed {
+            if let message = await EDSessionKeeper.shared.edRequestPauseMessage(api: self) { throw APIError.workerError(message) }
             do {
                 let bytes = try await EDDirectClient.download(path,domain:DriveAccess.domain(for:base))
                 let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)

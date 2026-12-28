@@ -653,6 +653,9 @@ struct TimetableView: View {
     // course_days (weekdays « JS » 0=dim…6=sam).
     static func recurrenceExcluded(rec: [String: Any], day: Date, cal: Calendar) -> Bool {
         guard let skip = J.dict(rec["skip"]) else { return false }
+        let dayKey = Self.dayKey(day)
+        let breakDates = (skip["ed_break_dates"] as? [Any])?.map { "\($0)" } ?? []
+        if breakDates.contains(dayKey) { return true }
         let jsDay = cal.component(.weekday, from: day) - 1 // Calendar 1=dim…7=sam → JS 0=dim…6=sam
         if J.bool(skip, "weekend") && (jsDay == 0 || jsDay == 6) { return true }
         if J.bool(skip, "holidays") && isFrenchHoliday(day, cal: cal) { return true }

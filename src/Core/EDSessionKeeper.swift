@@ -46,6 +46,51 @@ final class EDSessionKeeper: ObservableObject {
 
     private var running = false
     private var lastAttempt: Date?
+    private var requestPolicy: [String: Any]?
+    private var requestPolicyCheckedAt = Date.distantPast
+    private var requestPolicyScope: String?
+    private var requestPolicyUnavailable = false
+
+    /// Vérifie la préférence partagée avec le site avant chaque requête ED.
+    /// Le cache court évite de solliciter le worker pour chaque flux du login.
+    func edRequestPauseMessage(api: APIClient) async -> String? {
+        let scope = api.auth.workerBase?.absoluteString ?? api.auth.username ?? "anonymous"
+        if requestPolicyScope != scope {
+            requestPolicy = nil
+            requestPolicyCheckedAt = .distantPast
+            requestPolicyScope = scope
+        }
+        if Date().timeIntervalSince(requestPolicyCheckedAt) > 10 {
+            do {
+                let prefs = try await api.workspacePrefs()
+                let entry = J.dict(prefs["ed.requests.policy"])
+                requestPolicy = J.dict(entry?["value"]) ?? [:]
+                requestPolicyUnavailable = false
+                requestPolicyCheckedAt = Date()
+            } catch {
+                requestPolicy = nil
+                requestPolicyUnavailable = true
+                requestPolicyCheckedAt = Date()
+            }
+        }
+        if requestPolicyUnavailable {
+            return "État ÉcoleDirecte impossible à vérifier. Les requêtes restent bloquées jusqu’au rétablissement des réglages."
+        }
+        guard let policy = requestPolicy,
+              (policy["paused"] as? Bool == true || (policy["paused"] as? NSNumber)?.boolValue == true) else { return nil }
+        if policy["until"] is NSNull { return "Les requêtes ÉcoleDirecte sont en pause jusqu’à réactivation manuelle. Réactive-les dans Réglages." }
+        let milliseconds = (policy["until"] as? NSNumber)?.doubleValue ?? Double(String(describing: policy["until"] ?? ""))
+        guard let milliseconds, milliseconds > Date().timeIntervalSince1970 * 1000 else { return nil }
+        let date = Date(timeIntervalSince1970: milliseconds / 1000)
+        return "Les requêtes ÉcoleDirecte sont en pause jusqu’au \(date.formatted(date: .abbreviated, time: .shortened)). Réactive-les dans Réglages."
+    }
+
+    func cacheEDRequestPolicy(_ policy: [String: Any], scope: String) {
+        requestPolicy = policy
+        requestPolicyUnavailable = false
+        requestPolicyCheckedAt = Date()
+        requestPolicyScope = scope
+    }
 
     /// Publie aussi les erreurs d'une reconnexion manuelle, pas seulement
     /// celles d'un login silencieux, afin que les espaces ED affichent le
