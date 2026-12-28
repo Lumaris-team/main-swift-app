@@ -810,6 +810,16 @@ struct ChapterDetailView: View {
     @State private var askOpen = false
     @State private var askQuestion = ""
     @State private var askAnswer = ""
+    @State private var askCategories: [String: Any] = [:]
+    @State private var askCategory = "basic"
+    @State private var askModel = ""
+    @State private var askQuota = ""
+    @State private var showAskPreferences = false
+    @AppStorage("ai.chat.style") private var chatStyle = "balanced"
+    @AppStorage("ai.chat.detail") private var chatDetail = "balanced"
+    @AppStorage("ai.chat.language") private var chatLanguage = "auto"
+    @AppStorage("ai.chat.presentation") private var chatPresentation = "structured"
+    @AppStorage("ai.chat.customInstructions") private var chatCustomInstructions = ""
     @State private var aiBusy: String? = nil
     @State private var aiStatus = ""
     @State private var aiError: String? = nil
@@ -848,6 +858,33 @@ struct ChapterDetailView: View {
 
     private var lexiconCount: Int { ChapterLexicon.count(chapter) }
     private var errorLog: ChapterErrorLog { ChapterErrorLog.parse(chapter) }
+
+    private var askCategoryNames: [String] {
+        let rows = J.dict(askCategories["categorizedModels"]) ?? [:]
+        return rows.keys.filter { $0 != "pictures" && !J.array(rows[$0]).isEmpty }.sorted()
+    }
+
+    private var askModels: [AIChatModel] {
+        let rows = J.dict(askCategories["categorizedModels"]) ?? [:]
+        return J.array(rows[askCategory]).compactMap { row in
+            let id = J.str(row, "id")
+            guard !id.isEmpty else { return nil }
+            return AIChatModel(id: id, name: J.str(row, "name"), brand: J.str(row, "brand"),
+                               provider: J.optStr(row, "provider") ?? "workers",
+                               nativeId: J.optStr(row, "nativeId") ?? id,
+                               limits: J.str(row, "limitSummary"))
+        }
+    }
+
+    private var selectedAskModel: AIChatModel? {
+        askModels.first { $0.id == askModel } ?? askModels.first
+    }
+
+    private var askPreferences: [String: Any] {
+        ["style": chatStyle, "detail": chatDetail, "language": chatLanguage,
+         "presentation": chatPresentation,
+         "customInstructions": String(chatCustomInstructions.prefix(1600))]
+    }
 
     /// Due-first SM-2 stats for the review button label.
     private var flashcardStats: (total: Int, due: Int) {
@@ -971,11 +1008,21 @@ struct ChapterDetailView: View {
         aiBusy = "ask"; aiError = nil
         defer { aiBusy = nil }
         do {
-            let res = try await store.api.learning("ask", ["lesson_id": chapterId(), "question": q])
+            var payload: [String: Any] = ["lesson_id": chapterId(), "question": q,
+                                          "preferences": askPreferences]
+            if let model = selectedAskModel?.id { payload["model"] = model }
+            let res = try await store.api.learning("ask", payload)
             askAnswer = J.str(res, "answer")
         } catch {
             aiError = error.localizedDescription
         }
+    }
+
+    private func loadAskModels() async {
+        askCategories = (try? await store.api.aiCategories()) ?? [:]
+        let names = askCategoryNames
+        askCategory = names.contains("basic") ? "basic" : (names.first ?? "basic")
+        if let model = selectedAskModel { askModel = model.id }
     }
 
     private func methodIdSet(_ v: Any?) -> Set<Int> {
@@ -1237,6 +1284,7 @@ struct ChapterDetailView: View {
             .task {
                 await refreshStats()
                 await refreshAttachments()
+                await loadAskModels()
             }
             .confirmationDialog(
                 "Une séance existe déjà",
@@ -1339,6 +1387,11 @@ struct ChapterDetailView: View {
             }
             .sheet(isPresented: $globalSynthesis) {
                 GlobalSynthesisView(store: store, subjectId: J.int(chapter, "subject_id"))
+            }
+            .sheet(isPresented: $showAskPreferences) {
+                AIChatPreferencesSheet(style: $chatStyle, detail: $chatDetail,
+                                       language: $chatLanguage, presentation: $chatPresentation,
+                                       customInstructions: $chatCustomInstructions)
             }
             .sheet(item: Binding(
                 get: { visualsTab.map { VisualsTab(id: $0) } },
@@ -1621,13 +1674,56 @@ struct ChapterDetailView: View {
             }
             if askOpen {
                 VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Picker("Type", selection: $askCategory) {
+                            ForEach(askCategoryNames, id: \.self) { Text(askCategoryLabel($0)).tag($0) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .onChange(of: askCategory) { _, _ in askModel = "" }
+                        Spacer()
+                        Button { showAskPreferences = true } label: {
+                            Label("Personnaliser", systemImage: "slider.horizontal.3")
+                                .font(.caption.weight(.medium))
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    if let selected = selectedAskModel {
+                        Picker("Modèle", selection: Binding(
+                            get: { selected.id }, set: { askModel = $0 }
+                        )) {
+                            ForEach(askModels) { item in
+                                Text("\(item.brand) · \(item.name)").tag(item.id)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        if !selected.limits.isEmpty {
+                            Text(selected.limits).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                        }
+                        Text(askQuota).font(.caption2).foregroundStyle(.secondary)
+                            .task(id: selected.id) {
+                                askQuota = "Lecture des quotas…"
+                                let value = try? await store.api.aiQuota(provider: selected.provider,
+                                                                         model: selected.nativeId)
+                                if !Task.isCancelled { askQuota = value ?? "Quotas indisponibles" }
+                            }
+                    } else {
+                        Text("Aucun modèle texte disponible pour ce type.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     TextField("Ta question…", text: $askQuestion, axis: .vertical)
                         .lineLimit(2...4)
                         .textFieldStyle(.roundedBorder)
                     Button("Envoyer") { Task { await askAI() } }
-                        .disabled(aiBusy != nil || askQuestion.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(aiBusy != nil || selectedAskModel == nil || askQuestion.trimmingCharacters(in: .whitespaces).isEmpty)
                     if !askAnswer.isEmpty {
-                        MarkdownText(text: askAnswer, accent: AppTheme.uiAccent, font: .callout)
+                        HStack {
+                            Text("Réponse").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            Spacer()
+                            AICopyAction(text: askAnswer, title: "Copier la réponse")
+                        }
+                        AIMessageBody(text: askAnswer)
+                            .font(.callout)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
@@ -1635,6 +1731,11 @@ struct ChapterDetailView: View {
                 }
             }
         }
+    }
+
+    private func askCategoryLabel(_ category: String) -> String {
+        ["ai": "IA", "search-web": "Recherche web", "reasoning": "Raisonnement",
+         "reasonning": "Raisonnement", "search_web": "Recherche web", "basic": "Standard"][category] ?? category
     }
 
     private var infoPanel: some View {

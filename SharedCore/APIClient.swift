@@ -210,10 +210,11 @@ final class APIClient {
     /// POST /api/ai/chat — {prompt, model, category, conversationId, ...}
     /// Returns the assistant text and conversation identifiers.
     func aiChat(prompt: String, model: String? = nil, category: String = "basic",
-                conversationId: String? = nil) async throws -> (text: String, conversationId: String?) {
+                conversationId: String? = nil, preferences: [String: Any]? = nil) async throws -> (text: String, conversationId: String?) {
         var body: [String: Any] = ["prompt": prompt, "category": category]
         if let model, !model.isEmpty { body["model"] = model }
         if let conversationId { body["conversationId"] = conversationId }
+        if let preferences { body["preferences"] = preferences }
         let resp = J.dict(try await call("api/ai/chat", method: "POST", body: body)) ?? [:]
         let result = J.dict(resp["result"]) ?? resp
         let text = J.str(result, "response")

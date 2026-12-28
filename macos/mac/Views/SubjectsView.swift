@@ -211,6 +211,71 @@ struct ChapterDetailView: View {
     @State private var editing = false
     @State private var confirmDelete = false
     @State private var revealed: Set<Int> = []
+    @State private var askQuestion = ""
+    @State private var askAnswer = ""
+    @State private var askError: String?
+    @State private var askBusy = false
+    @State private var askCategories: [String: Any] = [:]
+    @State private var askCategory = "basic"
+    @State private var askModel = ""
+    @State private var askQuota = ""
+    @State private var showAskPreferences = false
+    @AppStorage("ai.chat.style") private var chatStyle = "balanced"
+    @AppStorage("ai.chat.detail") private var chatDetail = "balanced"
+    @AppStorage("ai.chat.language") private var chatLanguage = "auto"
+    @AppStorage("ai.chat.presentation") private var chatPresentation = "structured"
+    @AppStorage("ai.chat.customInstructions") private var chatCustomInstructions = ""
+
+    private var askCategoryNames: [String] {
+        let rows = J.dict(askCategories["categorizedModels"]) ?? [:]
+        return rows.keys.filter { $0 != "pictures" && !J.array(rows[$0]).isEmpty }.sorted()
+    }
+
+    private var askModels: [AIChatModel] {
+        let rows = J.dict(askCategories["categorizedModels"]) ?? [:]
+        return J.array(rows[askCategory]).compactMap { row in
+            let id = J.str(row, "id")
+            guard !id.isEmpty else { return nil }
+            return AIChatModel(id: id, name: J.str(row, "name"), brand: J.str(row, "brand"),
+                               provider: J.optStr(row, "provider") ?? "workers",
+                               nativeId: J.optStr(row, "nativeId") ?? id,
+                               limits: J.str(row, "limitSummary"))
+        }
+    }
+
+    private var selectedAskModel: AIChatModel? {
+        askModels.first { $0.id == askModel } ?? askModels.first
+    }
+
+    private var askPreferences: [String: Any] {
+        ["style": chatStyle, "detail": chatDetail, "language": chatLanguage,
+         "presentation": chatPresentation,
+         "customInstructions": String(chatCustomInstructions.prefix(1600))]
+    }
+
+    private func loadAskModels() async {
+        askCategories = (try? await store.api.aiCategories()) ?? [:]
+        let names = askCategoryNames
+        askCategory = names.contains("basic") ? "basic" : (names.first ?? "basic")
+        if let model = selectedAskModel { askModel = model.id }
+    }
+
+    private func askAI() async {
+        let question = askQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty, !askBusy else { return }
+        askBusy = true
+        askError = nil
+        defer { askBusy = false }
+        do {
+            var payload: [String: Any] = ["lesson_id": J.int(chapter, "lesson_id"),
+                                          "question": question, "preferences": askPreferences]
+            if let model = selectedAskModel?.id { payload["model"] = model }
+            let result = try await store.api.learning("ask", payload)
+            askAnswer = J.str(result, "answer")
+        } catch {
+            askError = error.localizedDescription
+        }
+    }
 
     /// Parse the `flashcards` JSON column → [{front, back, ...}].
     static func flashcards(of chapter: [String: Any]) -> [[String: Any]] {
@@ -237,6 +302,67 @@ struct ChapterDetailView: View {
                 }
 
                 ChapterLearningSection(store: store, chapter: chapter)
+
+                Section("Questionner l’IA sur ce chapitre") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("La réponse utilise le contenu et les informations de ce chapitre.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            Picker("Type", selection: $askCategory) {
+                                ForEach(askCategoryNames, id: \.self) { Text(askCategoryLabel($0)).tag($0) }
+                            }
+                            .onChange(of: askCategory) { _, _ in askModel = "" }
+                            Spacer()
+                            Button { showAskPreferences = true } label: {
+                                Label("Personnaliser", systemImage: "slider.horizontal.3")
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        if let selected = selectedAskModel {
+                            Picker("Modèle", selection: Binding(
+                                get: { selected.id }, set: { askModel = $0 }
+                            )) {
+                                ForEach(askModels) { item in
+                                    Text("\(item.brand) · \(item.name)").tag(item.id)
+                                }
+                            }
+                            if !selected.limits.isEmpty {
+                                Text(selected.limits).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                            }
+                            Text(askQuota).font(.caption2).foregroundStyle(.secondary)
+                                .task(id: selected.id) {
+                                    askQuota = "Lecture des quotas…"
+                                    let value = try? await store.api.aiQuota(provider: selected.provider,
+                                                                             model: selected.nativeId)
+                                    if !Task.isCancelled { askQuota = value ?? "Quotas indisponibles" }
+                                }
+                        } else {
+                            Text("Aucun modèle texte disponible.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        TextField("Ta question…", text: $askQuestion, axis: .vertical)
+                            .lineLimit(2...5)
+                        Button {
+                            Task { await askAI() }
+                        } label: {
+                            Label(askBusy ? "Réflexion…" : "Envoyer", systemImage: "arrow.up.circle.fill")
+                        }
+                        .disabled(askBusy || selectedAskModel == nil || askQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if let askError {
+                            Text(askError).font(.caption).foregroundStyle(.red)
+                        }
+                        if !askAnswer.isEmpty {
+                            HStack {
+                                Text("Réponse").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                Spacer()
+                                AICopyAction(text: askAnswer, title: "Copier la réponse")
+                            }
+                            AIMessageBody(text: askAnswer)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                }
 
                 Section("Infos") {
                     LabeledContent("Matière", value: store.subjectName(J.int(chapter, "subject_id")))
@@ -311,8 +437,19 @@ struct ChapterDetailView: View {
             .sheet(isPresented: $editing) {
                 ChapterEditorView(store: store, chapter: chapter) { editing = false }
             }
+            .sheet(isPresented: $showAskPreferences) {
+                AIChatPreferencesSheet(style: $chatStyle, detail: $chatDetail,
+                                       language: $chatLanguage, presentation: $chatPresentation,
+                                       customInstructions: $chatCustomInstructions)
+            }
+            .task { await loadAskModels() }
         }
         .frostedSheet()
+    }
+
+    private func askCategoryLabel(_ category: String) -> String {
+        ["ai": "IA", "search-web": "Recherche web", "reasoning": "Raisonnement",
+         "reasonning": "Raisonnement", "search_web": "Recherche web", "basic": "Standard"][category] ?? category
     }
 }
 

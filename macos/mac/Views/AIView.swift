@@ -1,6 +1,16 @@
+import Foundation
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 // MARK: - Intelligence IA — mirrors account-pages/ai
+
+struct AIChatModel: Identifiable {
+    let id, name, brand, provider, nativeId, limits: String
+}
 
 struct AIView: View {
     @ObservedObject var store: WorkspaceStore
@@ -18,6 +28,12 @@ struct AIView: View {
     @State private var sendTask: Task<Void, Never>?
     @State private var editingIndex: Int?
     @State private var editText = ""
+    @State private var showPreferences = false
+    @AppStorage("ai.chat.style") private var chatStyle = "balanced"
+    @AppStorage("ai.chat.detail") private var chatDetail = "balanced"
+    @AppStorage("ai.chat.language") private var chatLanguage = "auto"
+    @AppStorage("ai.chat.presentation") private var chatPresentation = "structured"
+    @AppStorage("ai.chat.customInstructions") private var chatCustomInstructions = ""
 
     var body: some View {
         NavigationStack {
@@ -83,6 +99,19 @@ struct AIView: View {
                 .padding(.vertical, 10)
             }
             .navigationTitle("Intelligence IA")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { showPreferences = true } label: {
+                        Label("Personnaliser", systemImage: "slider.horizontal.3")
+                    }
+                    .accessibilityHint("Règle le style, le détail et la présentation des réponses")
+                }
+            }
+            .sheet(isPresented: $showPreferences) {
+                AIChatPreferencesSheet(style: $chatStyle, detail: $chatDetail,
+                                       language: $chatLanguage, presentation: $chatPresentation,
+                                       customInstructions: $chatCustomInstructions)
+            }
             .task { await loadCategories() }
         }
     }
@@ -126,26 +155,22 @@ struct AIView: View {
         }
     }
 
-    private struct ChatModel: Identifiable {
-        let id, name, brand, provider, nativeId, limits: String
-    }
-
     private var categoryNames: [String] {
         let cats = J.dict(categories["categorizedModels"]) ?? [:]
         return cats.keys.filter { !J.array(cats[$0]).isEmpty }.sorted()
     }
 
-    private var models: [ChatModel] {
+    private var models: [AIChatModel] {
         J.array(J.dict(categories["categorizedModels"])?[category]).compactMap { row in
             let id = J.str(row, "id")
             guard !id.isEmpty else { return nil }
-            return ChatModel(id: id, name: J.str(row, "name"), brand: J.str(row, "brand"),
+            return AIChatModel(id: id, name: J.str(row, "name"), brand: J.str(row, "brand"),
                              provider: J.optStr(row, "provider") ?? "workers",
                              nativeId: J.optStr(row, "nativeId") ?? id, limits: J.str(row, "limitSummary"))
         }
     }
 
-    private var selectedModel: ChatModel? {
+    private var selectedModel: AIChatModel? {
         let items = models
         return items.first { $0.id == model } ?? items.first { $0.brand == provider } ?? items.first
     }
@@ -156,6 +181,11 @@ struct AIView: View {
     }
 
     private func effectiveModel() -> String? { selectedModel?.id }
+
+    private var chatPreferences: [String: Any] {
+        ["style": chatStyle, "detail": chatDetail, "language": chatLanguage,
+         "presentation": chatPresentation, "customInstructions": String(chatCustomInstructions.prefix(1600))]
+    }
 
     private func loadCategories() async {
         categories = (try? await store.api.aiCategories()) ?? [:]
@@ -174,7 +204,8 @@ struct AIView: View {
                                    "reasoning": "reasonning", "pictures": "pictures"][category] ?? category
             let reply = try await store.api.aiChat(prompt: text, model: effectiveModel(),
                                                    category: backendCategory,
-                                                   conversationId: conversationId)
+                                                   conversationId: conversationId,
+                                                   preferences: chatPreferences)
             if let cid = reply.conversationId { conversationId = cid }
             messages.append(("assistant", reply.text.isEmpty ? "(réponse vide)" : reply.text, Date()))
         } catch {
@@ -229,24 +260,34 @@ struct AIView: View {
         } else {
             HStack {
                 if m.role == "user" { Spacer(minLength: 40) }
-                VStack(alignment: m.role == "user" ? .trailing : .leading, spacing: 2) {
-                    Text(m.text)
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .padding(12)
-                        .background(m.role == "user" ? store.theme.accent : Color.white.opacity(0.14))
-                        .foregroundStyle(m.role == "user" ? Color.white : Color.primary)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .contextMenu {
-                            if m.role == "user" && !sending {
-                                Button { startEdit(i) } label: { Label("Modifier et renvoyer", systemImage: "pencil") }
-                            }
+                VStack(alignment: m.role == "user" ? .trailing : .leading, spacing: 5) {
+                    Group {
+                        if m.role == "assistant" {
+                            AIMessageBody(text: m.text)
+                        } else {
+                            Text(m.text).textSelection(.enabled)
                         }
-                    Text(m.at, format: .dateTime.hour().minute())
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
+                    }
+                    .font(.subheadline)
+                    .padding(12)
+                    .background(m.role == "user" ? store.theme.accent : Color.white.opacity(0.14))
+                    .foregroundStyle(m.role == "user" ? Color.white : Color.primary)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .contextMenu {
+                        if m.role == "user" && !sending {
+                            Button { startEdit(i) } label: { Label("Modifier et renvoyer", systemImage: "pencil") }
+                        }
+                        if m.role == "assistant" {
+                            Button { AIClipboard.copy(m.text) } label: { Label("Copier la réponse", systemImage: "doc.on.doc") }
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        if m.role == "assistant" { AICopyAction(text: m.text, title: "Copier la réponse") }
+                        Text(m.at, format: .dateTime.hour().minute())
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                    }
                 }
                 if m.role != "user" { Spacer(minLength: 40) }
             }
@@ -273,5 +314,187 @@ struct AIView: View {
             .padding(.horizontal, 4)
         }
         .padding(.horizontal)
+    }
+}
+
+private struct AIMessageSegment: Identifiable {
+    let id: Int
+    let kind: String?
+    let text: String
+}
+
+struct AIMessageBody: View {
+    let text: String
+    private var segments: [AIMessageSegment] { aiMessageSegments(text) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ForEach(segments) { segment in
+                if let kind = segment.kind {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            Text(aiBoxTitle(kind))
+                                .font(.caption2.weight(.bold))
+                                .textCase(.uppercase)
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 8)
+                            if kind == "copier" || kind == "copy" || kind == "acopier" || kind == "copyable" {
+                                AICopyAction(text: segment.text, title: "Copier ce bloc")
+                            }
+                        }
+                        MarkdownText(text: segment.text, accent: .accentColor, font: .callout)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.accentColor.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                } else {
+                    MarkdownText(text: segment.text, accent: .accentColor, font: .callout)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private func aiMessageSegments(_ source: String) -> [AIMessageSegment] {
+    let supported = Set(["copier", "copy", "acopier", "copyable", "note", "important", "attention", "piege", "exemple", "methode", "formule", "synthetise", "question", "definition", "astuce", "rappel"])
+    var result: [AIMessageSegment] = []
+    var plain: [String] = []
+    var activeKind: String?
+    var block: [String] = []
+    var nextId = 0
+    func flushPlain() {
+        let value = plain.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !value.isEmpty { result.append(AIMessageSegment(id: nextId, kind: nil, text: value)); nextId += 1 }
+        plain.removeAll(keepingCapacity: true)
+    }
+    for line in source.components(separatedBy: .newlines) {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if activeKind == nil, trimmed.hasPrefix(":::"), supported.contains(String(trimmed.dropFirst(3)).lowercased()) {
+            flushPlain()
+            activeKind = String(trimmed.dropFirst(3)).lowercased()
+            block.removeAll(keepingCapacity: true)
+        } else if activeKind != nil, trimmed == ":::" {
+            let value = block.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty { result.append(AIMessageSegment(id: nextId, kind: activeKind, text: value)); nextId += 1 }
+            activeKind = nil
+            block.removeAll(keepingCapacity: true)
+        } else if activeKind != nil {
+            block.append(line)
+        } else {
+            plain.append(line)
+        }
+    }
+    if let activeKind {
+        let value = block.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !value.isEmpty { result.append(AIMessageSegment(id: nextId, kind: activeKind, text: value)); nextId += 1 }
+    } else {
+        flushPlain()
+    }
+    return result
+}
+
+private func aiBoxTitle(_ kind: String) -> String {
+    ["copier": "Bloc à copier", "copy": "Bloc à copier", "acopier": "Bloc à copier", "copyable": "Bloc à copier",
+     "note": "À retenir", "important": "Important", "attention": "Attention",
+     "piege": "Piège", "exemple": "Exemple", "methode": "Méthode",
+     "formule": "Formule", "synthetise": "Synthèse", "question": "Question",
+     "definition": "Définition", "astuce": "Astuce", "rappel": "Rappel"][kind] ?? "À retenir"
+}
+
+struct AICopyAction: View {
+    let text: String
+    let title: String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            AIClipboard.copy(text)
+            copied = true
+            Task {
+                try? await Task.sleep(nanoseconds: 1_400_000_000)
+                copied = false
+            }
+        } label: {
+            Label(copied ? "Copié" : title, systemImage: copied ? "checkmark" : "doc.on.doc")
+                .font(.caption)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(copied ? "Copié dans le presse-papiers" : title)
+    }
+}
+
+private enum AIClipboard {
+    static func copy(_ text: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+}
+
+struct AIChatPreferencesSheet: View {
+    @Binding var style: String
+    @Binding var detail: String
+    @Binding var language: String
+    @Binding var presentation: String
+    @Binding var customInstructions: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Approche") {
+                    Picker("Style", selection: $style) {
+                        Text("Adaptée à la question").tag("balanced")
+                        Text("Pédagogique").tag("tutor")
+                        Text("Pas à pas").tag("step_by_step")
+                        Text("Synthétique").tag("concise")
+                        Text("Rigoureuse").tag("rigorous")
+                    }
+                    Picker("Niveau de détail", selection: $detail) {
+                        Text("Équilibré").tag("balanced")
+                        Text("Court").tag("short")
+                        Text("Développé").tag("detailed")
+                    }
+                }
+                Section("Présentation") {
+                    Picker("Langue", selection: $language) {
+                        Text("Suivre mon message").tag("auto")
+                        Text("Français").tag("fr")
+                        Text("English").tag("en")
+                    }
+                    Picker("Format", selection: $presentation) {
+                        Text("Structuré · format Lumaris").tag("structured")
+                        Text("Épuré").tag("simple")
+                    }
+                }
+                Section("Consignes personnelles") {
+                    TextEditor(text: $customInstructions)
+                        .frame(minHeight: 90)
+                    Text("Ces préférences sont ajoutées à chaque nouvelle réponse. Limite de 1 600 caractères.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Préférences IA")
+            .toolbar {
+                ToolbarItem(placement: .automatic) {
+                    Button("Réinitialiser") {
+                        style = "balanced"
+                        detail = "balanced"
+                        language = "auto"
+                        presentation = "structured"
+                        customInstructions = ""
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Terminé") { dismiss() }
+                }
+            }
+        }
     }
 }
