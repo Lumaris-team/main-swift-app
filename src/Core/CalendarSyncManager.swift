@@ -213,8 +213,7 @@ final class CalendarSyncManager: ObservableObject {
         var courseDays = Set<Int>()   // weekdays JS avec ≥1 cours ED (union A/B)
 
         // 1) Cours ED — grille semaineA (j 0-6) / semaineB (j 7-13).
-        if let resp = try? await store.api.ed("timetable", headers: ["filter": "true"]),
-           !J.bool(resp, "qcm_required") {
+        if let resp = try? await store.api.ed("timetable", headers: ["filter": "true"]) {
             var grid: [String: Any]? = nil
             if let direct = J.dict(resp["timetable"]), J.dict(direct["semaineA"]) != nil {
                 grid = direct

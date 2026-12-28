@@ -91,17 +91,6 @@ final class APIClient {
             throw APIError.http(http.statusCode, J.str(json ?? [:], "error"))
         }
         if let resp = json?["resp"] {
-            // ED cold-session responses carry ed_session_cold + a D1 `cached`
-            // snapshot — they must reach the caller untouched (error field is
-            // informational, not fatal).
-            if (resp as? [String: Any])?["ed_session_cold"] as? Bool == true {
-                // Session ED froide vue par N'IMPORTE quel appel (sync,
-                // widgets, écrans) → tentative de login silencieux globale,
-                // throttlée dans le keeper (60 s) — couvre la
-                // « reconnexion en arrière-plan lors de la synchronisation ».
-                Task { @MainActor in EDSessionKeeper.shared.attemptSilent(api: self) }
-                return resp
-            }
             if let err = (resp as? [String: Any]).flatMap({ $0["error"] as? String }), !err.isEmpty {
                 throw APIError.workerError(err)
             }
@@ -139,20 +128,15 @@ final class APIClient {
         J.dict(try await call("api/subjects/\(action)", body: payload)) ?? [:]
     }
 
-    /// GET /api/ed/<sub> — ED worker routes accept filter/new_token headers.
+    /// GET /api/ed/<sub> — reads sanitized account mirrors; filter selects the compact shape.
     func ed(_ subpath: String, headers: [String: String] = [:]) async throws -> [String: Any] {
         J.dict(try await call("api/ed/\(subpath)", method: "GET", extraHeaders: headers)) ?? [:]
     }
 
-    func edPost(_ subpath: String, _ payload: [String: Any]) async throws -> [String: Any] {
-        J.dict(try await call("api/ed/\(subpath)", body: payload)) ?? [:]
-    }
-
-    /// POST /api/ed/session/full — the native rescue flow ran the whole ED
-    /// login + fetches on the device (level-3) and posts session + payloads.
+    /// POST /api/ed/import — only sanitized grades, homework and timetable data.
     @discardableResult
-    func edSessionFull(_ payload: [String: Any]) async throws -> [String: Any] {
-        J.dict(try await call("api/ed/session/full", body: payload)) ?? [:]
+    func edImport(_ payloads: [String: Any]) async throws -> [String: Any] {
+        J.dict(try await call("api/ed/import", body: ["payloads": payloads])) ?? [:]
     }
 
     /// POST /api/learning/<action> — chapters, flashcards, learn sessions.
@@ -263,7 +247,7 @@ final class APIClient {
     /// Returns the worker payload ({nodeId, name, size, ...}).
     @discardableResult
     func fileUpload(data: Data, filename: String, mimeType: String, relativePath: String) async throws -> [String: Any] {
-        try await upload(data, filename, mimeType, relativePath, ed:false)
+        try await upload(data, filename, mimeType, relativePath)
     }
 
     private func renewedFileToken(_ base:URL, viaWeb:Bool) async throws -> String? {
@@ -274,7 +258,7 @@ final class APIClient {
         return fresh
     }
 
-    private func upload(_ data:Data, _ filename:String, _ mimeType:String, _ relativePath:String, ed:Bool) async throws -> [String:Any] {
+    private func upload(_ data:Data, _ filename:String, _ mimeType:String, _ relativePath:String) async throws -> [String:Any] {
         guard data.count < 64*1024*1024-4096 else { throw APIError.workerError("Fichier trop volumineux (64 Mo maximum).") }
         let filename = filename.replacingOccurrences(of:"\"",with:"%22").replacingOccurrences(of:"\r",with:"").replacingOccurrences(of:"\n",with:"")
         guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
@@ -289,13 +273,13 @@ final class APIClient {
         func field(_ name: String, _ value: String) {
             body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".data(using: .utf8)!)
         }
-        field(ed ? "parent" : "relativePath", relativePath)
+        field("relativePath", relativePath)
         body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
         body.append(data)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
 
         func makeReq(_ tok: String) -> URLRequest {
-            var req = URLRequest(url: base.appendingPathComponent(ed ? "api/ed/files/upload" : "api/files/upload"))
+            var req = URLRequest(url: base.appendingPathComponent("api/files/upload"))
             req.httpMethod = "POST"
             req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
             req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -318,8 +302,8 @@ final class APIClient {
         if http.statusCode >= 400 {
             throw APIError.http(http.statusCode, J.str(json ?? [:], "error"))
         }
-        guard let result = J.dict(json?["resp"]), result["error"] == nil, !J.bool(result,"qcm_required"),
-              !J.bool(result,"ed_session_cold"), result["success"] as? Bool != false else {
+        guard let result = J.dict(json?["resp"]), result["error"] == nil,
+              result["success"] as? Bool != false else {
             throw APIError.workerError("Envoi refusé. Vérifie la connexion au stockage.")
         }
         FilesLocation.refresh()
@@ -376,23 +360,19 @@ final class APIClient {
         let readonly: Bool
     }
 
-    /// GET /api/ed/files/workspaces → [{id, titre, cloud, estMembre, …}]
+    /// Lists workspaces directly from ÉcoleDirecte on this device.
     func edWorkspaces() async throws -> [[String: Any]] {
-        guard let rows = J.dict(try await call("api/ed/files/workspaces", method:"GET"))?["workspaces"] as? [[String:Any]] else {
-            throw APIError.workerError("Reconnecte ÉcoleDirecte dans Lumaris.")
-        }
-        return rows
+        guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        do { return try await EDDirectClient.workspaces(domain:DriveAccess.domain(for:base)) }
+        catch { throw APIError.workerError(error.localizedDescription) }
     }
 
-    /// GET /api/ed/files/list/<scope>[/<idfolder>] — scope "E" (student cloud,
-    /// mutable) or "W:{workspaceId}" (read-only). idfolder = UNC folder path.
+    /// Lists a student cloud or a read-only workspace directly on the device.
     func edFilesList(scope: String, idfolder: String = "") async throws -> EDDir {
-        var sub = "api/ed/files/list/\(scope)"
-        if !idfolder.isEmpty {
-            sub += "/" + DriveAccess.segment(idfolder)
-        }
-        let resp = J.dict(try await call(sub, method: "GET")) ?? [:]
-        guard resp["files"] is [Any], resp["folders"] is [Any] else { throw APIError.workerError("Reconnecte ÉcoleDirecte dans Lumaris.") }
+        guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        let resp: [String:Any]
+        do { resp = try await EDDirectClient.list(scope:scope,folder:idfolder,domain:DriveAccess.domain(for:base)) }
+        catch { throw APIError.workerError(error.localizedDescription) }
         func items(_ key: String, _ folder: Bool) -> [EDFileItem] {
             J.array(resp[key]).map {
                 EDFileItem(id: J.str($0, "id"), name: J.str($0, "name"),
@@ -401,35 +381,64 @@ final class APIClient {
                            link: J.optStr($0, "link"), raw: $0)
             }
         }
-        return EDDir(folders: items("folders", true), files: items("files", false),
-                     readonly: J.bool(resp, "readonly"))
+        let folders = items("folders", true)
+        let files = items("files", false)
+        if !files.isEmpty {
+            let rows: [[String:Any]] = files.map { file in
+                ["id":file.id,"path":file.id.replacingOccurrences(of:"\\",with:"/"),"name":file.name,
+                 "size":file.size,"last_modified":file.date,"source":"ed","remote_path":file.id]
+            }
+            _ = try? await call("api/storage/files/register",body:["files":rows])
+        }
+        return EDDir(folders: folders, files: files, readonly: J.bool(resp, "readonly"))
     }
 
-    /// POST /api/ed/files/mkdir|rename|delete — student cloud only.
+    /// Mutates the student's cloud directly on the device.
     func edMkdir(parent: String, name: String) async throws {
-        _ = try await edPost("files/mkdir", ["parent": parent, "name": name])
+        guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        do { try await EDDirectClient.mkdir(parent:parent,name:name,domain:DriveAccess.domain(for:base)); FilesLocation.refresh() }
+        catch { throw APIError.workerError(error.localizedDescription) }
     }
 
     func edRename(node: [String: Any], newLibelle: String) async throws {
-        _ = try await edPost("files/rename", ["node": node, "newLibelle": newLibelle])
+        guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        do { try await EDDirectClient.rename(node:node,name:newLibelle,domain:DriveAccess.domain(for:base)); FilesLocation.refresh() }
+        catch { throw APIError.workerError(error.localizedDescription) }
     }
 
     func edDelete(nodes: [[String: Any]]) async throws {
-        _ = try await edPost("files/delete", ["nodes": nodes])
+        guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        do { try await EDDirectClient.delete(nodes:nodes,domain:DriveAccess.domain(for:base)); FilesLocation.refresh() }
+        catch { throw APIError.workerError(error.localizedDescription) }
     }
 
-    /// POST /api/ed/files/upload (multipart) — file into the student cloud.
-    /// `parent` = UNC destination folder ("" = cloud root). Returns the node.
+    /// Uploads into the student's cloud directly on the device.
     @discardableResult
     func edFileUpload(data: Data, filename: String, mimeType: String, parent: String) async throws -> [String: Any] {
-        try await upload(data, filename, mimeType, parent, ed:true)
+        guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        do {
+            try await EDDirectClient.upload(data,filename:filename,parent:parent,domain:DriveAccess.domain(for:base))
+            FilesLocation.refresh()
+            return ["ok":true]
+        } catch { throw APIError.workerError(error.localizedDescription) }
     }
 
     func privateFile(_ path:String, name:String, ed:Bool) async throws -> URL {
         guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
+        if ed {
+            do {
+                let bytes = try await EDDirectClient.download(path,domain:DriveAccess.domain(for:base))
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+                let safe = name.components(separatedBy:CharacterSet.controlCharacters.union(CharacterSet(charactersIn:"/:\\"))).joined(separator:"-")
+                let file = dir.appendingPathComponent(["",".",".."].contains(safe) ? "Document" : safe)
+                try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+                try bytes.write(to:file,options:.atomic)
+                return file
+            } catch { throw APIError.workerError(error.localizedDescription) }
+        }
         let viaWeb = SessionBridge.shared.webView != nil
         guard let token = viaWeb ? await SessionBridge.shared.token(workerBase:base) : auth.jwt else { throw APIError.notAuthenticated }
-        let route = (ed ? "api/ed/files/download/" : "api/files/content/") + DriveAccess.segment(path)
+        let route = "api/files/content/" + DriveAccess.segment(path)
         var req = try makeRequest(base:base,path:route,method:"GET",body:nil,token:token,extraHeaders:[:])
         req.timeoutInterval = 300
         req.setValue("application/octet-stream",forHTTPHeaderField:"Accept")

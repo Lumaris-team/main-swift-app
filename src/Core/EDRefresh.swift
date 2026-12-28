@@ -4,12 +4,9 @@ import BackgroundTasks
 /// Rafraîchissement ED planifié — BGAppRefreshTask à l'intervalle choisi
 /// dans Réglages → ÉcoleDirecte. iOS décide du moment exact du passage
 /// (le earliestBeginDate est un minimum, pas une garantie). À chaque
-/// passage :
-///   1. GET /api/ed/session → chaleur de session côté worker.
-///   2. Froide + identifiants enregistrés → login silencieux complet
-///      (EDSessionKeeper) qui poste session/full → EDsync côté worker.
-///   3. Chaude → tire timetable/homeworks/grades (live ou miroir D1)
-///      puis loadAll() pour le miroir local, les widgets et le calendrier.
+/// passage : si les identifiants ont été enregistrés avec consentement,
+/// l’app refait le login et importe uniquement les flux filtrés depuis
+/// l’appareil, puis recharge le miroir local, les widgets et le calendrier.
 @MainActor
 enum EDRefresh {
     static let bgTaskId = "com.danielersen.lumaris.edrefresh"
@@ -83,27 +80,15 @@ enum EDRefresh {
 
     // MARK: - Refresh
 
-    /// Passage BG : sonde la session ED, relogin silencieux si froide,
-    /// tire les endpoints ED puis recharge le miroir local complet.
+    /// Passage BG : la session ED reste dans le Keychain local ; le login et
+    /// les imports sont exécutés sur l’appareil, puis le miroir est rechargé.
     static func performRefresh() async {
         let auth = AuthManager()
         guard auth.isAuthenticated else { return }
         let api = APIClient(auth: auth)
-
-        var warm = (try? await api.ed("session")).map { J.bool($0, "warm") } ?? false
-        if !warm {
-            warm = await EDSessionKeeper.shared.attemptSilentAwait(api: api)
-            if warm {
-                warm = (try? await api.ed("session")).map { J.bool($0, "warm") } ?? false
-            }
+        if EDSessionKeeper.shared.credentialsSaved {
+            _ = await EDSessionKeeper.shared.refreshNow(api:api)
         }
-        guard warm else { return }
-
-        // Endpoints ED : le worker ressert le live ou le miroir D1 frais —
-        // et réveille son cache pour les prochaines ouvertures de l'app.
-        _ = try? await api.ed("timetable", headers: ["filter": "true"])
-        _ = try? await api.ed("homeworks", headers: ["filter": "true"])
-        _ = try? await api.ed("grades", headers: ["filter": "true"])
 
         // Miroir local + widgets + calendrier — loadAll déclenche déjà
         // WidgetSync, CalendarSync et le dump complet des tables D1.

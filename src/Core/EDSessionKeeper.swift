@@ -26,23 +26,19 @@ final class EDSessionKeeper {
     /// Au lancement : un essai max toutes les 30 min — ED n'aime pas le
     /// hammering et un échec réseau ne doit pas boucler à chaque ouverture.
     private static let launchThrottle: TimeInterval = 30 * 60
-    /// Session froide détectée : la session est morte, un login frais est
-    /// justifié — mais on garde 60 s de garde contre les polls rapprochés.
-    private static let coldThrottle: TimeInterval = 60
+    /// Évite de relancer deux logins silencieux à moins de 60 s d'écart.
+    private static let retryThrottle: TimeInterval = 60
 
     /// Issue d'un essai de login silencieux.
     enum SilentOutcome { case done, failed, needsQCM, skipped }
 
-    /// Vrai pendant qu'un login silencieux tourne (y compris suspendu sur
-    /// le QCM) — une vue qui reçoit une session froide doit alors ATTENDRE
-    /// le résultat au lieu d'ouvrir la sheet manuelle pendant l'essai.
+    /// Vrai pendant qu'un login silencieux tourne, y compris pendant le QCM.
     var isRunning: Bool { running }
 
     /// Raison du dernier refus/échec — pour que l'utilisateur sache pourquoi
     /// l'actualisation n'a rien donné.
     private(set) var lastError: String?
-    /// Login réussi mais données partielles (session/full a signalé des
-    /// endpoints ED indisponibles) — les miroirs gardent leur vieille date.
+    /// Login réussi mais l'un des flux ED n'a pas pu être importé.
     private(set) var lastWarning: String?
     /// Modèle suspendu sur le QCM 2FA — présenté par RootView pour que
     /// l'utilisateur réponde sans ressaisir ses identifiants.
@@ -77,34 +73,9 @@ final class EDSessionKeeper {
         launch(api: api)
     }
 
-    /// Session froide détectée (`ed_session_cold`) — réessaie quasi sans
-    /// throttle : la session est morte, un login frais est justifié.
-    /// Retourne true si le login silencieux a été lancé — dans ce cas la
-    /// sheet de reconnexion ne doit PAS s'ouvrir (sauf échec → notification).
-    @discardableResult
-    func attemptSilent(api: APIClient) -> Bool {
-        guard canAttempt(minInterval: Self.coldThrottle) else { return false }
-        launch(api: api)
-        return true
-    }
-
-    /// Login silencieux attendu jusqu'au résultat — utilisé par la tâche BG
-    /// EDRefresh qui doit connaître l'issue avant de tirer les données ED.
-    /// Retourne true uniquement si la session a été renouvelée avec succès.
-    /// Un QCM non mémorisé ne peut pas être répondu en BG → annulé.
-    func attemptSilentAwait(api: APIClient) async -> Bool {
-        guard canAttempt(minInterval: Self.coldThrottle) else { return false }
-        let outcome = await runSilent(api: api)
-        if outcome == .needsQCM {
-            pendingQCMModel?.cancelQCM()
-            pendingQCMModel = nil
-        }
-        return outcome == .done
-    }
-
     /// Refresh ED demandé par l'utilisateur (pull-to-refresh) : force le
     /// login silencieux COMPLET — GTK → login.awp → QCM mémorisé → payloads
-    /// → session/full — sans throttle, pour récupérer des données fraîches
+    /// → import filtré — sans throttle, pour récupérer des données fraîches
     /// directement depuis ED (l'egress worker est bloqué, les miroirs
     /// serveur peuvent être vieux). La préférence ed_auto_login n'est PAS
     /// requise : c'est une action manuelle, pas un comportement de fond —
@@ -120,7 +91,7 @@ final class EDSessionKeeper {
             return .skipped
         }
         // Garde-fou : pas deux logins complets à moins de 60 s d'écart.
-        if let last = lastAttempt, Date().timeIntervalSince(last) < Self.coldThrottle {
+        if let last = lastAttempt, Date().timeIntervalSince(last) < Self.retryThrottle {
             lastError = "Une actualisation a déjà été tentée il y a moins d'une minute."
             return .skipped
         }

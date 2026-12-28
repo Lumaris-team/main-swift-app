@@ -1,5 +1,10 @@
 import Combine
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 @MainActor
 struct ChapterLearningSection: View {
@@ -479,6 +484,17 @@ struct LearningSessionRunnerView: View {
     private var progress: [String: Any] { J.dict(session["progress"]) ?? [:] }
     private var currentQuestion: [String: Any]? { J.dict(session["current_question"]) }
     private var displayedQuestion: [String: Any]? { result == nil ? currentQuestion : answeredQuestion }
+    private var questionNumber: Int {
+        guard let question = displayedQuestion else { return 1 }
+        let id = J.str(question, "id")
+        let questions = J.array(J.dict(session["content"])?["questions"])
+        if let index = questions.firstIndex(where: { J.str($0, "id") == id }) { return index + 1 }
+        return 1
+    }
+    private var adaptiveDifficulty: Bool {
+        let options = J.dict(J.dict(session["content"])?["options"]) ?? [:]
+        return activityType == "guided" && J.bool(options, "adaptive_difficulty")
+    }
     private var debrief: [String: Any] { J.dict(J.dict(session["metrics"])?["debrief"]) ?? [:] }
     private var guidedHistory: [[String: Any]] { J.array(progress["history"]) }
     private var remainingQuestionIds: [Any] { progress["queue"] as? [Any] ?? [] }
@@ -549,9 +565,14 @@ struct LearningSessionRunnerView: View {
             if let question = displayedQuestion {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text("Question \(J.int(progress, "event_index") + 1) · \(J.int(session, "question_count"))\(secondsLeft.map { " · ⏱ \(formatLeft($0))" } ?? "")")
+                        Text("Question \(questionNumber) · \(J.int(session, "question_count"))\(secondsLeft.map { " · ⏱ \(formatLeft($0))" } ?? "")")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(store.theme.accent)
+                        if adaptiveDifficulty {
+                            Label("Difficulté ajustée à ta maîtrise et à tes dernières séances", systemImage: "slider.horizontal.3")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                         if !J.str(question, "learn").isEmpty {
                             Text(J.str(question, "learn")).font(.caption).foregroundStyle(.secondary)
                         }
@@ -1133,9 +1154,10 @@ struct MarkdownText: View {
     let text: String
     var accent: Color = Color(red: 0.55, green: 0.92, blue: 1.0)
     var font: Font = .callout
+    @State private var copiedBlocks = Set<String>()
 
     private struct Block: Identifiable {
-        let id = UUID()
+        let id: Int
         enum Kind { case markdown(String), box(String, String) }
         let kind: Kind
     }
@@ -1153,7 +1175,7 @@ struct MarkdownText: View {
 
         func flushBuf() {
             let s = buf.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !s.isEmpty { blocks.append(Block(kind: .markdown(s))) }
+            if !s.isEmpty { blocks.append(Block(id: blocks.count, kind: .markdown(s))) }
             buf.removeAll()
         }
         func openType(_ line: String) -> String? {
@@ -1202,7 +1224,7 @@ struct MarkdownText: View {
             else { end = lines.count; next = lines.count }
             let inner = lines[(i + 1)..<end].joined(separator: "\n")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !inner.isEmpty { blocks.append(Block(kind: .box(type, inner))) }
+            if !inner.isEmpty { blocks.append(Block(id: blocks.count, kind: .box(type, inner))) }
             i = next
         }
         flushBuf()
@@ -1250,12 +1272,34 @@ struct MarkdownText: View {
 
     private func boxView(_ type: String, _ inner: String) -> some View {
         let info = Self.boxInfo(type)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(info.title)
-                .font(.caption.weight(.heavy))
-                .tracking(1.4)
-                .textCase(.uppercase)
-                .foregroundStyle(info.color)
+        let isCopyBlock = ["copier", "copy", "acopier", "copyable"].contains(Self.normType(type))
+        let copyKey = "\(Self.normType(type)):\(inner)"
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text(isCopyBlock ? "Bloc à copier" : info.title)
+                    .font(.caption.weight(.heavy))
+                    .tracking(1.1)
+                    .textCase(.uppercase)
+                    .foregroundStyle(info.color)
+                Spacer(minLength: 8)
+                if isCopyBlock {
+                    Button {
+                        copyToClipboard(inner)
+                        copiedBlocks.insert(copyKey)
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 1_500_000_000)
+                            copiedBlocks.remove(copyKey)
+                        }
+                    } label: {
+                        Label(copiedBlocks.contains(copyKey) ? "Copié" : "Copier",
+                              systemImage: copiedBlocks.contains(copyKey) ? "checkmark" : "doc.on.doc")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel(copiedBlocks.contains(copyKey) ? "Bloc copié" : "Copier ce bloc")
+                }
+            }
             MarkdownText(text: inner, accent: accent, font: font)
         }
         .padding(.horizontal, 13)
@@ -1273,6 +1317,15 @@ struct MarkdownText: View {
                     .padding(.vertical, 5)
             }
         }
+    }
+
+    private func copyToClipboard(_ value: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = value
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        #endif
     }
 }
 
@@ -1349,7 +1402,7 @@ private struct MarkdownChunk: View {
     /// Une ligne de markdown bloc : titre, puce, citation, filet ou paragraphe.
     private struct MDLine: Identifiable {
         let id: Int
-        enum K { case p, h(Int), b, q, rule }
+        enum K { case p, h(Int), b, n(Int), q, rule, code }
         let k: K
         let text: String
     }
@@ -1364,13 +1417,33 @@ private struct MarkdownChunk: View {
             if !t.isEmpty { out.append(MDLine(id: out.count, k: .p, text: t)) }
             buf.removeAll()
         }
-        for raw in s.components(separatedBy: .newlines) {
+        let lines = s.components(separatedBy: .newlines)
+        var index = 0
+        while index < lines.count {
+            let raw = lines[index]
             let t = raw.trimmingCharacters(in: .whitespaces)
-            if t.isEmpty { flush(); continue }
+            if t.isEmpty { flush(); index += 1; continue }
+            if t.hasPrefix("```") {
+                flush()
+                index += 1
+                var code: [String] = []
+                while index < lines.count && !lines[index].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                    code.append(lines[index])
+                    index += 1
+                }
+                if index < lines.count { index += 1 }
+                out.append(MDLine(id: out.count, k: .code, text: code.joined(separator: "\n")))
+                continue
+            }
             if let m = t.range(of: #"^#{1,6}\s+"#, options: .regularExpression) {
                 flush()
                 let level = t.prefix(while: { $0 == "#" }).count
                 out.append(MDLine(id: out.count, k: .h(min(level, 6)),
+                                  text: String(t[m.upperBound...]).trimmingCharacters(in: .whitespaces)))
+            } else if let m = t.range(of: #"^(\d+)[.)]\s+"#, options: .regularExpression) {
+                flush()
+                let number = Int(t[..<m.upperBound].filter(\.isNumber)) ?? 1
+                out.append(MDLine(id: out.count, k: .n(number),
                                   text: String(t[m.upperBound...]).trimmingCharacters(in: .whitespaces)))
             } else if t.range(of: #"^[-*•]\s+"#, options: .regularExpression) != nil || t == "-" || t == "*" || t == "•" {
                 flush()
@@ -1390,6 +1463,7 @@ private struct MarkdownChunk: View {
             } else {
                 buf.append(raw)
             }
+            index += 1
         }
         flush()
         return out
@@ -1452,18 +1526,101 @@ private struct MarkdownChunk: View {
         return segs
     }
 
+    private static func replaceMathMatches(
+        _ source: String,
+        pattern: String,
+        transform: ([String]) -> String
+    ) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return source }
+        let ns = source as NSString
+        let matches = regex.matches(in: source, range: NSRange(location: 0, length: ns.length))
+        var result = source
+        for match in matches.reversed() {
+            let groups = (1..<match.numberOfRanges).map { index -> String in
+                let range = match.range(at: index)
+                return range.location == NSNotFound ? "" : ns.substring(with: range)
+            }
+            result = (result as NSString).replacingCharacters(in: match.range, with: transform(groups))
+        }
+        return result
+    }
+
+    private static func scripted(_ value: String, superscript: Bool) -> String {
+        let map: [Character: Character] = superscript
+            ? ["0":"⁰", "1":"¹", "2":"²", "3":"³", "4":"⁴", "5":"⁵", "6":"⁶", "7":"⁷", "8":"⁸", "9":"⁹", "+":"⁺", "-":"⁻", "=":"⁼", "(":"⁽", ")":"⁾", "n":"ⁿ", "i":"ⁱ"]
+            : ["0":"₀", "1":"₁", "2":"₂", "3":"₃", "4":"₄", "5":"₅", "6":"₆", "7":"₇", "8":"₈", "9":"₉", "+":"₊", "-":"₋", "=":"₌", "(":"₍", ")":"₎", "a":"ₐ", "e":"ₑ", "i":"ᵢ", "n":"ₙ", "r":"ᵣ", "x":"ₓ"]
+        let converted = String(value.map { map[$0] ?? $0 })
+        return converted == value ? "\(superscript ? "^" : "_"){\(value)}" : converted
+    }
+
+    /// SwiftUI has no built-in TeX engine. Convert common inline/display TeX
+    /// into readable Unicode math while preserving unsupported commands as text.
+    private static func formatMath(_ source: String) -> String {
+        let delimited = replaceMathMatches(
+            source,
+            pattern: #"(\\\(([\s\S]*?)\\\))|(\\\[([\s\S]*?)\\\])|(\$([^$\n]+)\$)"#
+        ) { groups in
+            let value = [1, 3, 5]
+                .compactMap { groups.indices.contains($0) ? groups[$0] : nil }
+                .first(where: { !$0.isEmpty }) ?? ""
+            return formatTex(value)
+        }
+        return delimited
+    }
+
+    private static func formatTex(_ source: String) -> String {
+        var value = source
+        value = value.replacingOccurrences(of: #"\\(?:begin|end)\{[^}]+\}"#, with: "", options: .regularExpression)
+        value = value.replacingOccurrences(of: #"\\(?:left|right|displaystyle|textstyle|limits)\b"#, with: "", options: .regularExpression)
+        value = replaceMathMatches(value, pattern: #"\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}"#) { "\($0[0])⁄\($0[1])" }
+        value = replaceMathMatches(value, pattern: #"\\sqrt\s*\{([^{}]*)\}"#) { "√\($0[0])" }
+        for (command, replacement) in [("\\mathbb{R}", "ℝ"), ("\\mathbb{N}", "ℕ"), ("\\mathbb{Z}", "ℤ"), ("\\mathbb{Q}", "ℚ"), ("\\mathbb{C}", "ℂ")] {
+            value = value.replacingOccurrences(of: command, with: replacement)
+        }
+        value = replaceMathMatches(value, pattern: #"\\(?:mathrm|mathbf|text|operatorname)\{([^{}]*)\}"#) { $0[0] }
+
+        let symbols: [(String, String)] = [
+            ("\\alpha", "α"), ("\\beta", "β"), ("\\gamma", "γ"), ("\\delta", "δ"),
+            ("\\epsilon", "ε"), ("\\theta", "θ"), ("\\lambda", "λ"), ("\\mu", "μ"),
+            ("\\pi", "π"), ("\\rho", "ρ"), ("\\sigma", "σ"), ("\\phi", "φ"),
+            ("\\omega", "ω"), ("\\Gamma", "Γ"), ("\\Delta", "Δ"), ("\\Sigma", "Σ"),
+            ("\\Omega", "Ω"), ("\\times", "×"), ("\\cdot", "·"), ("\\div", "÷"),
+            ("\\leq", "≤"), ("\\le", "≤"), ("\\geq", "≥"), ("\\ge", "≥"),
+            ("\\neq", "≠"), ("\\approx", "≈"), ("\\equiv", "≡"), ("\\to", "→"),
+            ("\\rightarrow", "→"), ("\\Rightarrow", "⇒"), ("\\Leftrightarrow", "⇔"),
+            ("\\infty", "∞"), ("\\in", "∈"), ("\\notin", "∉"), ("\\subset", "⊂"),
+            ("\\cup", "∪"), ("\\cap", "∩"), ("\\forall", "∀"), ("\\exists", "∃"),
+            ("\\sum", "∑"), ("\\prod", "∏"), ("\\int", "∫"), ("\\partial", "∂"),
+            ("\\nabla", "∇"), ("\\degree", "°"), ("\\%", "%"), ("\\,", " "),
+            ("\\cdots", "…"), ("\\dots", "…"), ("\\land", "∧"), ("\\lor", "∨"),
+            ("\\neg", "¬"), ("\\mid", "|"), ("\\;", " "), ("\\quad", "  "),
+            ("\\qquad", "    "),
+        ]
+        for (command, replacement) in symbols {
+            value = value.replacingOccurrences(of: command, with: replacement)
+        }
+        value = replaceMathMatches(value, pattern: #"\^\{([^{}]+)\}"#) { scripted($0[0], superscript: true) }
+        value = replaceMathMatches(value, pattern: #"_\{([^{}]+)\}"#) { scripted($0[0], superscript: false) }
+        value = replaceMathMatches(value, pattern: #"\^([0-9])"#) { scripted($0[0], superscript: true) }
+        value = replaceMathMatches(value, pattern: #"_([0-9])"#) { scripted($0[0], superscript: false) }
+        value = value.replacingOccurrences(of: #"\\([A-Za-z]+)"#, with: "$1", options: .regularExpression)
+        value = value.replacingOccurrences(of: #"\\([{}_%])"#, with: "$1", options: .regularExpression)
+        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func inlineText(_ s: String, f: Font? = nil) -> Text {
         let resolved = f ?? font
-        let segs = Self.splitSuperSub(s)
+        let formatted = Self.formatMath(s)
+        let segs = Self.splitSuperSub(formatted)
         // Un seul segment normal → chemin direct (cas le plus fréquent).
         if segs.count == 1, segs[0].kind == .normal {
             if let attr = try? AttributedString(
-                markdown: s,
+                markdown: formatted,
                 options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
             ) {
                 return Text(attr).font(resolved).foregroundStyle(.primary)
             }
-            return Text(s).font(resolved).foregroundStyle(.primary)
+            return Text(formatted).font(resolved).foregroundStyle(.primary)
         }
         var out = Text("")
         for seg in segs {
@@ -1505,6 +1662,12 @@ private struct MarkdownChunk: View {
                     inlineText(line.text)
                 }
                 .padding(.leading, 2)
+            case .n(let number):
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text("\(number).").foregroundStyle(accent).fontWeight(.semibold)
+                    inlineText(line.text)
+                }
+                .padding(.leading, 2)
             case .q:
                 HStack(alignment: .top, spacing: 8) {
                     RoundedRectangle(cornerRadius: 1).fill(accent.opacity(0.6)).frame(width: 3)
@@ -1513,6 +1676,16 @@ private struct MarkdownChunk: View {
                 .padding(.vertical, 2)
             case .rule:
                 Divider()
+            case .code:
+                ScrollView(.horizontal) {
+                    Text(line.text)
+                        .font(.system(size: 13, weight: .regular, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(11)
+                }
+                .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1))
             }
         }
         .textSelection(.enabled)
@@ -1532,22 +1705,25 @@ private struct MarkdownChunk: View {
     }
 
     private func tableView(_ header: [String], _ rows: [[String]]) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-            GridRow {
-                ForEach(Array(header.enumerated()), id: \.offset) { _, h in
-                    Text(h).font(font.weight(.bold)).foregroundStyle(.primary)
-                }
-            }
-            Divider().gridCellUnsizedAxes([.horizontal])
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+        ScrollView(.horizontal, showsIndicators: false) {
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
                 GridRow {
-                    ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                        Text(cell).font(font).foregroundStyle(.primary)
+                    ForEach(Array(header.enumerated()), id: \.offset) { _, h in
+                        Text(h).font(font.weight(.bold)).foregroundStyle(.primary)
+                    }
+                }
+                Divider().gridCellUnsizedAxes([.horizontal])
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                            Text(cell).font(font).foregroundStyle(.primary)
+                        }
                     }
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(12)
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))

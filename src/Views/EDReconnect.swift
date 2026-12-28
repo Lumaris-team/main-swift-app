@@ -40,11 +40,8 @@ enum QCMMemory {
     }
 }
 
-/// Native ÉcoleDirecte recovery — the iOS equivalent of the web "mode complet"
-/// console script. URLSession is not CORS-bound and egresses via the user's
-/// residential IP, so the whole flow (GTK → login.awp → 2FA QCM → data
-/// fetches → POST /api/ed/session/full) can run on-device even when every
-/// worker egress is blocked.
+/// Native ÉcoleDirecte login and sync. URLSession runs the login, 2FA and
+/// feed requests on-device; only the filtered school feeds go to Lumaris.
 @MainActor
 final class EDReconnectModel: ObservableObject, Identifiable {
     let id = UUID()
@@ -53,9 +50,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
     @Published var phase: Phase = .idle
     @Published var status = ""
     @Published var error: String?
-    /// Login réussi mais session/full a signalé des endpoints ED
-    /// indisponibles (ex. timetable) — les miroirs D1 gardent alors
-    /// leur ancienne date. Remonté au keeper pour info utilisateur.
+    /// Login réussi mais un flux ED n'a pas pu être importé.
     @Published var dataWarning: String?
     /// Vrai quand un login SILENCIEUX est suspendu sur le QCM 2FA : les
     /// identifiants sont validés, seule la question reste — le keeper
@@ -170,12 +165,13 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         var xGtk: String
     }
 
-    // Jar de cookies maison — équivalent du tableau `cookies[]` que le
-    // worker construit depuis les Set-Cookie bruts. HTTPCookieStorage
+    // Jar de cookies local, construit depuis les Set-Cookie reçus par cette
+    // session native. HTTPCookieStorage
     // ignorait silencieusement le GTK (en-têtes fusionnés / attributs
     // exotiques) : on parse nous-mêmes et on envoie le header Cookie
     // explicitement sur chaque requête.
     private var edJar: [String: String] = [:]
+    private var latestEdToken: String?
 
     // Une seule URLSession ephemeral pour tout le flow — créer une session
     // par requête faisait spammer « cannot add handler to 0 from 0 » dans la
@@ -255,8 +251,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         return json
     }
 
-    // Miroir des appels edFetch du worker : headers identiques à
-    // informations.ts. browserHeaders=false reproduit le verbe=post du QCM
+    // Requête native vers ED. browserHeaders=false reproduit le verbe=post du QCM
     // (Content-Type + X-Token + Cookie + UA uniquement, pas de Referer/Origin).
     private func edPost(_ url: String, token: String?, formFields: [(String, String)], extraHeaders: [String: String] = [:], browserHeaders: Bool = true) async throws -> EDHTTPResult {
         var req = URLRequest(url: URL(string: url)!)
@@ -294,6 +289,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         // exigé sur doubleauth.awp — capturés pour la suite du flow.
         let twoFa = http?.value(forHTTPHeaderField: "2fa-token") ?? ""
         let xGtk = http?.value(forHTTPHeaderField: "x-gtk") ?? ""
+        if !xToken.isEmpty { latestEdToken = xToken }
         return EDHTTPResult(json: json, xToken: xToken, twoFaToken: twoFa, xGtk: xGtk)
     }
 
@@ -327,9 +323,44 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         (try? JSONSerialization.data(withJSONObject: obj)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     }
 
-    // Miroir de fetchGtk() dans informations.ts : GET login.awp?gtk=1 puis
-    // lecture des cookies déposés. Comme le worker, on lit les en-têtes
-    // Set-Cookie en brut — edGET les verse déjà dans edJar.
+    private func sanitizedEDImport(_ value: Any, parents: [String] = []) -> Any {
+        if let rows = value as? [Any] { return rows.map { sanitizedEDImport($0, parents: parents) } }
+        guard let object = value as? [String: Any] else { return value }
+        let subjectContext: Set<String> = ["matiere", "subject", "discipline", "module", "classe"]
+        var clean: [String: Any] = [:]
+        for (key, item) in object {
+            let lower = key.lowercased()
+            let compact = lower.replacingOccurrences(of: "[_-]", with: "", options: .regularExpression)
+            let personalName = ["nom", "prenom", "name", "firstname", "lastname"].contains(lower)
+                && !parents.contains(where: { subjectContext.contains($0.lowercased()) })
+            let privateField = compact.contains("token") || compact.contains("cookie") || compact == "gtk"
+                || compact == "fa" || compact == "cn" || compact == "cv" || compact == "login"
+                || compact.contains("password") || compact.contains("motdepasse") || compact.contains("identifiant")
+                || compact.contains("authorization") || compact.contains("username") || compact.contains("email")
+                || compact == "mail" || compact.contains("telephone") || compact.contains("phone")
+                || compact.contains("adresse") || compact.contains("address") || compact.contains("enseignant")
+                || compact.contains("professeur") || compact == "prof" || compact.contains("teacher")
+                || compact.contains("formateur") || compact.contains("personnel") || compact.contains("intervenant")
+                || compact.contains("responsable") || compact.contains("auteur") || compact.contains("author")
+                || compact.contains("createdby") || compact.contains("ideleve") || compact.contains("idetudiant")
+                || compact.contains("idstudent") || compact.contains("idutilisateur") || compact.contains("idaccount")
+                || compact.contains("idcompte") || compact.contains("idpersonne") || compact.contains("idprof")
+                || compact.contains("idteacher") || compact.contains("idenseignant") || compact.contains("idintervenant")
+                || ["eleve", "etudiant", "student", "account", "accounts", "compte", "personne", "utilisateur", "user"].contains(compact)
+                || ((["nom", "prenom", "name", "firstname", "lastname"].contains(compact) == false)
+                    && ["nomeleve", "prenomeleve", "nometudiant", "prenometudiant", "nomstudent", "prenomstudent",
+                        "nompersonne", "prenompersonne", "nomutilisateur", "prenomutilisateur", "nomuser", "prenomuser",
+                        "nomaccount", "prenomaccount", "nomcompte", "prenomcompte", "nomprof", "prenomprof",
+                        "nomprofesseur", "prenomprofesseur", "nomenseignant", "prenomenseignant", "nomteacher", "prenomteacher",
+                        "nomintervenant", "prenomintervenant"].contains(compact))
+            if privateField || personalName || key == "__proto__" { continue }
+            clean[key] = sanitizedEDImport(item, parents: Array((parents + [key]).suffix(4)))
+        }
+        return clean
+    }
+
+    // GET login.awp?gtk=1 puis lecture des cookies déposés localement.
+    // edGET verse déjà les en-têtes Set-Cookie dans edJar.
     private func fetchGtk(ED: String, V: String) async throws -> (gtk: String, cookies: [String]) {
         // ED dépose parfois un cookie anti-bot (httponly, nom opaque) AVANT
         // le GTK : la 2e requête, cookie anti-bot renvoyé, peut être celle
@@ -403,7 +434,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
 
     // Miroir de edLogin() : POST login.awp avec data={identifiant,motdepasse,
     // isRelogin:false,uuid[,fa]} + X-Gtk + Cookie explicites ; token = header
-    // « x-token » sinon json.token (comme tokenFromHeader côté worker).
+    // « x-token » sinon le token présent dans la réponse ED.
     // sesouvenirdemoi+uuid = auth « mobile » de l'app officielle — le chemin
     // « classique » (uuid vide) renvoie 70018 resCountNotes côté ED depuis
     // que Aplim l'a cassé pour les clients tiers.
@@ -422,7 +453,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         let jsonData = try JSONSerialization.data(withJSONObject: data)
         let jsonStr = String(data: jsonData, encoding: .utf8) ?? "{}"
         // Cookie header = edJar → « Cookie: … » explicite via edPost —
-        // équivalent du `Cookie: cookies.join("; ")` du worker.
+        // Envoie explicitement le cookie jar local sur le login.
         let res = try await edPost("\(ED)/login.awp?v=\(V)", token: nil,
                                    formFields: [("data", jsonStr)],
                                    extraHeaders: ["X-Gtk": gtk])
@@ -441,9 +472,10 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         // les tokens émis sous une version trop ancienne (code 520).
         let V = "6.15.1"
         do {
-            // Jar propre à chaque tentative — comme le worker qui repart
-            // d'un fetchGtk frais (pas de cookies d'un essai précédent).
+            // Jar propre à chaque tentative, sans reprendre les cookies
+            // d'un essai précédent.
             edJar.removeAll()
+            latestEdToken = nil
             status = "Récupération du GTK…"
             var gtkRes = try await fetchGtk(ED: ED, V: V)
 
@@ -650,43 +682,30 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                 token: token, fields: [("data", edDataJSON(["anneeScolaire": ""]))]) {
                 payloads["homeworks"] = hw
             }
-            let gradeStudent = eleveId, gradeToken = token
-            async let notesFetch = edPayload("\(ED)/eleves/\(gradeStudent)/notes.awp?verbe=get&v=\(V)",
-                token: gradeToken, fields: [("data", edDataJSON(["anneeScolaire": ""]))])
-            // timeline.awp is a GET with a JSON `data` body on the web — emulate
-            // with a POST form call which ED also accepts for verbe=get.
-            async let timelineFetch = edPayload("\(ED)/eleves/\(gradeStudent)/timeline.awp?verbe=get&v=\(V)",
-                token: gradeToken, fields: [("data", "{}")])
-            let notes = await notesFetch
-            let timeline = await timelineFetch
-            var grades: [String: Any] = [:]
-            if let notes { grades["notes"] = notes }
-            if let timeline { grades["timeline"] = timeline }
-            if !grades.isEmpty { payloads["grades"] = grades }
+            if let notes = await edPayload("\(ED)/eleves/\(eleveId)/notes.awp?verbe=get&v=\(V)",
+                token: token, fields: [("data", edDataJSON(["anneeScolaire": ""]))]) {
+                payloads["grades"] = ["notes": notes]
+            }
+            token = latestEdToken ?? token
+            guard let workerBase = api.auth.workerBase else { throw APIClient.APIError.notAuthenticated }
+            let localSession = EDLocalSession(accountDomain: DriveAccess.domain(for: workerBase), studentID: eleveId,
+                token: token, cookies: cookies.isEmpty ? allEDCookies() : cookies,
+                expires: Date().addingTimeInterval(24 * 60))
+            try localSession.save()
 
-            status = "Envoi au serveur Lumaris…"
-            // Même shape de session que le worker : {json, gtk, cookies, token}
-            // + eleveId — EDimportSession lit body.json (pas informations).
-            // Les réponses QCM restent locales (Keychain) — plus de mémoire
-            // partagée côté worker.
-            let fullPayload: [String: Any] = [
-                "token": token,
-                "cookies": cookies.isEmpty ? allEDCookies() : cookies,
-                "gtk": gtk,
-                "eleveId": eleveId,
-                "json": loginJSON,
-                "informations": loginJSON,
-                "payloads": payloads,
-            ]
-            let res = try await api.edSessionFull(fullPayload)
+            status = "Synchronisation des données utiles…"
+            let cleanPayloads = sanitizedEDImport(payloads) as? [String: Any] ?? [:]
+            let res = try await api.edImport(cleanPayloads)
             if J.bool(res, "ok") == false, let err = J.optStr(res, "error"), !err.isEmpty {
                 throw APIClient.APIError.workerError(err)
             }
-            // Succès global mais endpoints partiellement indisponibles :
-            // ED bloque aussi l'egress worker, donc sans payload client la
-            // donnée correspondante garde son ancienne date dans le miroir.
-            if let errs = J.dict(res["errors"]), !errs.isEmpty {
-                dataWarning = "Certaines données ED sont indisponibles (" + errs.keys.sorted().joined(separator: ", ") + ")."
+            if let imported = J.dict(res["imported"]) {
+                let missing = ["grades", "homeworks", "timetable"].filter { imported[$0] as? Bool != true }
+                if !missing.isEmpty {
+                    dataWarning = "Certaines données ÉcoleDirecte sont indisponibles (" + missing.joined(separator: ", ") + ")."
+                } else {
+                    dataWarning = nil
+                }
             }
             // Identifiants déjà en Keychain et identiques → pas de question ;
             // sinon on demande le consentement avant de les enregistrer.

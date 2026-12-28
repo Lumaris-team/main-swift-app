@@ -96,7 +96,7 @@ final class APIClient {
         J.dict(try await call("api/subjects/\(action)", body: payload)) ?? [:]
     }
 
-    /// GET /api/ed/<sub> — ED worker routes accept filter/new_token headers.
+    /// GET /api/ed/<sub> — reads sanitized account mirrors; filter selects the compact shape.
     func ed(_ subpath: String, headers: [String: String] = [:]) async throws -> [String: Any] {
         J.dict(try await call("api/ed/\(subpath)", method: "GET", extraHeaders: headers)) ?? [:]
     }

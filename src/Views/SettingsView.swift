@@ -434,7 +434,7 @@ struct SettingsView: View {
         } header: {
             Text("ÉcoleDirecte")
         } footer: {
-            Text("Reconnecte ÉcoleDirecte toute seule en arrière-plan quand la session expire — sans ouvrir d'écran et sans rien te demander, tant que la vérification 2FA a une réponse mémorisée. Sinon la reconnexion manuelle reste nécessaire. La fréquence règle le passage planifié en arrière-plan (session + données + widgets) — iOS décide du moment exact, l'intervalle est un minimum ; au lancement et dès qu'une session froide est détectée, un essai a aussi lieu immédiatement.")
+            Text("Si tu as choisi d'enregistrer tes identifiants, Lumaris peut actualiser ÉcoleDirecte en arrière-plan et au lancement. Si ÉcoleDirecte demande une nouvelle vérification 2FA, une reconnexion manuelle sera nécessaire. iOS décide du moment exact du passage planifié ; l'intervalle choisi est un minimum.")
         }
     }
 

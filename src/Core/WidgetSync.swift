@@ -147,22 +147,13 @@ enum WidgetSync {
         let (gradesResp, marksResp, hwResp, ttResp) = await (gradesReq, marksReq, hwReq, ttReq)
         guard store.api.isCurrentAccount, run == generation else { return }
 
-        // Cold ED session: responses carry {ed_session_cold, cached} — the
-        // cached D1 snapshot feeds the widgets instead of wiping them.
-        func isCold(_ r: [String: Any]?) -> Bool { J.bool(r ?? [:], "ed_session_cold") }
-        let cached = [gradesResp, marksResp, hwResp, ttResp].compactMap { r -> [String: Any]? in
-            guard let r else { return nil }
-            return J.dict(r["cached"])
-        }.first
-        let coldTT = isCold(ttResp) ? TimetableView.cachedTimetable(cached)?.0 : nil
-
         // ----- Grades -----
         var gradeItems: [[String: Any]] = []
         // ed_marks rows (source='ed') → the {term:{subject:[notes]}} shape
         // flattenGrades expects.
         let live = gradeTerms.contains { gradesResp?[$0] != nil }
         var gradeSource = live ? gradesResp : nil
-        let rows = J.array(marksResp?["marks"] ?? cached?["marks"])
+        let rows = J.array(marksResp?["marks"])
         for m in rows {
             if live && J.str(m,"source") == "ed" { continue }
             let term = J.str(m,"periode")
@@ -178,7 +169,7 @@ enum WidgetSync {
             tree[key] = subjects
             gradeSource = tree
         }
-        if let g = gradeSource, !J.bool(g, "qcm_required"), gradeTerms.contains(where: { g[$0] != nil }) {
+        if let g = gradeSource, gradeTerms.contains(where: { g[$0] != nil }) {
             gradeItems = flattenGrades(g)
             func mark(_ row: [String: Any]) -> WidgetSnapshot.Mark {
                 let value = J.optStr(row, "value20") ?? J.optStr(row, "note") ?? "—"
@@ -259,33 +250,7 @@ enum WidgetSync {
         // ----- Homeworks -----
         var hwItems: [[String: Any]] = []
         var receivedHomework = false
-        let coldHomeworks = J.array(cached?["homeworks"]).filter { !J.bool($0, "deleted") }
-        if isCold(hwResp), !coldHomeworks.isEmpty {
-            receivedHomework = true
-            // school_data.homeworks mirror — `raw` holds the original devoir.
-            for r in coldHomeworks {
-                var devoir: [String: Any] = [:]
-                if let rawStr = J.optStr(r, "raw"), let d = rawStr.data(using: .utf8),
-                   let parsed = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { devoir = parsed }
-                if devoir.isEmpty {
-                    devoir = ["titre": J.str(r, "title"), "fait": J.bool(r, "done") ? 1 : 0]
-                }
-                hwItems.append([
-                    "date": String(J.str(r, "date").prefix(10)),
-                    "title": hwTitle(devoir),
-                    "subject": hwSubject(devoir),
-                    "done": J.bool(r, "done") == true || J.bool(devoir, "fait") || J.bool(devoir, "effectue")
-                        || J.bool(J.dict(devoir["aFaire"]) ?? [:], "fait"),
-                ])
-            }
-            hwItems.sort { J.str($0, "date") < J.str($1, "date") }
-            let openHw = hwItems.filter { !J.bool($0, "done") }
-            snap.homeworkOpen = openHw.count
-            snap.homeworkItems = openHw.prefix(3).map {
-                WidgetSnapshot.Item(title: J.str($0, "title"),
-                                    sub: "\(J.str($0, "subject").isEmpty ? "" : "\(J.str($0, "subject")) · ")\(J.str($0, "date"))")
-            }
-        } else if let h = hwResp, !J.bool(h, "qcm_required"), let byDate = J.dict(h["data"]) {
+        if let h = hwResp, let byDate = J.dict(h["data"]) {
             receivedHomework = true
             for (date, listAny) in byDate {
                 for d in J.array(listAny) {
@@ -307,8 +272,7 @@ enum WidgetSync {
                                     sub: "\(J.str($0, "subject").isEmpty ? "" : "\(J.str($0, "subject")) · ")\(J.str($0, "date"))")
             }
         }
-        // Ne pas écraser les widgets avec du vide quand la session est froide
-        // et que le snapshot D1 est lui aussi vide.
+        // A failed request leaves the previous widget snapshot untouched.
         if receivedHomework {
             snap.homeworkUpdated = Date()
             snap.homework = hwItems.filter { !J.bool($0, "done") }.map {
@@ -322,10 +286,9 @@ enum WidgetSync {
         }
 
         // ----- Timetable: cancelled courses + today -----
-        let ttSource = isCold(ttResp) ? coldTT : ttResp
-        if let t = ttSource, !J.bool(t, "qcm_required"), J.dict(t["semaineA"]) != nil {
+        if let t = ttResp, J.dict(t["semaineA"]) != nil {
             let cal = Calendar.current
-            let reference = Date() // cachedTimetable has already shifted the grid.
+            let reference = Date()
             let offset = (cal.component(.weekday, from: reference) + 5) % 7
             let monday = cal.date(byAdding: .day, value: -offset, to: cal.startOfDay(for: reference))!
             var lessons: [WidgetSnapshot.Course] = []

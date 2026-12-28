@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// Emploi du temps tab — ED timetable via /api/ed/timetable.
+/// Emploi du temps tab — sanitized timetable mirror synced by the device.
 /// iPhone layout: week picker → day chips → course cards.
-/// When ED demands the 2FA questionnaire, a sheet relays it to the user.
 struct TimetableView: View {
     @ObservedObject var store: WorkspaceStore
     var widgetRequest: Date? = nil
@@ -10,26 +9,22 @@ struct TimetableView: View {
     @State private var data: [String: Any]?
     @State private var loading = false
     @State private var error: String?
-    @State private var qcm: (question: String, propositions: [String])?
     @State private var week = 0 // 0 = cette semaine, 1 = semaine suivante
     @State private var dayIndex = -1 // -1 = aujourd'hui si possible
     @State private var reconnect: EDReconnectModel?
     @State private var staleAt: String?
-    /// Message non bloquant post-refresh : échec du login silencieux ou
-    /// données partielles — affiché sous les barres, sans cacher la grille.
+    /// Message non bloquant post-refresh, affiché sous les barres.
     @State private var notice: String?
     @State private var userItems: [String: [[String: Any]]] = [:]
     @State private var showSlotEditor = false
     @State private var showWakeUps = false
-    /// One-shot : après une reconnexion réussie, un load() encore en vol
-    /// peut renvoyer ed_session_cold (requête partie avant l'import de
-    /// session) — on ne rouvre pas la sheet pour ce seul résultat.
+    /// Après une reconnexion réussie, ne pas ouvrir une seconde sheet si
+    /// un chargement a démarré avant la fin de l'import.
     @State private var suppressReconnectPrompt = false
     /// true quand un login ED silencieux a été lancé depuis cette vue —
     /// la sheet de reconnexion ne s'ouvrira que si ce login échoue.
     @State private var expectingSilentLogin = false
-    /// Pull-to-refresh en cours : overlay « connexion ED » pendant le
-    /// login natif complet (plusieurs requêtes ED + envoi session/full).
+    /// Pull-to-refresh en cours : overlay pendant le login et l'import local.
     @State private var edRefreshing = false
     private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
     private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
@@ -289,15 +284,13 @@ struct TimetableView: View {
                 week = dayIndex < today ? 1 : 0
             }
             .task { if data == nil { await load() }; await loadItems() }
-            // Login ED silencieux réussi (keeper ou ailleurs) → recharger :
-            // la session worker est chaude, les miroirs D1 ont été remplis.
+            // Login ED silencieux réussi au lancement → recharger le miroir.
             .onReceive(NotificationCenter.default.publisher(for: .edSessionRefreshed)) { _ in
                 expectingSilentLogin = false
                 suppressReconnectPrompt = true
                 Task { await load() }
             }
-            // Échec du login silencieux lancé depuis cette vue → proposer
-            // la reconnexion manuelle.
+            // Échec du login en arrière-plan → proposer une reconnexion.
             .onReceive(NotificationCenter.default.publisher(for: .edAutoLoginFailed)) { _ in
                 if expectingSilentLogin {
                     expectingSilentLogin = false
@@ -307,15 +300,6 @@ struct TimetableView: View {
             .sheet(isPresented: $showSlotEditor) {
                 SlotEditorView(store: store, day: selectedDate, preset: nil) {
                     Task { await loadItems() }
-                }
-            }
-            .sheet(item: Binding(
-                get: { qcm.map { QCMItem(id: UUID(), question: $0.question, propositions: $0.propositions) } },
-                set: { if $0 == nil { qcm = nil } }
-            )) { item in
-                QCMSheet(question: item.question, propositions: item.propositions, accent: store.theme.accent) { choice in
-                    qcm = nil
-                    Task { await answerQCM(choice) }
                 }
             }
             .sheet(item: $reconnect) { model in
@@ -334,19 +318,15 @@ struct TimetableView: View {
         }
     }
 
-    /// Pull-to-refresh : refait d'abord le login ED COMPLET sur l'appareil
-    /// (GTK → login.awp → QCM mémorisé → payloads → session/full) — les
-    /// endpoints worker ne servent que des miroirs potentiellement vieux,
-    /// ED bloque leur egress. Sans identifiants enregistrés, load() ouvre
-    /// la sheet de reconnexion comme avant.
+    /// Pull-to-refresh : l'appareil récupère directement les flux ED,
+    /// importe les données filtrées puis recharge le miroir.
     private func refreshAll() async {
         edRefreshing = true
         notice = nil
         defer { edRefreshing = false }
         let keeper = EDSessionKeeper.shared
         let outcome = await keeper.refreshNow(api: store.api)
-        // Login frais : le load() qui suit ne doit pas rouvrir la sheet si
-        // la session semble encore froide depuis un autre point de présence.
+        // Après l'import, le load() qui suit ne doit pas rouvrir la sheet.
         switch outcome {
         case .done:
             suppressReconnectPrompt = true
@@ -390,35 +370,6 @@ struct TimetableView: View {
         suppressReconnectPrompt = false
         do {
             let resp = try await store.api.ed("timetable", headers: ["filter": "true"])
-            if J.bool(resp, "qcm_required") {
-                let props = (resp["propositions"] as? [String]) ?? []
-                qcm = (J.str(resp, "question"), props)
-                return
-            }
-            if J.bool(resp, "ed_session_cold") {
-                // Session froide : rendre le dernier snapshot D1 au lieu de
-                // bloquer, et proposer la reconnexion.
-                if let cached = Self.cachedTimetable(J.dict(resp["cached"])) {
-                    data = cached.0
-                    staleAt = cached.1
-                } else {
-                    error = "ÉcoleDirecte hors ligne — reconnecte-toi pour voir l'emploi du temps."
-                }
-                // Login ED de fond d'abord (préférence réglages + identifiants
-                // Keychain) — la sheet ne s'ouvre que si le silence échoue
-                // (notification .edAutoLoginFailed) ou est impossible.
-                // Un essai déjà en cours (lancé au démarrage par ex.) : on
-                // attend son issue via les notifications au lieu d'ouvrir la
-                // sheet manuelle pendant qu'il tourne encore.
-                if !suppressPrompt {
-                    if EDSessionKeeper.shared.isRunning || EDSessionKeeper.shared.attemptSilent(api: store.api) {
-                        expectingSilentLogin = true
-                    } else {
-                        openReconnect()
-                    }
-                }
-                return
-            }
             if let tt = J.dict(resp["timetable"]), tt["json"] != nil || tt["ok"] as? Bool == false {
                 throw APIClient.APIError.workerError(J.str(resp, "error"))
             }
@@ -433,6 +384,16 @@ struct TimetableView: View {
             // erreur à afficher : « cancelled » spamait l'écran.
             if APIClient.isCancellation(error) { return }
             self.error = error.localizedDescription
+            if !suppressPrompt,
+               let apiError = error as? APIClient.APIError,
+               case .workerError(let message) = apiError,
+               message.localizedCaseInsensitiveContains("synchronisé depuis un appareil") {
+                if EDSessionKeeper.shared.isRunning {
+                    expectingSilentLogin = true
+                } else {
+                    openReconnect()
+                }
+            }
         }
     }
 
@@ -449,11 +410,8 @@ struct TimetableView: View {
         reconnect = model
     }
 
-    /// Cold-session fallback — mirrors cachedTimetableWeeks() in the web
-    /// timetable.js: prefer the processed {semaineA, semaineB} grids stored
-    /// by the worker (ed_timetable), else rebuild them from the raw course
-    /// list (ed_imports payload or {raw} snapshot).
-    /// Returns (data, staleDateString).
+    /// Compatibility reader for older cached API responses used by calendar
+    /// views. Current reads return the normalized timetable mirror directly.
     static func cachedTimetable(_ cached: [String: Any]?) -> ([String: Any], String)? {
         guard let cached else { return nil }
         let at = (J.optStr(cached, "timetable_at") ?? "").isEmpty
@@ -725,21 +683,6 @@ struct TimetableView: View {
         } catch { /* snapshot précédent conservé */ }
     }
 
-    private func answerQCM(_ choice: Int) async {
-        do {
-            _ = try await store.api.edPost("qcm", ["choice": choice])
-            await load()
-        } catch {
-            if APIClient.isCancellation(error) { return }
-            self.error = error.localizedDescription
-        }
-    }
-}
-
-private struct QCMItem: Identifiable {
-    let id: UUID
-    let question: String
-    let propositions: [String]
 }
 
 private struct CourseCard: View {

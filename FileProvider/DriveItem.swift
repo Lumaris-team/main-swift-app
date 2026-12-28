@@ -31,17 +31,13 @@ struct DriveNode: Codable, Equatable {
     var requestPath: String {
         switch scope {
         case "mega": return "api/files/" + (directory ? "list/" : "content/") + DriveAccess.segment(path)
-        case "spaces": return "api/ed/files/workspaces"
+        case "spaces": return "ed-direct://workspaces"
         default:
-            if directory { return "api/ed/files/list/" + scope + (path.isEmpty ? "" : "/" + DriveAccess.segment(path)) }
-            return "api/ed/files/download/" + DriveAccess.segment(path)
+            return "ed-direct://files/\(scope)" + (path.isEmpty ? "" : "/" + DriveAccess.segment(path))
         }
     }
 
     func children(_ response: [String:Any]) throws -> [DriveNode] {
-        if response["ed_session_cold"] as? Bool == true || response["qcm_required"] as? Bool == true {
-            throw NSFileProviderError(.notAuthenticated)
-        }
         var result: [DriveNode] = []
         if scope == "spaces" {
             guard let spaces = response["workspaces"] as? [[String:Any]] else { throw NSFileProviderError(.serverUnreachable) }
