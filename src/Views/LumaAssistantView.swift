@@ -30,6 +30,7 @@ struct LumaAssistantView: View {
     @State private var pending: LumaPending?
     @State private var autoStartConsumed = false
     @State private var statusText: String?
+    @State private var historyLoaded = false
     @State private var isBouncing = false
     @State private var error: String?
 
@@ -85,12 +86,14 @@ struct LumaAssistantView: View {
                 activity.stop()
             }
             voice.onSpeechFinished = { activity.stop(); phase = nil }
+            async let historyTask = loadHistory()
+            async let paletteTask = loadPalette()
+            await historyTask
+            await paletteTask
             if startListeningOnAppear && !autoStartConsumed {
                 autoStartConsumed = true
                 await toggleListening()
             }
-            await loadHistory()
-            await loadPalette()
         }
         .onReceive(NotificationCenter.default.publisher(for: .lumaStopRequested)) { _ in
             voice.stopAll()
@@ -140,6 +143,7 @@ struct LumaAssistantView: View {
     }
 
     private var phaseLabel: String {
+        if !historyLoaded { return "Je prépare notre conversation" }
         if voice.isListening { return "Je t’écoute" }
         if isLoading { return "Je réfléchis" }
         if voice.isSpeaking { return "Je te réponds" }
@@ -183,7 +187,7 @@ struct LumaAssistantView: View {
                         .background(LinearGradient(colors: palette.colors, startPoint: .leading, endPoint: .trailing), in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    .disabled(isLoading)
+                    .disabled(isLoading || !historyLoaded)
                 } else {
                     TextField("Écris à Luma…", text: $draft, axis: .vertical)
                         .lineLimit(1...4).padding(.horizontal, 14).padding(.vertical, 11)
@@ -257,6 +261,7 @@ struct LumaAssistantView: View {
     }
 
     private func loadHistory() async {
+        defer { historyLoaded = true }
         do {
             let rows = try await store.api.lumaHistory()
             messages = rows.compactMap { row in
