@@ -4,29 +4,72 @@ import SwiftUI
 
 struct ToolsView: View {
     @ObservedObject var store: WorkspaceStore
-    @State private var section = 0
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                PillPicker(options: ["Calculatrice", "Convertisseur"], selection: $section,
-                           accent: store.theme.accent)
-                    .padding(.horizontal)
-                    .padding(.vertical, 10)
-                if section == 0 {
-                    CalculatorPane(store: store)
-                } else {
-                    ConverterPane(store: store)
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 14)], spacing: 14) {
+                    tool("Calculatrice", icon: "plus.forwardslash.minus", tint: .orange) {
+                        CalculatorPane(store: store).navigationTitle("Calculatrice")
+                    }
+                    tool("Conversion", icon: "arrow.left.arrow.right", tint: .blue) {
+                        ConverterPane(store: store).navigationTitle("Conversion")
+                    }
+                    tool("Traducteur", icon: "globe.americas.fill", tint: .purple) {
+                        MacTranslatorView(store: store).navigationTitle("Traducteur")
+                    }
+                    tool("Grapheur", icon: "chart.xyaxis.line", tint: .mint) {
+                        MacGrapherView(store: store).navigationTitle("Grapheur")
+                    }
+                    tool("Pomodoro", icon: "timer", tint: .pink) {
+                        MacPomodoroView(store: store).navigationTitle("Pomodoro")
+                    }
                 }
+                .padding(22)
             }
+            .background { store.theme.backgroundView() }
             .navigationTitle("Outils")
+        }
+    }
+
+    private func tool<Destination: View>(_ title: String, icon: String, tint: Color,
+                                         @ViewBuilder destination: @escaping () -> Destination) -> some View {
+        NavigationLink { destination() } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 46, height: 46)
+                    .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline).foregroundStyle(.primary)
+                    Text(toolSubtitle(title)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toolSubtitle(_ title: String) -> String {
+        switch title {
+        case "Calculatrice": "Calculs et historique synchronisé"
+        case "Conversion": "Unités, grandeurs et devises"
+        case "Traducteur": "Traduction sur Mac ou avec Gemini"
+        case "Grapheur": "Fonctions, suites, dérivées et intégrales"
+        default: "Séances de concentration et pauses"
         }
     }
 }
 
 // MARK: - Calculatrice
 
-private struct CalculatorPane: View {
+struct CalculatorPane: View {
     @ObservedObject var store: WorkspaceStore
     @State private var expression = ""
     @State private var history: [[String: Any]] = []
@@ -166,7 +209,7 @@ private struct CalculatorPane: View {
 
 // MARK: - Convertisseur
 
-private struct ConverterPane: View {
+struct ConverterPane: View {
     @ObservedObject var store: WorkspaceStore
     @State private var type = "length"
     @State private var from = "meter"
