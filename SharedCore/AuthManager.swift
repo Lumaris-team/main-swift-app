@@ -10,6 +10,8 @@ final class AuthManager: ObservableObject {
     @Published private(set) var jwt: String?
     @Published private(set) var jwtExp: Date = .distantPast
     @Published private(set) var isAuthenticated = false
+    @Published private(set) var role: String = "student"
+    var isParent: Bool { role == "parent" }
 
     private(set) var oneTimeToken: String?
 
@@ -25,6 +27,7 @@ final class AuthManager: ObservableObject {
         oneTimeToken = token
         jwtExp = Date(timeIntervalSince1970: exp)
         jwt = Keychain.read("jwt")
+        role = Self.roleFromJWT(jwt)
         isAuthenticated = true
     }
 
@@ -70,6 +73,7 @@ final class AuthManager: ObservableObject {
         self.username = username
         self.jwt = jwt
         self.oneTimeToken = ott
+        self.role = Self.roleFromJWT(jwt)
         persist(jwt: jwt, oneTimeToken: ott, username: username)
         isAuthenticated = true
     }
@@ -121,6 +125,7 @@ final class AuthManager: ObservableObject {
         username = nil
         jwt = nil
         oneTimeToken = nil
+        role = "student"
         isAuthenticated = false
         for key in ["jwt", "oneTimeToken", "username", "jwtExp"] {
             Keychain.delete(key)
@@ -131,6 +136,7 @@ final class AuthManager: ObservableObject {
     }
 
     private func persist(jwt: String, oneTimeToken: String, username: String) {
+        role = Self.roleFromJWT(jwt)
         var exp: TimeInterval = 3600
         let parts = jwt.split(separator: ".")
         if parts.count >= 2,
@@ -150,6 +156,18 @@ final class AuthManager: ObservableObject {
         var t = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         while t.count % 4 != 0 { t += "=" }
         return t
+    }
+
+    private static func roleFromJWT(_ token: String?) -> String {
+        guard let token else { return "student" }
+        let parts = token.split(separator: ".")
+        guard parts.count >= 2 else { return "student" }
+        var value = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while value.count % 4 != 0 { value.append("=") }
+        guard let data = Data(base64Encoded: value),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let role = object["role"] as? String else { return "student" }
+        return role == "parent" ? "parent" : "student"
     }
 
     enum AuthError: LocalizedError {

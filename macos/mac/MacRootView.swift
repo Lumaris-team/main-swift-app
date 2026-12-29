@@ -55,7 +55,11 @@ struct MacRootView: View {
     var body: some View {
         Group {
             if auth.isAuthenticated {
-                MacWorkspaceView(widgetDestination: $widgetDestination)
+                if auth.isParent {
+                    MacParentWorkspaceView(auth: auth)
+                } else {
+                    MacWorkspaceView(widgetDestination: $widgetDestination)
+                }
             } else {
                 LoginView()
             }

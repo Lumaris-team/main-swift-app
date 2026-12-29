@@ -15,7 +15,11 @@ struct RootView: View {
     var body: some View {
         Group {
             if auth.isAuthenticated {
-                WorkspaceTabs(pending: $pending)
+                if auth.isParent {
+                    ParentWorkspaceView(auth: auth)
+                } else {
+                    WorkspaceTabs(pending: $pending)
+                }
             } else {
                 LoginView()
             }

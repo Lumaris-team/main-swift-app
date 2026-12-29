@@ -279,6 +279,7 @@ final class AuthManager: ObservableObject {
     }
 
     private func persist(jwt: String, oneTimeToken: String, username: String) {
+        role = Self.roleFromJWT(jwt)
         // JWT exp claim → renewal time (1h lifetime set by the auth worker).
         var exp: TimeInterval = 3600
         let parts = jwt.split(separator: ".")
