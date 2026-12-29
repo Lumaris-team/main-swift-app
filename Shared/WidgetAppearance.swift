@@ -28,7 +28,7 @@ struct WidgetAppearance: Codable, Equatable {
 
     init(settings: [String: Any]) {
         backgroundStyle = Self.enumValue(Self.value(settings, "widget_background_style", fallback: "lumaris"),
-                                         allowed: ["lumaris", "app", "gradient", "liquid_glass", "basic", "solid"], fallback: "lumaris")
+                                         allowed: ["lumaris", "app", "gradient", "liquid_glass", "system", "basic", "solid"], fallback: "lumaris")
         gradientStyle = Self.enumValue(Self.value(settings, "widget_gradient_style", fallback: "radial"),
                                        allowed: ["linear", "radial"], fallback: "radial")
         gradientOrientation = Self.orientation(Self.value(settings, "widget_gradient_orientation", fallback: "135deg"))
@@ -172,16 +172,26 @@ struct WidgetAppearanceSurface: View {
         case "solid": ColorAppearance(hex: appearance.solidColor)
         case "basic": Color(red: 0.035, green: 0.043, blue: 0.071)
         case "liquid_glass":
+            // Le vrai Liquid Glass d'Apple : verre réfringent translucide,
+            // pas un matériau simulé. La teinte sombre reste légère pour
+            // garder le texte lisible ; le matériau ultra-fin dessous sert
+            // de secours si le glass ne se rend pas dans l'extension.
             ZStack {
-                Color(red: 0.035, green: 0.043, blue: 0.071).opacity(0.35)
+                Color(red: 0.035, green: 0.043, blue: 0.071).opacity(0.22)
+                Rectangle().fill(.ultraThinMaterial)
                 if #available(iOS 26.0, macOS 26.0, watchOS 26.0, *) {
                     Color.clear
                         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                } else {
-                    Rectangle().fill(.ultraThinMaterial)
-                    LinearGradient(colors: [.white.opacity(0.16), .clear, .cyan.opacity(0.07)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
+            }
+        case "system":
+            // Les couleurs de base des widgets iPhone : matériau dépoli
+            // classique + léger dégradé, sans effet glass.
+            ZStack {
+                Color(red: 0.035, green: 0.043, blue: 0.071).opacity(0.35)
+                Rectangle().fill(.ultraThinMaterial)
+                LinearGradient(colors: [.white.opacity(0.16), .clear, .cyan.opacity(0.07)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
             }
         default: lumarisBackground
         }

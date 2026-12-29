@@ -41,22 +41,44 @@ enum LumaActivityPhase: String, Codable, Hashable {
     case listening, hearing, thinking, speaking
 }
 
+/// Position de base pré-calculée une fois : évite de recalculer les
+/// transcendantes de la surface de Möbius à chaque frame (lag iOS).
+private struct LumaGalaxyParticle {
+    var x: Double
+    var y: Double
+    var z: Double
+    var u: Double
+    var v: Double
+    var brightness: Double
+}
+
+/// État du drag manipulé hors du graphe de vues : les @State provoquaient une
+/// invalidation (donc un redraw complet de ~23k points) à chaque événement
+/// tactile — d'où le lag pendant le drag. La TimelineView lit la boîte à
+/// 30 fps sans jamais invalider la vue.
+final class LumaDragBox {
+    var yaw = 0.0
+    var pitch = 0.0
+    var dragging = false
+    var anchorYaw = 0.0
+    var anchorPitch = 0.0
+    var hasAnchor = false
+}
+
 /// A point-cloud projection of an inverted, single-twist Möbius ribbon.
 /// The same view is used in Luma and in its text-free Live Activity.
 struct LumaGalaxy: View {
     var palette: LumaPalette = .aurora
     var phase: LumaActivityPhase = .listening
     var voiceLevel: Double = 0
+    /// `false` pour les vignettes (sélecteur de palette) : une seule frame
+    /// statique au lieu d'une TimelineView 30 fps par miniature.
+    var animates: Bool = true
     @State private var motionTime = 0.0
     @State private var thinkingBlend = 0.0
     @State private var facingBlend = 0.0
     @State private var rotationAngle = 0.0
-    @State private var dragYaw = 0.0
-    @State private var dragPitch = 0.0
-    @State private var dragging = false
-    @State private var dragAnchorYaw = 0.0
-    @State private var dragAnchorPitch = 0.0
-    @State private var hasDragAnchor = false
+    @State private var dragBox = LumaDragBox()
 
     private var animationSpeed: Double {
         switch phase {
@@ -67,12 +89,12 @@ struct LumaGalaxy: View {
         }
     }
 
-    private func point(_ u: Double, _ v: Double) -> (Double, Double, Double) {
+    private static func point(_ u: Double, _ v: Double) -> (Double, Double, Double) {
         let radius = 1 + v * cos(u / 2)
         return (radius * cos(u), radius * sin(u), -v * sin(u / 2))
     }
 
-    private func normalized(_ vector: (Double, Double, Double)) -> (Double, Double, Double) {
+    private static func normalized(_ vector: (Double, Double, Double)) -> (Double, Double, Double) {
         let length = max(0.0001, sqrt(vector.0 * vector.0 + vector.1 * vector.1 + vector.2 * vector.2))
         return (vector.0 / length, vector.1 / length, vector.2 / length)
     }
@@ -106,7 +128,7 @@ struct LumaGalaxy: View {
 
     /// Hash entier déterministe [0,1) — assez de jitter par particule et par
     /// frame sans le coût de transcendantes supplémentaires.
-    private func unitHash(_ a: Int, _ b: Int, _ salt: Int) -> Double {
+    private static func unitHash(_ a: Int, _ b: Int, _ salt: Int) -> Double {
         var h = UInt64(truncatingIfNeeded: a &* 0x9E37_79B1)
             &+ UInt64(truncatingIfNeeded: b &* 0x85EB_CA77)
             &+ UInt64(truncatingIfNeeded: salt &* 0xC2B2_AE3D)
@@ -114,8 +136,68 @@ struct LumaGalaxy: View {
         return Double(h & 0xFF_FFFF) / 16_777_216.0
     }
 
+    /// Surface : même topologie que `galaxy.js` (27 bandes × 576 pas) avec le
+    /// jitter volumique déjà appliqué — calculé une seule fois pour toutes
+    /// les instances (app, widgets, Live Activity).
+    private static let surfaceParticles: [LumaGalaxyParticle] = {
+        var result: [LumaGalaxyParticle] = []
+        result.reserveCapacity(27 * 576)
+        for band in 0..<27 {
+            let v = (Double(band) + 0.5) / 27.0 * 1.12 - 0.56
+            for step in 0..<576 {
+                let u = Double(step) / 576.0 * Double.pi * 2
+                var base = point(u, v)
+                let spread = 0.016 + unitHash(band, step, 0) * 0.038
+                base.0 += (unitHash(band, step, 1) - 0.5) * spread * 2
+                base.1 += (unitHash(band, step, 2) - 0.5) * spread * 2
+                base.2 += (unitHash(band, step, 3) - 0.5) * spread * 2
+                let noise = sin(Double(band + 1) * 127.1 + Double(step + 1) * 311.7) * 43758.5453
+                let random = noise - floor(noise)
+                result.append(LumaGalaxyParticle(x: base.0, y: base.1, z: base.2, u: u, v: v,
+                                                  brightness: 0.46 + 0.54 * random))
+            }
+        }
+        return result
+    }()
+
+    /// Bords : 2 rives × 480 pas × 8 anneaux, jitter inclus.
+    private static let edgeParticles: [LumaGalaxyParticle] = {
+        var result: [LumaGalaxyParticle] = []
+        result.reserveCapacity(2 * 480 * 8)
+        for side in [-1.0, 1.0] {
+            for step in 0..<480 {
+                let u = Double(step) / 480.0 * Double.pi * 2
+                let v = side * 0.56
+                let center = point(u, v)
+                let before = point(u - 0.012, v)
+                let after = point(u + 0.012, v)
+                let tangent = normalized((after.0 - before.0, after.1 - before.1, after.2 - before.2))
+                let widthDirection = normalized((cos(u / 2) * cos(u), cos(u / 2) * sin(u), -sin(u / 2)))
+                let normal = normalized((
+                    tangent.1 * widthDirection.2 - tangent.2 * widthDirection.1,
+                    tangent.2 * widthDirection.0 - tangent.0 * widthDirection.2,
+                    tangent.0 * widthDirection.1 - tangent.1 * widthDirection.0
+                ))
+                for around in 0..<8 {
+                    let noiseInput = (side + 2) * 71.9 + Double(step + 1) * 19.19 + Double(around + 1) * 91.73
+                    let noise = sin(noiseInput) * 43758.5453
+                    let random = noise - floor(noise)
+                    let radius = 0.044 + random * 0.034
+                    let angle = Double(around) / 8 * Double.pi * 2
+                    let ca = cos(angle + (random - 0.5) * 0.28), sa = sin(angle + (random - 0.5) * 0.28)
+                    result.append(LumaGalaxyParticle(
+                        x: center.0 + radius * (ca * widthDirection.0 + sa * normal.0),
+                        y: center.1 + radius * (ca * widthDirection.1 + sa * normal.1),
+                        z: center.2 + radius * (ca * widthDirection.2 + sa * normal.2),
+                        u: u, v: v, brightness: 0.38 + random * 0.62))
+                }
+            }
+        }
+        return result
+    }()
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animates)) { timeline in
             let speed = animationSpeed
             let activeVoice = min(1, max(0, voiceLevel))
             Canvas { context, size in
@@ -124,87 +206,56 @@ struct LumaGalaxy: View {
                 let t = motionTime
                 let scale = min(canvasWidth / 3.72, canvasHeight / 2.48)
                 let exploratory = 1 - facingBlend
-                let yaw = (rotationAngle + sin(t * 0.21) * 0.045 + smoothNoise(t * 0.78, seed: 4.1) * 0.48 * thinkingBlend + activeVoice * 0.12) * exploratory + dragYaw
-                let pitch = (sin(t * 0.17) * 0.032 + smoothNoise(t * 1.07, seed: 8.7) * 0.28 * thinkingBlend + activeVoice * 0.10) * exploratory + dragPitch
+                let yaw = (rotationAngle + sin(t * 0.21) * 0.045 + smoothNoise(t * 0.78, seed: 4.1) * 0.48 * thinkingBlend + activeVoice * 0.12) * exploratory + dragBox.yaw
+                let pitch = (sin(t * 0.17) * 0.032 + smoothNoise(t * 1.07, seed: 8.7) * 0.28 * thinkingBlend + activeVoice * 0.10) * exploratory + dragBox.pitch
                 let roll = (sin(t * 0.13) * 0.025 + smoothNoise(t * 0.56, seed: 13.2) * 0.22 * thinkingBlend) * exploratory
                 let driftX = smoothNoise(t * 1.18, seed: 19.4) * 0.028 * thinkingBlend * exploratory
                 let driftY = smoothNoise(t * 0.91, seed: 23.8) * 0.020 * thinkingBlend * exploratory
                 let pulse = 1 + sin(t * 1.6) * 0.012 + activeVoice * 0.07
                 let cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch), cr = cos(roll), sr = sin(roll)
                 let colors = palette.gradient
-                context.blendMode = .plusLighter
-                for band in 0..<27 {
-                    let v = (Double(band) + 0.5) / 27.0 * 1.12 - 0.56
-                    for step in 0..<576 {
-                        let u = Double(step) / 576.0 * Double.pi * 2.0 + activeVoice * 0.018 * sin(t * 5 + Double(step))
-                        // Même texture floue que les bords : dispersion dans un
-                        // petit volume autour de la surface (plus de bandes saccadées).
-                        var base = point(u, v)
-                        let spread = 0.016 + unitHash(band, step, 0) * 0.038
-                        base.0 += (unitHash(band, step, 1) - 0.5) * spread * 2
-                        base.1 += (unitHash(band, step, 2) - 0.5) * spread * 2
-                        base.2 += (unitHash(band, step, 3) - 0.5) * spread * 2
-                        let rotated = rotate(base, yawCos: cy, yawSin: sy, pitchCos: cp, pitchSin: sp, rollCos: cr, rollSin: sr)
-                        let rotatedX = rotated.0, rotatedY = rotated.1, rotatedZ = rotated.2
-                        let depth = 1.0 / (1.0 + rotatedZ * 0.16)
-                        let projectedX = canvasWidth / 2 + (driftX + rotatedX * pulse) * scale * depth
-                        let projectedY = canvasHeight / 2 + (driftY + rotatedY * pulse * 0.70) * scale * depth
-                        let projected = CGPoint(x: CGFloat(projectedX), y: CGFloat(projectedY))
-                        let noise = sin(Double(band + 1) * 127.1 + Double(step + 1) * 311.7) * 43758.5453
-                        let random = noise - floor(noise)
-                        let brightness = 0.46 + 0.54 * random
-                        // Formule des bords appliquée à toute la galaxie — points
-                        // aussi grands et doux que sur le web.
-                        let dotRadius = CGFloat(max(1.3, (0.95 + brightness * 1.25 + activeVoice * 0.8) * (0.82 + depth * 0.2)))
-                        let alpha = min(0.98, (0.29 + brightness * 0.65) * (0.72 + max(0, rotatedZ) * 0.22))
-                        // CGRect plutôt qu'ellipseIn : à ~23k particules, le coût
-                        // par point devient le goulot — des points de ~1px sont
-                        // visuellement identiques (comme fillRect côté web).
-                        let dot = Path(CGRect(x: projected.x - dotRadius / 2, y: projected.y - dotRadius / 2,
-                                              width: dotRadius, height: dotRadius))
-                        context.fill(dot, with: .color(colors[gradientIndex(u: u, v: v, t: t)].opacity(alpha)))
-                    }
+                // Source-over : jamais de bloom additif — le modèle ne doit pas
+                // être « illuminé », les couleurs restent celles de la palette.
+                context.blendMode = .normal
+
+                // Les ~23k particules sont regroupées en un Path par
+                // (couleur × palier d'alpha) : ~700 fills par frame au lieu de
+                // 23k — c'est ça qui faisait laguer l'app.
+                // Modèle petit (widgets, Live Activity, vignettes, mobile) :
+                // plancher de point et alpha réduits — les particules restent
+                // un nuage doux au lieu de pixels brillants isolés.
+                let minDim = min(canvasWidth, canvasHeight)
+                let minDot = min(1.3, max(0.4, minDim * 0.004))
+                let alphaScale = min(1.0, max(0.6, 0.6 + minDim * 0.0006))
+                var buckets: [Int: Path] = [:]
+                buckets.reserveCapacity(768)
+                let alphaLevels = 12
+
+                func project(_ p: LumaGalaxyParticle) {
+                    let rotated = rotate((p.x, p.y, p.z), yawCos: cy, yawSin: sy, pitchCos: cp, pitchSin: sp, rollCos: cr, rollSin: sr)
+                    let depth = 1.0 / (1.0 + rotated.2 * 0.16)
+                    let px = canvasWidth / 2 + (driftX + rotated.0 * pulse) * scale * depth
+                    let py = canvasHeight / 2 + (driftY + rotated.1 * pulse * 0.70) * scale * depth
+                    // Formule des bords appliquée à toute la galaxie — points
+                    // aussi grands et doux que sur le web.
+                    let dotRadius = max(minDot, (0.95 + p.brightness * 1.25 + activeVoice * 0.8) * (0.82 + depth * 0.2))
+                    let alpha = min(0.98, (0.29 + p.brightness * 0.65) * (0.72 + max(0, rotated.2) * 0.22) * alphaScale)
+                    let colorIndex = gradientIndex(u: p.u, v: p.v, t: t)
+                    let alphaBucket = min(alphaLevels - 1, max(0, Int((alpha * Double(alphaLevels)).rounded())))
+                    let key = colorIndex * alphaLevels + alphaBucket
+                    let rect = CGRect(x: CGFloat(px - dotRadius / 2), y: CGFloat(py - dotRadius / 2),
+                                      width: CGFloat(dotRadius), height: CGFloat(dotRadius))
+                    buckets[key, default: Path()].addRect(rect)
                 }
 
-                // Soft rounded particle cylinders continue the ribbon's one
-                // boundary without leaving a flat, sharply delimited edge.
-                for side in [-1.0, 1.0] {
-                    for step in 0..<480 {
-                        let u = Double(step) / 480.0 * Double.pi * 2
-                        let v = side * 0.56
-                        let center = point(u, v)
-                        let before = point(u - 0.012, v)
-                        let after = point(u + 0.012, v)
-                        let tangent = normalized((after.0 - before.0, after.1 - before.1, after.2 - before.2))
-                        let widthDirection = normalized((cos(u / 2) * cos(u), cos(u / 2) * sin(u), -sin(u / 2)))
-                        let normal = normalized((
-                            tangent.1 * widthDirection.2 - tangent.2 * widthDirection.1,
-                            tangent.2 * widthDirection.0 - tangent.0 * widthDirection.2,
-                            tangent.0 * widthDirection.1 - tangent.1 * widthDirection.0
-                        ))
-                        for around in 0..<8 {
-                            let angle = Double(around) / 8 * Double.pi * 2
-                            let noiseInput = (side + 2) * 71.9 + Double(step + 1) * 19.19 + Double(around + 1) * 91.73
-                            let noise = sin(noiseInput) * 43758.5453
-                            let random = noise - floor(noise)
-                            let radius = 0.044 + random * 0.034
-                            let ca = cos(angle + (random - 0.5) * 0.28), sa = sin(angle + (random - 0.5) * 0.28)
-                            let edge = (center.0 + radius * (ca * widthDirection.0 + sa * normal.0),
-                                        center.1 + radius * (ca * widthDirection.1 + sa * normal.1),
-                                        center.2 + radius * (ca * widthDirection.2 + sa * normal.2))
-                            let rotated = rotate(edge, yawCos: cy, yawSin: sy, pitchCos: cp, pitchSin: sp, rollCos: cr, rollSin: sr)
-                            let depth = 1.0 / (1.0 + rotated.2 * 0.16)
-                            let projectedX = canvasWidth / 2 + (driftX + rotated.0 * pulse) * scale * depth
-                            let projectedY = canvasHeight / 2 + (driftY + rotated.1 * pulse * 0.70) * scale * depth
-                            let projected = CGPoint(x: CGFloat(projectedX), y: CGFloat(projectedY))
-                            let brightness = 0.38 + random * 0.62
-                            let dotRadius = CGFloat(max(1.3, (0.95 + brightness * 1.25 + activeVoice * 0.8) * (0.82 + depth * 0.2)))
-                            let alpha = min(0.98, (0.29 + brightness * 0.65) * (0.72 + max(0, rotated.2) * 0.22))
-                            let dot = Path(CGRect(x: projected.x - dotRadius / 2, y: projected.y - dotRadius / 2,
-                                                  width: dotRadius, height: dotRadius))
-                            context.fill(dot, with: .color(colors[gradientIndex(u: u, v: v, t: t)].opacity(alpha)))
-                        }
-                    }
+                for particle in Self.surfaceParticles { project(particle) }
+                for particle in Self.edgeParticles { project(particle) }
+
+                for (key, path) in buckets {
+                    let colorIndex = key / alphaLevels
+                    let alphaBucket = key % alphaLevels
+                    let shade = (Double(alphaBucket) + 0.5) / Double(alphaLevels)
+                    context.fill(path, with: .color(colors[colorIndex].opacity(shade)))
                 }
             }
             .accessibilityHidden(true)
@@ -215,18 +266,18 @@ struct LumaGalaxy: View {
                 DragGesture(minimumDistance: 4)
                     .onChanged { value in
                         guard phase != .thinking else { return }
-                        if !hasDragAnchor {
-                            dragAnchorYaw = dragYaw
-                            dragAnchorPitch = dragPitch
-                            hasDragAnchor = true
+                        if !dragBox.hasAnchor {
+                            dragBox.anchorYaw = dragBox.yaw
+                            dragBox.anchorPitch = dragBox.pitch
+                            dragBox.hasAnchor = true
                         }
-                        dragging = true
-                        dragYaw = dragAnchorYaw - Double(value.translation.width) * 0.0055
-                        dragPitch = min(1.15, max(-1.15, dragAnchorPitch + Double(value.translation.height) * 0.0055))
+                        dragBox.dragging = true
+                        dragBox.yaw = dragBox.anchorYaw - Double(value.translation.width) * 0.0055
+                        dragBox.pitch = min(1.15, max(-1.15, dragBox.anchorPitch + Double(value.translation.height) * 0.0055))
                     }
                     .onEnded { _ in
-                        dragging = false
-                        hasDragAnchor = false
+                        dragBox.dragging = false
+                        dragBox.hasAnchor = false
                     }
             )
             .onChange(of: timeline.date) { previous, current in
@@ -238,13 +289,13 @@ struct LumaGalaxy: View {
                 facingBlend += (faceTarget - facingBlend) * min(1, delta * 4.2)
                 if phase == .speaking {
                     rotationAngle *= exp(-delta * 4.4)
-                } else if !dragging {
+                } else if !dragBox.dragging {
                     let turnRate = phase == .thinking ? 0.62 : 0.10 + activeVoice * 0.44
                     rotationAngle = (rotationAngle + delta * turnRate * speed).truncatingRemainder(dividingBy: 2 * .pi)
                 }
-                if !dragging {
-                    dragYaw *= exp(-delta * 3.4)
-                    dragPitch *= exp(-delta * 3.4)
+                if !dragBox.dragging {
+                    dragBox.yaw *= exp(-delta * 3.4)
+                    dragBox.pitch *= exp(-delta * 3.4)
                 }
             }
         }

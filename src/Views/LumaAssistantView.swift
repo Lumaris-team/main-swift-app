@@ -201,6 +201,9 @@ struct LumaAssistantView: View {
                     Text(listenOnlyMode ? "Aucune réponse avant le déverrouillage" : "Envoi après 3 secondes de silence")
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
+                // Les commandes sont repoussées vers le bas : ce spacer absorbe
+                // la moitié de l'espace libre, la galaxie reste en haut.
+                Spacer(minLength: 18)
                 HStack(spacing: 8) {
                     Button { toggleListenOnly() } label: {
                         Label(listenOnlyMode ? "Écoute seule" : "Verrouiller", systemImage: listenOnlyMode ? "lock.fill" : "lock.open")
@@ -445,7 +448,7 @@ struct LumaAssistantView: View {
                             Task { try? await store.api.workspacePrefPut(setting: "luma.appearance", value: option.rawValue) }
                         } label: {
                             HStack(spacing: 12) {
-                                LumaGalaxy(palette: option, phase: .listening).frame(width: 42, height: 42)
+                                LumaGalaxy(palette: option, phase: .listening, animates: false).frame(width: 42, height: 42)
                                 Text(option.title).foregroundStyle(.primary)
                                 Spacer()
                                 if palette == option { Image(systemName: "checkmark.circle.fill").foregroundStyle(option.colors[0]) }

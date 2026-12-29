@@ -890,6 +890,7 @@ struct SettingsView: View {
                     Text("Fond de l’app").tag("app")
                     Text("Dégradé personnalisé").tag("gradient")
                     Text("Verre liquide").tag("liquid_glass")
+                    Text("Système iOS").tag("system")
                     Text("Sobre").tag("basic")
                     Text("Couleur unie").tag("solid")
                 }
@@ -921,7 +922,10 @@ struct SettingsView: View {
                     Text("Le widget reprend automatiquement le fond choisi dans Apparence.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else if widgetBackgroundStyle == "liquid_glass" {
-                    Text("Une surface translucide avec un reflet discret, adaptée au fond d’écran.")
+                    Text("Le vrai verre Liquid Glass d’Apple — translucide, avec reflets et reliefs.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if widgetBackgroundStyle == "system" {
+                    Text("Le matériau dépoli classique des widgets iOS.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
