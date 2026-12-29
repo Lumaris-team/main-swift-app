@@ -142,6 +142,7 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
     func speak(_ text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { onSpeechFinished?(); return }
+        ensureSpeechAudioSession()
         stopListening(cancel: true)
         let utterance = AVSpeechUtterance(string: clean)
         utterance.voice = AVSpeechSynthesisVoice.speechVoices()
@@ -166,12 +167,22 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
     /// garanti par la sérialisation FIFO de la queue.
     private let audioSessionQueue = DispatchQueue(label: "lumaris.luma-audio-session")
 
+    /// Activates the speaker route only. No system or app volume is read or
+    /// written: iOS keeps the level selected by the user in Control Center.
+    private func ensureSpeechAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        audioSessionQueue.sync {
+            try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            try? session.setActive(true, options: [])
+        }
+    }
+
     private func activateAudioSession() async throws {
         let session = AVAudioSession.sharedInstance()
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             audioSessionQueue.async {
                 do {
-                    try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
+                    try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
                     try session.setActive(true, options: .notifyOthersOnDeactivation)
                     cont.resume()
                 } catch {

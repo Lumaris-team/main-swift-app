@@ -1,4 +1,28 @@
 import SwiftUI
+import AVFoundation
+
+@MainActor
+private final class MacLumaSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    private let synthesizer = AVSpeechSynthesizer()
+    @Published var muted = false
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    func speak(_ text: String) {
+        guard !muted, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        synthesizer.stopSpeaking(at: .immediate)
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice.speechVoices().first(where: { $0.language.lowercased().hasPrefix("fr") && $0.gender == .female }) ?? AVSpeechSynthesisVoice(language: "fr-FR")
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.94
+        utterance.pitchMultiplier = 1.08
+        synthesizer.speak(utterance)
+    }
+
+    func stop() { synthesizer.stopSpeaking(at: .immediate) }
+}
 
 private struct MacLumaLine: Identifiable {
     let id = UUID()
@@ -26,6 +50,11 @@ struct MacLumaView: View {
     @State private var pending: MacLumaPending?
     @State private var writePolicy = "confirm_written"
     @State private var initiative = "balanced"
+    @State private var conversationId: String?
+    @State private var conversationName = "Luma"
+    @State private var conversations: [[String: Any]] = []
+    @State private var showConversations = false
+    @StateObject private var speech = MacLumaSpeech()
 
     private let policyLabels = [
         "read_only": "Lecture seule",
@@ -53,6 +82,9 @@ struct MacLumaView: View {
                         Text("Étendue").tag("autonomous")
                     }
                     Divider()
+                    Button("Discussions précédentes") { Task { await refreshConversations(); showConversations = true } }
+                    Button("Afficher le dernier message") { showLastMessage() }
+                    Button(speech.muted ? "Rétablir la voix" : "Couper la voix") { speech.muted.toggle(); if speech.muted { speech.stop() } }
                     Button("Effacer la conversation", role: .destructive) { Task { await reset() } }
                 } label: { Label("Autorisations", systemImage: "pencil.and.outline") }
                 .onChange(of: writePolicy) { _, value in Task { try? await store.api.workspacePrefPut(setting: "luma.write.policy", value: value) } }
@@ -99,6 +131,7 @@ struct MacLumaView: View {
         }
         .background { store.theme.backgroundView() }
         .task { await load() }
+        .sheet(isPresented: $showConversations) { conversationSheet }
     }
 
     @ViewBuilder private func pendingCard(_ item: MacLumaPending) -> some View {
@@ -120,11 +153,57 @@ struct MacLumaView: View {
             if let row = prefs["luma.write.policy"] as? [String: Any], let value = row["value"] as? String, policyLabels[value] != nil { writePolicy = value }
             if let row = prefs["luma.initiative"] as? [String: Any], let value = row["value"] as? String, ["guided", "balanced", "autonomous"].contains(value) { initiative = value }
         }
-        if let history = try? await store.api.lumaHistory() {
-            lines = history.compactMap { row in
-                guard row["show"] as? Bool != false, let role = row["role"] as? String, let text = row["text"] as? String else { return nil }
-                return MacLumaLine(role: role, text: text)
+        do {
+            conversations = try await store.api.lumaConversations().prefix(10).map { $0 }
+            if let latest = conversations.first,
+               let date = ISO8601DateFormatter().date(from: latest["lastMessageAt"] as? String ?? ""),
+               Date().timeIntervalSince(date) >= 0, Date().timeIntervalSince(date) <= 5 * 60 * 60,
+               let id = latest["id"] as? String { await openConversation(id) }
+            else if conversations.isEmpty, let history = try? await store.api.lumaHistory() {
+                lines = history.compactMap { row in
+                    guard row["show"] as? Bool != false, let role = row["role"] as? String, let text = row["text"] as? String else { return nil }
+                    return MacLumaLine(role: role, text: text)
+                }
             }
+        } catch { error = error.localizedDescription }
+    }
+
+    private var conversationSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack { Text("Discussions Luma").font(.title2.weight(.bold)); Spacer(); Button("Fermer") { showConversations = false } }
+            Button { conversationId = nil; conversationName = "Luma"; lines.removeAll(); showConversations = false } label: { Label("Nouvelle discussion", systemImage: "plus.circle.fill") }
+            List {
+                ForEach(Array(conversations.prefix(10).enumerated()), id: \.offset) { _, item in
+                    Button { Task { await openConversation(item["id"] as? String ?? "") } } label: {
+                        VStack(alignment: .leading, spacing: 3) { Text(item["name"] as? String ?? "Luma").fontWeight(.semibold); Text(item["lastMessageAt"] as? String ?? "").font(.caption).foregroundStyle(.secondary) }
+                    }.buttonStyle(.plain)
+                }
+            }
+            if conversations.isEmpty { Text("Aucune discussion enregistrée.").foregroundStyle(.secondary) }
+        }.padding(24).frame(minWidth: 420, minHeight: 360)
+    }
+
+    private func refreshConversations() async { conversations = (try? await store.api.lumaConversations().prefix(10).map { $0 }) ?? [] }
+
+    private func openConversation(_ id: String) async {
+        guard !id.isEmpty, let result = try? await store.api.lumaConversation(id) else { return }
+        conversationId = result["conversation_id"] as? String ?? id
+        lines = (result["messages"] as? [[String: Any]] ?? []).compactMap { row in
+            guard row["show"] as? Bool != false, let role = row["role"] as? String, let text = row["text"] as? String else { return nil }
+            return MacLumaLine(role: role, text: text)
+        }
+        showConversations = false
+    }
+
+    private func showLastMessage() {
+        if let message = lines.last(where: { $0.role == "assistant" })?.text {
+            status = message; speech.speak(message); return
+        }
+        Task {
+            await refreshConversations()
+            guard let id = conversations.first?["id"] as? String else { error = "Aucun message de Luma n’est encore disponible."; return }
+            await openConversation(id)
+            if let message = lines.last(where: { $0.role == "assistant" })?.text { status = message; speech.speak(message) }
         }
     }
 
@@ -138,10 +217,13 @@ struct MacLumaView: View {
             else if pending == nil { status = "Prête quand tu veux" }
         }
         do {
-            let result = try await store.api.lumaTurn(text, writePolicy: writePolicy, initiative: initiative)
+            let result = try await store.api.lumaTurn(text, writePolicy: writePolicy, initiative: initiative, conversationId: conversationId, conversationName: conversationName)
+            conversationId = result["conversation_id"] as? String ?? conversationId
+            conversationName = result["conversation_name"] as? String ?? conversationName
             for event in J.array(result["events"]) { if let message = event["text"] as? String { status = message } }
             let reply = J.str(result, "text")
             if result["show"] as? Bool != false, !reply.isEmpty { lines.append(MacLumaLine(role: "assistant", text: reply)) }
+            if result["show"] as? Bool != false, !reply.isEmpty { speech.speak(reply) }
             if let raw = result["pending"] as? [String: Any], let id = raw["id"] as? String { pending = MacLumaPending(id: id, summary: raw["summary"] as? String ?? "Confirmer l’action", changes: raw["changes"] as? [String: Any] ?? [:], confirmationMode: raw["confirmation_mode"] as? String ?? "confirm_written"); status = pending?.confirmationMode == "direct" ? "Enregistrement…" : "Confirmation requise" }
         } catch { error = error.localizedDescription; status = "Luma est prête" }
     }
@@ -155,6 +237,6 @@ struct MacLumaView: View {
     }
 
     private func reset() async {
-        try? await store.api.lumaReset(); lines.removeAll(); pending = nil; error = nil
+        try? await store.api.lumaReset(conversationId: conversationId); conversationId = nil; conversationName = "Luma"; lines.removeAll(); pending = nil; error = nil
     }
 }

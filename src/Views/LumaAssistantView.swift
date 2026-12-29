@@ -30,6 +30,7 @@ struct LumaAssistantView: View {
     @State private var voiceMode = true
     @State private var isLoading = false
     @State private var showSettings = false
+    @State private var showConversations = false
     @State private var showReset = false
     @State private var pending: LumaPending?
     @State private var pendingDetailsExpanded = false
@@ -44,6 +45,9 @@ struct LumaAssistantView: View {
     @State private var initiative = "balanced"
     @State private var voiceConfirmationPrompted = false
     @State private var autoConfirmDirect = false
+    @State private var conversationId: String?
+    @State private var conversationName = "Luma"
+    @State private var conversations: [[String: Any]] = []
     @State private var lockedTranscript = ""
     @State private var sessionEpoch = 0
     @State private var activeRequestID: UUID?
@@ -60,6 +64,14 @@ struct LumaAssistantView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button { Task { await refreshConversations(); showConversations = true } } label: { Image(systemName: "clock.arrow.circlepath") }
+                    .accessibilityLabel("Discussions précédentes")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showLastMessage() } label: { Image(systemName: "text.bubble") }
+                    .accessibilityLabel("Afficher le dernier message")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { voiceMode = true } label: { Label("Assistant vocal", systemImage: "waveform") }
                     Button { switchToChat() } label: { Label("Passer en chat", systemImage: "text.bubble") }
@@ -73,6 +85,8 @@ struct LumaAssistantView: View {
                     }
                     Button { showSettings = true } label: { Label("Autorisations et initiative", systemImage: "pencil.and.outline") }
                     Button { showSettings = true } label: { Label("Réglages de Luma", systemImage: "slider.horizontal.3") }
+                    Button { Task { await refreshConversations(); showConversations = true } } label: { Label("Discussions précédentes", systemImage: "clock.arrow.circlepath") }
+                    Button { showLastMessage() } label: { Label("Afficher le dernier message", systemImage: "text.bubble") }
                     Button(role: .destructive) { showReset = true } label: { Label("Effacer la conversation", systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .accessibilityLabel("Réglages Luma")
@@ -82,6 +96,7 @@ struct LumaAssistantView: View {
             Button("Effacer la conversation", role: .destructive) { Task { await resetConversation() } }
         } message: { Text("Les messages enregistrés dans ton compte et leur mémoire sémantique seront supprimés.") }
         .sheet(isPresented: $showSettings) { paletteSettings }
+        .sheet(isPresented: $showConversations) { conversationSheet }
         .task {
             voice.onFinalTranscript = { text in
                 if let pending, pending.confirmationMode == "confirm_voice" {
@@ -547,15 +562,104 @@ struct LumaAssistantView: View {
         .presentationDetents([.medium, .large])
     }
 
+    private var conversationSheet: some View {
+        NavigationStack {
+            List {
+                Button {
+                    conversationId = nil; conversationName = "Luma"; messages.removeAll(); hideLiveReply(); showConversations = false
+                } label: {
+                    Label("Nouvelle discussion", systemImage: "plus.circle.fill")
+                }
+                ForEach(Array(conversations.enumerated()), id: \.offset) { _, item in
+                    let id = item["id"] as? String ?? ""
+                    Button {
+                        Task { await openConversation(id) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item["name"] as? String ?? "Luma").font(.body.weight(.semibold))
+                            HStack {
+                                Text(conversationDate(item["lastMessageAt"] as? String))
+                                if let count = item["messageCount"] as? NSNumber { Text("· \(count.intValue) messages") }
+                            }.font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                }
+                if conversations.isEmpty { Text("Aucune discussion Luma enregistrée.").foregroundStyle(.secondary) }
+            }
+            .navigationTitle("Discussions Luma")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Terminé") { showConversations = false } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func conversationDate(_ value: String?) -> String {
+        guard let value, let date = ISO8601DateFormatter().date(from: value) else { return "Date inconnue" }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private func refreshConversations() async {
+        do { conversations = try await store.api.lumaConversations().prefix(10).map { $0 } }
+        catch { error = error.localizedDescription }
+    }
+
+    private func openConversation(_ id: String) async {
+        guard !id.isEmpty else { return }
+        do {
+            let result = try await store.api.lumaConversation(id)
+            conversationId = result["conversation_id"] as? String ?? id
+            messages = (result["messages"] as? [[String: Any]] ?? []).compactMap { row in
+                guard row["show"] as? Bool != false, let role = row["role"] as? String, let text = row["text"] as? String else { return nil }
+                return LumaMessage(role: role, text: text)
+            }
+            if let reply = messages.last(where: { $0.role == "assistant" })?.text {
+                liveReply = reply; liveReplyVisible = true
+            }
+            showConversations = false
+        } catch { error = error.localizedDescription }
+    }
+
+    private func showLastMessage() {
+        if let reply = messages.last(where: { $0.role == "assistant" })?.text {
+            liveReply = reply; withAnimation(.easeOut(duration: 0.2)) { liveReplyVisible = true }
+            if voiceMode && !speechMuted { voice.speak(reply) }
+            return
+        }
+        Task {
+            await refreshConversations()
+            guard let id = conversations.first?["id"] as? String,
+                  let result = try? await store.api.lumaConversation(id),
+                  let reply = (result["messages"] as? [[String: Any]])?.last(where: { ($0["role"] as? String) == "assistant" })?["text"] as? String else {
+                error = "Aucun message de Luma n’est encore disponible."; return
+            }
+            liveReply = reply; withAnimation(.easeOut(duration: 0.2)) { liveReplyVisible = true }
+            if voiceMode && !speechMuted { voice.speak(reply) }
+        }
+    }
+
     private func loadHistory() async {
         defer { historyLoaded = true }
         do {
-            let rows = try await store.api.lumaHistory()
-            messages = rows.compactMap { row in
-                guard row["show"] as? Bool != false,
-                      let role = row["role"] as? String, let text = row["text"] as? String else { return nil }
-                return LumaMessage(id: row["id"] as? String ?? UUID().uuidString, role: role, text: text)
+            conversations = try await store.api.lumaConversations().prefix(10).map { $0 }
+            let latest = conversations.first
+            let recent = (latest?["lastMessageAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+            if let latest, let recent, Date().timeIntervalSince(recent) >= 0, Date().timeIntervalSince(recent) <= 5 * 60 * 60,
+               let id = latest["id"] as? String {
+                let result = try await store.api.lumaConversation(id)
+                conversationId = result["conversation_id"] as? String ?? id
+                messages = (result["messages"] as? [[String: Any]] ?? []).compactMap { row in
+                    guard row["show"] as? Bool != false, let role = row["role"] as? String, let text = row["text"] as? String else { return nil }
+                    return LumaMessage(id: UUID().uuidString, role: role, text: text)
+                }
+            } else if latest == nil {
+                let rows = try await store.api.lumaHistory()
+                messages = rows.compactMap { row in
+                    guard row["show"] as? Bool != false, let role = row["role"] as? String, let text = row["text"] as? String else { return nil }
+                    return LumaMessage(id: row["id"] as? String ?? UUID().uuidString, role: role, text: text)
+                }
             }
+            if let reply = messages.last(where: { $0.role == "assistant" })?.text { liveReply = reply; liveReplyVisible = true }
         } catch { self.error = error.localizedDescription }
     }
 
@@ -715,8 +819,10 @@ struct LumaAssistantView: View {
             }
         }
         do {
-            let result = try await store.api.lumaTurn(text, writePolicy: writePolicy, initiative: initiative)
+            let result = try await store.api.lumaTurn(text, writePolicy: writePolicy, initiative: initiative, conversationId: conversationId, conversationName: conversationName)
             guard requestEpoch == sessionEpoch, !stoppedByUser else { return }
+            conversationId = result["conversation_id"] as? String ?? conversationId
+            conversationName = result["conversation_name"] as? String ?? conversationName
             let events = result["events"] as? [[String: Any]] ?? []
             for event in events {
                 let phaseName = event["phase"] as? String ?? "analyse"
@@ -784,7 +890,7 @@ struct LumaAssistantView: View {
 
     private func resetConversation() async {
         voice.stopAll(); activity.stop(); pending = nil; hideLiveReply()
-        do { try await store.api.lumaReset(); messages.removeAll(); error = nil }
+        do { try await store.api.lumaReset(conversationId: conversationId); conversationId = nil; conversationName = "Luma"; messages.removeAll(); conversations.removeAll(); error = nil }
         catch { self.error = error.localizedDescription }
     }
 
