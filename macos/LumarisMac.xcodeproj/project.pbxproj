@@ -15,7 +15,7 @@
 			isa = PBXContainerItemProxy;
 			containerPortal = CC00000000000000000012 /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = CC00000000000000000021;
+			remoteGlobalIDString = CC00000000000000000022;
 			remoteInfo = LumarisMacWidgets;
 		};
 /* End PBXContainerItemProxy section */
@@ -44,6 +44,7 @@
 		CC00000000000000000019 /* macwidgets */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = macwidgets; sourceTree = "<group>"; };
 		CC00000000000000000020 /* SharedCore */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = "../SharedCore"; sourceTree = "<group>"; };
 		CC00000000000000000021 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (CC00000000000000000040 /* PBXFileSystemSynchronizedBuildFileExceptionSet */,); explicitFileTypes = {}; explicitFolders = (); path = "../Shared"; sourceTree = "<group>"; };
+		CC00000000000000000050 /* FileShared */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = "../FileShared"; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -81,6 +82,7 @@
 				CC00000000000000000019 /* macwidgets */,
 				CC00000000000000000020 /* SharedCore */,
 				CC00000000000000000021 /* Shared */,
+				CC00000000000000000050 /* FileShared */,
 				CC00000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -115,6 +117,7 @@
 				CC00000000000000000004 /* watch */,
 				CC00000000000000000020 /* SharedCore */,
 				CC00000000000000000021 /* Shared */,
+				CC00000000000000000050 /* FileShared */,
 			);
 			name = LumarisMac;
 			packageProductDependencies = (

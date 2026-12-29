@@ -594,14 +594,29 @@ struct LumaAssistantView: View {
         .presentationDetents([.medium, .large])
     }
 
+    /// Le serveur peut renvoyer des dates ISO avec ou sans millisecondes, ou
+    /// le format SQLite `yyyy-MM-dd HH:mm:ss` (UTC).
+    private static func parseServerDate(_ value: String) -> Date? {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = iso.date(from: value) { return date }
+        iso.formatOptions = [.withInternetDateTime]
+        if let date = iso.date(from: value) { return date }
+        let sqlite = DateFormatter()
+        sqlite.locale = Locale(identifier: "en_US_POSIX")
+        sqlite.timeZone = TimeZone(secondsFromGMT: 0)
+        sqlite.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return sqlite.date(from: value)
+    }
+
     private func conversationDate(_ value: String?) -> String {
-        guard let value, let date = ISO8601DateFormatter().date(from: value) else { return "Date inconnue" }
+        guard let value, let date = Self.parseServerDate(value) else { return "Date inconnue" }
         return date.formatted(date: .abbreviated, time: .shortened)
     }
 
     private func refreshConversations() async {
         do { conversations = try await store.api.lumaConversations().prefix(10).map { $0 } }
-        catch { error = error.localizedDescription }
+        catch { self.error = error.localizedDescription }
     }
 
     private func openConversation(_ id: String) async {
@@ -617,7 +632,7 @@ struct LumaAssistantView: View {
                 liveReply = reply; liveReplyVisible = true
             }
             showConversations = false
-        } catch { error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
     }
 
     private func showLastMessage() {
@@ -643,7 +658,7 @@ struct LumaAssistantView: View {
         do {
             conversations = try await store.api.lumaConversations().prefix(10).map { $0 }
             let latest = conversations.first
-            let recent = (latest?["lastMessageAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+            let recent = (latest?["lastMessageAt"] as? String).flatMap { Self.parseServerDate($0) }
             if let latest, let recent, Date().timeIntervalSince(recent) >= 0, Date().timeIntervalSince(recent) <= 5 * 60 * 60,
                let id = latest["id"] as? String {
                 let result = try await store.api.lumaConversation(id)

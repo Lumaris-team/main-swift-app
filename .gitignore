@@ -1,0 +1,27 @@
+# État local de Xcode (UserInterfaceState.xcuserstate, points d'arrêt…)
+xcuserdata/
+*.xcuserstate
+*.xcuserdatad/
+*.xcscmblueprint
+*.xccheckout
+
+# Produits de compilation
+build/
+DerivedData/
+.build/
+*.ipa
+*.dSYM
+*.dSYM.zip
+*.xcarchive
+*.xcresult
+
+# Clés et profils Apple : ne jamais publier
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile
+
+# macOS / éditeurs
+.DS_Store
+.vscode/
+.idea/

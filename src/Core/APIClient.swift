@@ -145,7 +145,13 @@ final class APIClient {
     /// POST /api/ed/import — only sanitized grades, homework and timetable data.
     @discardableResult
     func edImport(_ payloads: [String: Any]) async throws -> [String: Any] {
-        J.dict(try await call("api/ed/import", body: ["payloads": payloads])) ?? [:]
+        var body: [String: Any] = ["payloads": payloads]
+        // Le serveur n’envoie pas d’alerte à l’appareil qui fait l’import :
+        // celui-ci affiche lui-même les nouveautés reçues en réponse.
+        if let token = PushManager.shared.currentToken { body["origin_token"] = token }
+        let result = J.dict(try await call("api/ed/import", body: body)) ?? [:]
+        await PushManager.shared.deliverImportEvents(J.array(J.dict(result["sync"])?["events"]), api: self)
+        return result
     }
 
     /// POST /api/learning/<action> — chapters, flashcards, learn sessions.

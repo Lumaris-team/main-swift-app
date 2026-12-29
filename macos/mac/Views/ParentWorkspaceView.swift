@@ -26,6 +26,7 @@ private struct MacParentContent: View {
     @State private var loading = false
     @State private var error: String?
     @State private var weekOffset = 0
+    @State private var showSettings = false
 
     var body: some View {
         NavigationStack {
@@ -35,8 +36,8 @@ private struct MacParentContent: View {
                     tabButton("Planning", 1, "calendar")
                     tabButton("Notes", 2, "chart.bar.fill")
                     Spacer()
-                    Button { Task { await load(force: true) } } label: { Label("Actualiser", systemImage: "arrow.clockwise") }.disabled(loading)
-                    Button(role: .destructive) { auth.signOut() } label: { Label("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right") }
+                    Button { showSettings = true } label: { Label("Réglages", systemImage: "gearshape") }
+                        .popover(isPresented: $showSettings, arrowEdge: .bottom) { settingsPanel }
                 }
                 .padding(.horizontal, 22).padding(.vertical, 12)
                 Divider().opacity(0.35)
@@ -44,8 +45,25 @@ private struct MacParentContent: View {
             }
             .navigationTitle("Espace parents")
         }
-        .task { if timetable == nil { await load() } }
+        .task {
+            PushManager.shared.bind(api: store.api)
+            if timetable == nil { await load() }
+        }
         .tint(store.theme.accent)
+    }
+
+    private var settingsPanel: some View {
+        Form {
+            Section("Données") {
+                Button { Task { await load(force: true) } } label: { Label(loading ? "Actualisation…" : "Actualiser", systemImage: "arrow.clockwise") }.disabled(loading)
+            }
+            ParentNotificationSection(api: store.api)
+            Section {
+                Button(role: .destructive) { showSettings = false; auth.signOut() } label: { Label("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right") }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 360, height: 340)
     }
 
     private func tabButton(_ title: String, _ value: Int, _ icon: String) -> some View { Button { tab = value } label: { Label(title, systemImage: icon).padding(.horizontal, 10).padding(.vertical, 6).background(tab == value ? store.theme.accent.opacity(0.18) : .clear, in: Capsule()) }.buttonStyle(.plain).foregroundStyle(tab == value ? store.theme.accent : .primary) }

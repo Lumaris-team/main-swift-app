@@ -252,6 +252,16 @@ final class AuthManager: ObservableObject {
         // capturée avant l'effacement car workerBase dépend de username.
         let base = workerBase
         let sid = sessionId
+        // Cet appareil ne doit plus recevoir les alertes du compte quitté.
+        if let base, let bearer = jwt,
+           let pushToken = UserDefaults.standard.string(forKey: "lumaris.pushDeviceToken") {
+            var req = URLRequest(url: base.appendingPathComponent("api/devices"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["action": "unregister", "token": pushToken])
+            Task { _ = try? await URLSession.shared.data(for: req) }
+        }
         username = nil
         jwt = nil
         oneTimeToken = nil

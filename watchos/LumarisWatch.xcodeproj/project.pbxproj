@@ -15,7 +15,7 @@
 			isa = PBXContainerItemProxy;
 			containerPortal = BB00000000000000000012 /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = BB00000000000000000021;
+			remoteGlobalIDString = BB00000000000000000022;
 			remoteInfo = LumarisWatchWidgets;
 		};
 /* End PBXContainerItemProxy section */
@@ -44,6 +44,7 @@
 		BB00000000000000000019 /* watchwidgets */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = watchwidgets; sourceTree = "<group>"; };
 		BB00000000000000000020 /* SharedCore */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = "../SharedCore"; sourceTree = "<group>"; };
 		BB00000000000000000021 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (BB00000000000000000040 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, BB00000000000000000041 /* PBXFileSystemSynchronizedBuildFileExceptionSet */,); explicitFileTypes = {}; explicitFolders = (); path = "../Shared"; sourceTree = "<group>"; };
+		BB00000000000000000050 /* FileShared */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = "../FileShared"; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -90,6 +91,7 @@
 				BB00000000000000000019 /* watchwidgets */,
 				BB00000000000000000020 /* SharedCore */,
 				BB00000000000000000021 /* Shared */,
+				BB00000000000000000050 /* FileShared */,
 				BB00000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -124,6 +126,7 @@
 				BB00000000000000000004 /* watch */,
 				BB00000000000000000020 /* SharedCore */,
 				BB00000000000000000021 /* Shared */,
+				BB00000000000000000050 /* FileShared */,
 			);
 			name = LumarisWatch;
 			packageProductDependencies = (

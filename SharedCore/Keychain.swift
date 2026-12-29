@@ -15,6 +15,8 @@ enum Keychain {
         SecItemDelete(query as CFDictionary)
         var item = query
         item[kSecValueData as String] = data
+        // Jamais copiée vers un autre appareil par une sauvegarde.
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(item as CFDictionary, nil)
     }
 

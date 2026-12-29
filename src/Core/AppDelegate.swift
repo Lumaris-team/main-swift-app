@@ -27,6 +27,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         PushManager.shared.didFailToRegister(error: error)
     }
 
+    /// Push silencieux : l'app vérifie ses réglages locaux avant d'afficher.
+    func application(_ application: UIApplication,
+                     didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        Task {
+            let shown = await PushManager.shared.handleRemote(userInfo)
+            completionHandler(shown ? .newData : .noData)
+        }
+    }
+
     /// Actions rapides de l'icône d'accueil — le type encode la
     /// WidgetDestination (« …shortcut.tasks » → .tasks), routée comme
     /// un deep-link widget une fois SwiftUI prêt.

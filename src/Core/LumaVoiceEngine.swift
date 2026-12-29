@@ -44,7 +44,9 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
         do {
             try await activateAudioSession()
             let input = audioEngine.inputNode
-            try? input.setVoiceProcessingEnabled(true)
+            // Pas de traitement vocal système : il atténue le son des autres
+            // apps et passe iOS sur le volume d’appel. Le micro est coupé
+            // pendant que Luma parle, l’annulation d’écho est donc inutile.
             let format = input.outputFormat(forBus: 0)
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
@@ -142,8 +144,9 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
     func speak(_ text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { onSpeechFinished?(); return }
-        ensureSpeechAudioSession()
+        // Le micro doit être libéré avant de passer la session en lecture.
         stopListening(cancel: true)
+        ensureSpeechAudioSession()
         let utterance = AVSpeechUtterance(string: clean)
         utterance.voice = AVSpeechSynthesisVoice.speechVoices()
             .filter { $0.language.lowercased().hasPrefix("fr") }
@@ -167,12 +170,13 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
     /// garanti par la sérialisation FIFO de la queue.
     private let audioSessionQueue = DispatchQueue(label: "lumaris.luma-audio-session")
 
-    /// Activates the speaker route only. No system or app volume is read or
-    /// written: iOS keeps the level selected by the user in Control Center.
+    /// Session de lecture simple : la voix sort au volume multimédia choisi
+    /// par l’utilisateur, même en mode silencieux. Aucun volume n’est lu ni
+    /// modifié et le son des autres apps n’est ni coupé ni atténué.
     private func ensureSpeechAudioSession() {
         let session = AVAudioSession.sharedInstance()
         audioSessionQueue.sync {
-            try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try? session.setActive(true, options: [])
         }
     }
@@ -182,7 +186,7 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             audioSessionQueue.async {
                 do {
-                    try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+                    try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers])
                     try session.setActive(true, options: .notifyOthersOnDeactivation)
                     cont.resume()
                 } catch {

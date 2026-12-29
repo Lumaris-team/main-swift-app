@@ -84,7 +84,7 @@ struct MacLumaView: View {
                     Divider()
                     Button("Discussions précédentes") { Task { await refreshConversations(); showConversations = true } }
                     Button("Afficher le dernier message") { showLastMessage() }
-                    Button(speech.muted ? "Rétablir la voix" : "Couper la voix") { speech.muted.toggle(); if speech.muted { speech.stop() } }
+                    Button(speech.muted ? "Rétablir la voix" : "Couper la voix") { toggleMute() }
                     Button("Effacer la conversation", role: .destructive) { Task { await reset() } }
                 } label: { Label("Autorisations", systemImage: "pencil.and.outline") }
                 .onChange(of: writePolicy) { _, value in Task { try? await store.api.workspacePrefPut(setting: "luma.write.policy", value: value) } }
@@ -148,15 +148,37 @@ struct MacLumaView: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
+    private func toggleMute() {
+        speech.muted.toggle()
+        if speech.muted { speech.stop() }
+        let value = speech.muted
+        Task { try? await store.api.workspacePrefPut(setting: "luma.voice.muted", value: value) }
+    }
+
+    /// Dates ISO avec ou sans millisecondes, ou format SQLite en UTC.
+    private static func parseServerDate(_ value: String) -> Date? {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = iso.date(from: value) { return date }
+        iso.formatOptions = [.withInternetDateTime]
+        if let date = iso.date(from: value) { return date }
+        let sqlite = DateFormatter()
+        sqlite.locale = Locale(identifier: "en_US_POSIX")
+        sqlite.timeZone = TimeZone(secondsFromGMT: 0)
+        sqlite.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return sqlite.date(from: value)
+    }
+
     private func load() async {
         if let prefs = try? await store.api.workspacePrefs() {
+            if let row = prefs["luma.voice.muted"] as? [String: Any], let value = row["value"] as? Bool { speech.muted = value }
             if let row = prefs["luma.write.policy"] as? [String: Any], let value = row["value"] as? String, policyLabels[value] != nil { writePolicy = value }
             if let row = prefs["luma.initiative"] as? [String: Any], let value = row["value"] as? String, ["guided", "balanced", "autonomous"].contains(value) { initiative = value }
         }
         do {
             conversations = try await store.api.lumaConversations().prefix(10).map { $0 }
             if let latest = conversations.first,
-               let date = ISO8601DateFormatter().date(from: latest["lastMessageAt"] as? String ?? ""),
+               let date = Self.parseServerDate(latest["lastMessageAt"] as? String ?? ""),
                Date().timeIntervalSince(date) >= 0, Date().timeIntervalSince(date) <= 5 * 60 * 60,
                let id = latest["id"] as? String { await openConversation(id) }
             else if conversations.isEmpty, let history = try? await store.api.lumaHistory() {
@@ -165,7 +187,7 @@ struct MacLumaView: View {
                     return MacLumaLine(role: role, text: text)
                 }
             }
-        } catch { error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
     }
 
     private var conversationSheet: some View {
@@ -225,14 +247,14 @@ struct MacLumaView: View {
             if result["show"] as? Bool != false, !reply.isEmpty { lines.append(MacLumaLine(role: "assistant", text: reply)) }
             if result["show"] as? Bool != false, !reply.isEmpty { speech.speak(reply) }
             if let raw = result["pending"] as? [String: Any], let id = raw["id"] as? String { pending = MacLumaPending(id: id, summary: raw["summary"] as? String ?? "Confirmer l’action", changes: raw["changes"] as? [String: Any] ?? [:], confirmationMode: raw["confirmation_mode"] as? String ?? "confirm_written"); status = pending?.confirmationMode == "direct" ? "Enregistrement…" : "Confirmation requise" }
-        } catch { error = error.localizedDescription; status = "Luma est prête" }
+        } catch { self.error = error.localizedDescription; status = "Luma est prête" }
     }
 
     private func confirm(_ item: MacLumaPending, yes: Bool) async {
         guard !busy else { return }
         busy = true
         do { _ = try await store.api.lumaConfirm(item.id, confirm: yes); pending = nil; lines.append(MacLumaLine(role: "assistant", text: yes ? "C’est fait." : "D’accord, je n’ai rien changé.")) }
-        catch { error = error.localizedDescription }
+        catch { self.error = error.localizedDescription }
         busy = false; status = "Prête quand tu veux"
     }
 

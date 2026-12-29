@@ -12,6 +12,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PushManager.shared.didRegister(deviceToken: deviceToken)
     }
 
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        Task { await PushManager.shared.handleRemote(userInfo) }
+    }
+
     func application(_ application: NSApplication,
                      didFailToRegisterForRemoteNotificationsWithError error: Error) {
         PushManager.shared.didFailToRegister(error: error)

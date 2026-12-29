@@ -580,13 +580,15 @@ struct SettingsView: View {
             .id("tasks")
             .settingsPart("tasks")
 
-            Section("Champs des tâches") {
+            Section {
                 ForEach(WorkspaceStore.taskFieldOptions, id: \.0) { key, label in
                     Toggle(label, isOn: Binding(
                         get: { store.taskFieldIsVisible(key) },
                         set: { visible in Task { await store.setTaskFieldVisibility(key, visible: visible) } }
                     ))
                 }
+            } header: {
+                Text("Champs des tâches")
             } footer: {
                 Text("Un champ masqué n’est plus affiché ni modifiable. Ses données restent enregistrées et reviennent si vous le réactivez.")
             }
@@ -1094,12 +1096,14 @@ struct SettingsView: View {
                 Section("Appareil et synchronisation") {
                     NavigationLink {
                         settingsPage("Appareil et synchronisation", parts: [
+                            SettingsSubpart(id: "notifications", title: "Notifications"),
                             SettingsSubpart(id: "locked-screen", title: "Écran verrouillé"),
                             SettingsSubpart(id: "screen-time", title: "Temps d’écran"),
                             SettingsSubpart(id: "calendar", title: "Calendrier"),
                             SettingsSubpart(id: "ed", title: "ÉcoleDirecte"),
                             SettingsSubpart(id: "ed-breaks", title: "Tâches pendant les congés"),
                         ]) {
+                            NotificationSettingsSection(store: store).id("notifications").settingsPart("notifications")
                             lockedScreenSection.id("locked-screen").settingsPart("locked-screen")
                             screenTimeSection.id("screen-time").settingsPart("screen-time")
                             calendarSection.id("calendar").settingsPart("calendar")
@@ -1110,7 +1114,7 @@ struct SettingsView: View {
                     } label: {
                         SettingsIndexLabel(
                             title: "Services et automatisations",
-                            detail: "Calendrier et ÉcoleDirecte",
+                            detail: "Notifications, temps d’écran, calendrier et ÉcoleDirecte",
                             systemImage: "arrow.triangle.2.circlepath",
                             tint: store.theme.accent
                         )

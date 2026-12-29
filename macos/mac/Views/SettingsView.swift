@@ -308,7 +308,7 @@ struct SettingsView: View {
     private var currentSubparts: [(String, String)] {
         switch selectedCategory {
         case .appearance: [("presets", "Styles Lumaris"), ("background", "Arrière-plan"), ("typography", "Typographie"), ("widgets", "Widgets")]
-        case .interface: [("interface", "Interface et accessibilité")]
+        case .interface: [("interface", "Interface et accessibilité"), ("notifications", "Notifications")]
         case .school: [("notes", "Notes"), ("homework", "Devoirs")]
         }
     }
@@ -319,7 +319,7 @@ struct SettingsView: View {
                 Section("Apparence") {
                     Label("Apparence", systemImage: "paintbrush.pointed")
                         .tag(MacSettingsCategory.appearance)
-                    Label("Interface", systemImage: "slider.horizontal.3")
+                    Label("Interface et notifications", systemImage: "slider.horizontal.3")
                         .tag(MacSettingsCategory.interface)
                 }
                 Section("École") {
@@ -361,6 +361,7 @@ struct SettingsView: View {
                         }
                     case .interface:
                         displaySection
+                        NotificationSettingsSection(store: store).id("notifications")
                     case .school:
                         notesSection
                         homeworkSection

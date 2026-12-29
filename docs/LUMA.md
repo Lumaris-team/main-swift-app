@@ -4,7 +4,8 @@ Luma est une seule conversation vocale dans l’onglet **Autres**. Elle partage 
 
 ## Voix
 
-- Speech reconnaît le français; AVAudioEngine active `voiceChat` et le traitement vocal du micro pour atténuer l’écho et le bruit ambiant.
+- Speech reconnaît le français. Luma n’utilise ni le mode appel (`voiceChat`) ni le traitement vocal du micro, car ils modifient le niveau sonore de l’appareil. L’écho est évité en libérant le micro avant chaque lecture.
+- La lecture utilise la catégorie `playback` avec `mixWithOthers` : la voix reste audible en mode silencieux, sans toucher au volume ni au son des autres apps.
 - AVSpeechSynthesizer choisit une voix française féminine enrichie quand iOS en propose une, puis retombe sur une voix `fr-FR` installée.
 - Les permissions micro et reconnaissance vocale sont demandées au premier usage et décrites dans les propriétés de confidentialité iOS.
 - **Écoute seule** garde le micro ouvert, accumule les phrases après les silences et ne lance pas de tour IA avant le déverrouillage. Au déverrouillage, Luma traite ce qui a été entendu.

@@ -45,8 +45,13 @@ final class ScreenTimeManager: ObservableObject {
     /// lui (équipe personnelle gratuite) on ne touche jamais à
     /// AuthorizationCenter : la feature reste simplement inactive.
     static let familyControlsAvailable: Bool = {
-        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let raw = try? Data(contentsOf: url),
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        // Les versions App Store et TestFlight n’embarquent pas de profil :
+        // Apple a déjà validé l’entitlement avant de distribuer l’app.
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") else { return true }
+        guard let raw = try? Data(contentsOf: url),
               let text = String(data: raw, encoding: .isoLatin1),
               let s = text.range(of: "<?xml"),
               let e = text.range(of: "</plist>", options: .backwards), e.lowerBound > s.lowerBound,
@@ -55,6 +60,7 @@ final class ScreenTimeManager: ObservableObject {
               let entitlements = plist["Entitlements"] as? [String: Any]
         else { return false }
         return (entitlements["com.apple.developer.family-controls"] as? Bool) == true
+        #endif
     }()
 
     private let shieldStore = ManagedSettingsStore()

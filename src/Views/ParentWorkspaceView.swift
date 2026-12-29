@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Read-only parent workspace. It intentionally has only three destinations
-/// and the two session actions (refresh/sign out): no account or settings are
-/// exposed to a parent JWT.
+/// Read-only parent workspace: three destinations and a settings sheet with
+/// refresh, sign out and two notification choices kept on this device. No
+/// account setting is exposed to a parent JWT.
 struct ParentWorkspaceView: View {
     @ObservedObject var auth: AuthManager
     @State private var store: WorkspaceStore?
@@ -32,6 +32,7 @@ private struct ParentWorkspaceContent: View {
     @State private var loading = false
     @State private var error: String?
     @State private var weekOffset = 0
+    @State private var showSettings = false
 
     private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 
@@ -60,15 +61,46 @@ private struct ParentWorkspaceContent: View {
             }
             .navigationTitle("Espace parents")
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { Task { await load(force: true) } } label: { Image(systemName: loading ? "arrow.triangle.2.circlepath" : "arrow.clockwise") }
-                        .disabled(loading)
-                    Button(role: .destructive) { auth.signOut() } label: { Image(systemName: "rectangle.portrait.and.arrow.right") }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("Réglages")
                 }
             }
         }
-        .task { if timetable == nil { await load() } }
+        .sheet(isPresented: $showSettings) { settingsSheet }
+        .task {
+            PushManager.shared.bind(api: store.api)
+            if timetable == nil { await load() }
+        }
         .tint(store.theme.accent)
+    }
+
+    private var settingsSheet: some View {
+        NavigationStack {
+            Form {
+                Section("Données") {
+                    Button { Task { await load(force: true) } } label: {
+                        Label(loading ? "Actualisation…" : "Actualiser", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(loading)
+                }
+                ParentNotificationSection(api: store.api)
+                Section {
+                    Button(role: .destructive) {
+                        showSettings = false
+                        auth.signOut()
+                    } label: {
+                        Label("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                }
+            }
+            .navigationTitle("Réglages")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Terminé") { showSettings = false } }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 
     private var courseRows: [[String: Any]] { J.array(timetable?["coursesNext3Months"]) }
