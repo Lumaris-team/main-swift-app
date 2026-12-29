@@ -85,6 +85,7 @@ private enum MacSection: String, CaseIterable, Identifiable {
     case grades = "Notes"
     case homework = "Devoirs"
     case timetable = "Planning"
+    case luma = "Luma"
     case ai = "Assistant IA"
     case focus = "Pomodoro"
     case files = "Fichiers"
@@ -102,6 +103,7 @@ private enum MacSection: String, CaseIterable, Identifiable {
         case .grades: return "chart.bar.fill"
         case .homework: return "book.closed.fill"
         case .timetable: return "calendar"
+        case .luma: return "waveform.circle.fill"
         case .ai: return "sparkles"
         case .focus: return "timer"
         case .files: return "folder"
@@ -152,7 +154,7 @@ struct MacWorkspaceView: View {
                     case .planning, .tomorrow, .week: section = .timetable
                     case .shortcuts: section = .home
                     case .assistant: section = .ai
-                    case .luma: section = .ai
+                    case .luma: section = .luma
                     case .exams: section = .subjects
                     case .pomodoro: section = .focus
                     }
@@ -197,6 +199,7 @@ struct MacWorkspaceView: View {
         case .grades: SchoolDataView(store: store, section: .grades)
         case .homework: SchoolDataView(store: store, section: .homework)
         case .timetable: TimetableView(store: store)
+        case .luma: MacLumaView(store: store)
         case .ai: AIView(store: store)
         case .focus: MacPomodoroView(store: store)
         case .files: FilesView(store: store)

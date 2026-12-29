@@ -12,6 +12,7 @@ private struct LumaPending: Identifiable {
     let summary: String
     let changes: [String: Any]
     let before: [String: Any]
+    let confirmationMode: String
 }
 
 struct LumaAssistantView: View {
@@ -39,6 +40,10 @@ struct LumaAssistantView: View {
     @State private var error: String?
     @State private var stoppedByUser = false
     @State private var listenOnlyMode = false
+    @State private var writePolicy = "confirm_written"
+    @State private var initiative = "balanced"
+    @State private var voiceConfirmationPrompted = false
+    @State private var autoConfirmDirect = false
     @State private var lockedTranscript = ""
     @State private var sessionEpoch = 0
     @State private var activeRequestID: UUID?
@@ -66,6 +71,7 @@ struct LumaAssistantView: View {
                         Label(speechMuted ? "Rétablir la voix" : "Couper la voix",
                               systemImage: speechMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     }
+                    Button { showSettings = true } label: { Label("Autorisations et initiative", systemImage: "pencil.and.outline") }
                     Button { showSettings = true } label: { Label("Réglages de Luma", systemImage: "slider.horizontal.3") }
                     Button(role: .destructive) { showReset = true } label: { Label("Effacer la conversation", systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -78,6 +84,17 @@ struct LumaAssistantView: View {
         .sheet(isPresented: $showSettings) { paletteSettings }
         .task {
             voice.onFinalTranscript = { text in
+                if let pending, pending.confirmationMode == "confirm_voice" {
+                    let answer = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if answer.hasPrefix("oui") || answer.hasPrefix("ok") || answer.hasPrefix("confirme") || answer.hasPrefix("enregistre") {
+                        Task { await confirm(pending, yes: true) }
+                    } else if answer.hasPrefix("non") || answer.hasPrefix("annule") || answer.hasPrefix("stop") {
+                        Task { await confirm(pending, yes: false) }
+                    } else {
+                        error = "Dis oui pour enregistrer, ou non pour annuler."
+                    }
+                    return
+                }
                 if listenOnlyMode {
                     lockedTranscript = [lockedTranscript, text].filter { !$0.isEmpty }.joined(separator: " ")
                     statusText = lockedTranscript
@@ -106,6 +123,22 @@ struct LumaAssistantView: View {
             }
             voice.onSpeechFinished = {
                 guard voiceMode, !stoppedByUser, !isLoading, !speechMuted else { phase = nil; return }
+                if let pending, pending.confirmationMode == "direct" {
+                    autoConfirmDirect = false
+                    Task { await confirm(pending, yes: true) }
+                    return
+                }
+                if pending?.confirmationMode == "confirm_voice" {
+                    if !voiceConfirmationPrompted {
+                        voiceConfirmationPrompted = true
+                        phase = .thinking
+                        voice.speak("Dis oui pour enregistrer, ou non pour annuler.")
+                    } else {
+                        phase = .listening
+                        Task { await startListeningForCurrentMode() }
+                    }
+                    return
+                }
                 Task { await startListeningForCurrentMode() }
             }
             async let historyTask = loadHistory()
@@ -238,6 +271,15 @@ struct LumaAssistantView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(speechMuted ? "Rétablir la voix de Luma" : "Couper la voix de Luma")
+                    Button { showSettings = true } label: {
+                        Label("Écriture", systemImage: "pencil.and.outline")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12).frame(height: 34)
+                            .foregroundStyle(palette.colors[0])
+                            .background(AppTheme.uiPanel, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Choisir les autorisations d’écriture de Luma")
                 }
                 if listenOnlyMode && !listenOnlyTranscript.isEmpty {
                     Text(listenOnlyTranscript)
@@ -474,6 +516,25 @@ struct LumaAssistantView: View {
                     }
                 }
                 Section {
+                    Picker("Écritures de Luma", selection: $writePolicy) {
+                        Text("Lecture seule").tag("read_only")
+                        Text("Confirmation dans l’interface").tag("confirm_written")
+                        Text("Confirmation orale").tag("confirm_voice")
+                        Text("Enregistrement direct contrôlé").tag("direct")
+                    }
+                    .onChange(of: writePolicy) { _, value in
+                        Task { try? await store.api.workspacePrefPut(setting: "luma.write.policy", value: value) }
+                    }
+                    Picker("Niveau d’initiative", selection: $initiative) {
+                        Text("Guidée").tag("guided")
+                        Text("Équilibrée").tag("balanced")
+                        Text("Étendue").tag("autonomous")
+                    }
+                    .onChange(of: initiative) { _, value in
+                        Task { try? await store.api.workspacePrefPut(setting: "luma.initiative", value: value) }
+                    }
+                    Text("Luma peut expliquer les colonnes des tâches, évaluations et événements avant de les remplir. Les suppressions, secrets et données d’authentification restent bloqués.")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Text("Le même choix est utilisé sur le site, dans l’app et dans l’Îlot dynamique.")
                         .font(.footnote).foregroundStyle(.secondary)
                     Link("Voix et données personnelles", destination: URL(string: "https://lumaris.fr.eu.org/security#donnees")!)
@@ -509,6 +570,10 @@ struct LumaAssistantView: View {
                let value = row["value"] as? Bool {
                 speechMuted = value
             }
+            if let row = prefs["luma.write.policy"] as? [String: Any], let value = row["value"] as? String,
+               ["read_only", "confirm_written", "confirm_voice", "direct"].contains(value) { writePolicy = value }
+            if let row = prefs["luma.initiative"] as? [String: Any], let value = row["value"] as? String,
+               ["guided", "balanced", "autonomous"].contains(value) { initiative = value }
         }
     }
 
@@ -634,13 +699,23 @@ struct LumaAssistantView: View {
                 activeRequestID = nil
                 activeRequest = nil
                 isLoading = false
-                if voiceMode && !listenOnlyMode && fromVoice && !stoppedByUser && (speechMuted || !voice.isSpeaking) {
-                    Task { await startListeningForCurrentMode() }
+                if voiceMode && !listenOnlyMode && fromVoice && !stoppedByUser {
+                    if pending?.confirmationMode == "direct" {
+                        if speechMuted { autoConfirmDirect = false; if let item = pending { Task { await confirm(item, yes: true) } } }
+                    } else if pending?.confirmationMode == "confirm_voice" {
+                        if speechMuted { voiceConfirmationPrompted = true; Task { await startListeningForCurrentMode() } }
+                    } else if speechMuted || !voice.isSpeaking {
+                        Task { await startListeningForCurrentMode() }
+                    }
+                }
+                if autoConfirmDirect && !fromVoice, let item = pending {
+                    autoConfirmDirect = false
+                    Task { await confirm(item, yes: true) }
                 }
             }
         }
         do {
-            let result = try await store.api.lumaTurn(text)
+            let result = try await store.api.lumaTurn(text, writePolicy: writePolicy, initiative: initiative)
             guard requestEpoch == sessionEpoch, !stoppedByUser else { return }
             let events = result["events"] as? [[String: Any]] ?? []
             for event in events {
@@ -666,8 +741,11 @@ struct LumaAssistantView: View {
             }
             if let raw = result["pending"] as? [String: Any], let id = raw["id"] as? String {
                 pending = LumaPending(id: id, summary: raw["summary"] as? String ?? "Confirmer la modification",
-                                      changes: raw["changes"] as? [String: Any] ?? [:], before: raw["before"] as? [String: Any] ?? [:])
+                                      changes: raw["changes"] as? [String: Any] ?? [:], before: raw["before"] as? [String: Any] ?? [:],
+                                      confirmationMode: raw["confirmation_mode"] as? String ?? "confirm_written")
                 pendingDetailsExpanded = false
+                voiceConfirmationPrompted = false
+                autoConfirmDirect = pending?.confirmationMode == "direct"
             }
             phase = .speaking
             if voiceMode {
@@ -700,7 +778,7 @@ struct LumaAssistantView: View {
                 if voiceMode { liveReply = line; withAnimation(.easeOut(duration: 0.2)) { liveReplyVisible = true } }
             } else { hideLiveReply() }
             if voiceMode && !listenOnlyMode && !speechMuted { voice.speak(line) }
-            pending = nil; pendingDetailsExpanded = false
+            pending = nil; pendingDetailsExpanded = false; voiceConfirmationPrompted = false; autoConfirmDirect = false
         } catch { self.error = error.localizedDescription }
     }
 

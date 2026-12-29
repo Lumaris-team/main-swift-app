@@ -9,6 +9,7 @@ L’application Mac utilise une barre latérale native pour ouvrir l’accueil, 
 - **Notes ÉcoleDirecte** : liste chronologique ou tableau, moyennes et fiche détaillée quand les informations sont fournies par le miroir du compte.
 - **Devoirs ÉcoleDirecte** : filtres par jour, regroupements par date, matière ou type et affichage du contenu complet.
 - **Planning** : emploi du temps et annulations synchronisés depuis le worker du compte.
+- **Luma** : conversation native dédiée, lecture des espaces D1, annonce des actions et politiques d’écriture (lecture seule, confirmation interface/orale, enregistrement direct contrôlé) avec niveau d’initiative synchronisé.
 - **Assistant IA** : conversations, catégories, choix de modèle, quota affiché et préférences de présentation.
 - **Fichiers et sites** : accès aux fichiers MEGA du compte et à ses sites favoris.
 

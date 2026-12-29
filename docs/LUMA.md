@@ -16,3 +16,7 @@ Luma est une seule conversation vocale dans l’onglet **Autres**. Elle partage 
 Quand une session vocale est active, l’activité en direct affiche uniquement la projection animée du ruban de Möbius. Elle n’embarque ni réponse, ni texte dicté, ni commande. Touchez l’activité pour la fermer; son deep link arrête l’écoute, la synthèse vocale et l’activité. Le verrouillage iOS déclenche la même fermeture. Le widget de lancement est limité aux familles d’écran d’accueil (`systemSmall` et `systemMedium`), sans famille de l’écran verrouillé.
 
 Les cinq palettes sont partagées via `luma.appearance` dans les préférences Workspace. L’app copie la valeur vers le groupe App pour le rendu de l’activité/widget; le site et l’app relisent la valeur partagée du compte.
+
+## Écritures et initiative
+
+Le bouton d’autorisations propose quatre modes synchronisés avec le site : lecture seule, confirmation dans l’interface, confirmation orale et enregistrement direct. Même en enregistrement direct, Luma annonce d’abord l’espace consulté, attend le contrôle indépendant du worker puis déclenche automatiquement la confirmation technique; les suppressions, secrets et données d’authentification restent bloqués. Le niveau d’initiative (guidée, équilibrée ou étendue) indique si Luma doit demander les labels, méthodes et dates ou proposer des valeurs raisonnables. Les schémas D1 peuvent être consultés avant une tâche, un événement ou une évaluation afin d’expliquer tous les champs utiles.

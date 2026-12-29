@@ -219,8 +219,8 @@ final class APIClient {
         _ = try await call("api/settings/workspace", method: "DELETE", body: ["setting": setting])
     }
 
-    func lumaTurn(_ text: String) async throws -> [String: Any] {
-        J.dict(try await call("api/luma/turn", body: ["text": text])) ?? [:]
+    func lumaTurn(_ text: String, writePolicy: String = "confirm_written", initiative: String = "balanced") async throws -> [String: Any] {
+        J.dict(try await call("api/luma/turn", body: ["text": text, "write_policy": writePolicy, "initiative": initiative])) ?? [:]
     }
 
     func lumaHistory() async throws -> [[String: Any]] {
