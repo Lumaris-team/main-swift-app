@@ -33,7 +33,7 @@ struct LumaAssistantView: View {
     @State private var autoStartConsumed = false
     @State private var statusText: String?
     @State private var historyLoaded = false
-    @State private var isBouncing = false
+    @State private var isGalaxyPressed = false
     @State private var error: String?
     @State private var stoppedByUser = false
     @State private var listenOnlyMode = false
@@ -174,17 +174,25 @@ struct LumaAssistantView: View {
         GeometryReader { geometry in
             VStack(spacing: 6) {
                 Spacer(minLength: 0)
-                Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.42)) { isBouncing = true }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { isBouncing = false }
-                } label: {
+                Button {} label: {
                     LumaGalaxy(palette: palette, phase: phase ?? .listening, voiceLevel: voice.inputLevel)
                         .frame(width: min(geometry.size.width - 12, geometry.size.height * 1.28),
                                height: min(geometry.size.height * 0.62, geometry.size.width * 0.94))
-                        .scaleEffect(isBouncing ? 1.045 : 1)
+                        .scaleEffect(isGalaxyPressed ? 0.976 : 1)
+                        .offset(y: isGalaxyPressed ? 2 : 0)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Galaxie de Luma")
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            guard !isGalaxyPressed else { return }
+                            withAnimation(.easeOut(duration: 0.14)) { isGalaxyPressed = true }
+                        }
+                        .onEnded { _ in
+                            withAnimation(.easeOut(duration: 0.40)) { isGalaxyPressed = false }
+                        }
+                )
 
                 Text(phaseLabel)
                     .font(.caption.weight(.semibold)).tracking(1.4).textCase(.uppercase)
@@ -250,16 +258,24 @@ struct LumaAssistantView: View {
 
     private var hero: some View {
         VStack(spacing: 10) {
-            Button {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.42)) { isBouncing = true }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { isBouncing = false }
-            } label: {
+            Button {} label: {
                 LumaGalaxy(palette: palette, phase: phase ?? .listening)
                     .frame(width: 174, height: 136)
-                    .scaleEffect(isBouncing ? 1.08 : 1)
+                    .scaleEffect(isGalaxyPressed ? 0.976 : 1)
+                    .offset(y: isGalaxyPressed ? 2 : 0)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Galaxie de Luma")
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        guard !isGalaxyPressed else { return }
+                        withAnimation(.easeOut(duration: 0.14)) { isGalaxyPressed = true }
+                    }
+                    .onEnded { _ in
+                        withAnimation(.easeOut(duration: 0.40)) { isGalaxyPressed = false }
+                    }
+            )
             Text(phaseLabel)
                 .font(.caption.weight(.semibold)).tracking(1.4).textCase(.uppercase)
                 .foregroundStyle(palette.colors[0])
@@ -289,7 +305,7 @@ struct LumaAssistantView: View {
         if listenOnlyMode { return voice.isVoiceActive ? "Écoute seule · je t’entends" : "Écoute seule · je garde le silence" }
         if voice.isListening { return voice.isVoiceActive ? "Je t’entends" : "Je t’écoute" }
         if isLoading { return "Je réfléchis" }
-        if voice.isSpeaking { return "Je te réponds" }
+        if phase == .speaking { return voice.isSpeaking ? "Je te réponds" : "Luma a répondu" }
         return "Prête quand tu veux"
     }
 
@@ -620,11 +636,11 @@ struct LumaAssistantView: View {
                                       changes: raw["changes"] as? [String: Any] ?? [:], before: raw["before"] as? [String: Any] ?? [:])
                 pendingDetailsExpanded = false
             }
+            phase = .speaking
             if voiceMode {
-                phase = .speaking
                 activity.update(phase: .speaking)
                 if !speechMuted { voice.speak(reply) }
-            } else { phase = nil }
+            }
         } catch {
             guard requestEpoch == sessionEpoch, !stoppedByUser else { return }
             self.error = error.localizedDescription

@@ -589,10 +589,12 @@ struct SettingsView: View {
                             SettingsSubpart(id: "storage", title: "Stockage"),
                             SettingsSubpart(id: "ai", title: "Intelligence artificielle"),
                             SettingsSubpart(id: "database", title: "Bases de données"),
+                            SettingsSubpart(id: "worker-requests", title: "Requêtes Workers"),
                         ]) {
                             storageSection.id("storage")
                             aiSection.id("ai")
                             databaseSection.id("database")
+                            workerUsageSection.id("worker-requests")
                         }
                     } label: {
                         SettingsIndexLabel(
@@ -935,6 +937,67 @@ struct SettingsView: View {
                     legend: "\(topTable) — \(formatBytes(d1Bytes))",
                     color: AppTheme.uiAccent
                 )
+                Text(J.str(d1, "limitLabel").isEmpty ? "Référence Workers Free : 5 Go cumulés par compte." : J.str(d1, "limitLabel"))
+                    .font(.footnote).foregroundStyle(.secondary)
+                let databases = J.array(d1["items"])
+                if !databases.isEmpty {
+                    ForEach(Array(databases.enumerated()), id: \.offset) { _, item in
+                        let label = J.str(item, "label").isEmpty ? J.str(item, "key") : J.str(item, "label")
+                        let available = item["available"] as? Bool ?? false
+                        LabeledContent(label, value: available ? formatBytes(doubleValue(item["bytes"])) : "non reliée")
+                            .font(.footnote)
+                    }
+                }
+            } else {
+                Text("Statistiques indisponibles.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var workerUsageSection: some View {
+        Section("Requêtes des Workers") {
+            if statsLoading && stats == nil {
+                HStack { ProgressView(); Text("Chargement…").foregroundStyle(.secondary) }
+            } else if let stats, let workers = J.dict(stats["workers"]) {
+                if workers["available"] as? Bool == true {
+                    let daily = J.array(workers["daily"]).suffix(30)
+                    let maxRequests = daily.map { J.int($0, "requests") }.max() ?? 0
+                    LabeledContent("Requêtes aujourd’hui", value: J.int(workers, "requestsToday").formatted())
+                    LabeledContent("Total sur 30 jours", value: J.int(workers, "requests30d").formatted())
+                    LabeledContent("Erreurs sur 30 jours", value: J.int(workers, "errors30d").formatted())
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Requêtes par jour").font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("30 derniers jours · UTC").font(.caption).foregroundStyle(.secondary)
+                        }
+                        HStack(alignment: .bottom, spacing: 2) {
+                            ForEach(Array(daily.enumerated()), id: \.offset) { _, point in
+                                let value = J.int(point, "requests")
+                                let barHeight = maxRequests > 0 ? max(3, CGFloat(value) / CGFloat(maxRequests) * 92) : 3
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(AppTheme.uiAccent.gradient)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: barHeight)
+                                    .accessibilityLabel("\(J.str(point, "date")) : \(value.formatted()) requêtes")
+                            }
+                        }
+                        .frame(height: 96, alignment: .bottom)
+                        .accessibilityElement(children: .contain)
+                    }
+                    .padding(.vertical, 6)
+                    LabeledContent("Repère Workers Free", value: "100 000 / jour")
+                    Text("Limite de référence globale du forfait gratuit Cloudflare. Le quota réel dépend de la formule du compte. Les volumes Analytics peuvent être estimés.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if workers["incomplete"] as? Bool == true {
+                        Text("Cloudflare a limité les points renvoyés; cette courbe peut être incomplète.")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
+                } else {
+                    Text("Statistiques Workers indisponibles. Vérifie que le token Cloudflare de l’updater dispose du droit de lecture Analytics.")
+                        .foregroundStyle(.secondary)
+                }
             } else {
                 Text("Statistiques indisponibles.").foregroundStyle(.secondary)
             }

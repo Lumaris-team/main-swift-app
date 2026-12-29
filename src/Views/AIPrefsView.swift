@@ -29,6 +29,21 @@ struct AIModelCatalog: Decodable {
     let models: [AIModelOption]?
 }
 
+struct AIProviderOption: Decodable, Identifiable {
+    let providerID: String
+    let name: String
+    let enabled: Bool
+    var id: String { providerID }
+    enum CodingKeys: String, CodingKey {
+        case providerID = "provider_id"
+        case name, enabled
+    }
+}
+
+struct AIProviderDirectory: Decodable {
+    let providers: [AIProviderOption]?
+}
+
 /// Une entrée du plan d'un contexte. `id` est local à l'app (non sérialisé).
 struct AIPlanEntry: Codable, Identifiable {
     var id = UUID()
@@ -74,6 +89,7 @@ struct AIPrefsContext: Identifiable {
 @MainActor
 @Observable
 final class AIPrefsModel {
+    static let maxPlanEntries = 24
     static let contexts: [AIPrefsContext] = [
         AIPrefsContext(key: "lesson", label: "Création de leçon",
                        hint: "Plans de cours, sections, édition, définitions"),
@@ -90,9 +106,10 @@ final class AIPrefsModel {
     ]
 
     static let defaultOrder = ["gemini", "groq", "workers"]
-    static let providerOrder = defaultOrder + ["openrouter", "openai", "anthropic"]
+    static let fallbackProviderOrder = defaultOrder + ["openrouter", "openai", "anthropic", "hackclub"]
     static let providerLabels = ["gemini": "Gemini", "groq": "Groq", "workers": "Workers AI",
-                                 "openrouter": "OpenRouter", "openai": "OpenAI · GPT", "anthropic": "Anthropic · Claude"]
+                                 "openrouter": "OpenRouter", "openai": "OpenAI · GPT", "anthropic": "Anthropic · Claude",
+                                 "hackclub": "Hack Club AI"]
 
     private let api: APIClient
 
@@ -106,6 +123,8 @@ final class AIPrefsModel {
     private(set) var savedKeys: Set<String> = []
     /// provider → modèles du catalogue live.
     private(set) var catalogs: [String: [AIModelOption]] = [:]
+    private(set) var providerOrder: [String] = Self.fallbackProviderOrder
+    private var providerNames: [String: String] = Self.providerLabels
     private(set) var isLoading = true
     private(set) var isSaving = false
     var loadError: String?
@@ -128,14 +147,15 @@ final class AIPrefsModel {
 
     /// Providers encore absents du plan et disposant d'un catalogue.
     var addableProviders: [String] {
-        let present = Set(currentPlan.map(\.provider))
-        return Self.providerOrder.filter { p in
-            !present.contains(p) && !(catalogs[p] ?? []).isEmpty
+        guard currentPlan.count < Self.maxPlanEntries else { return [] }
+        return providerOrder.filter { provider in
+            let used = Set(currentPlan.filter { $0.provider == provider }.map(\.model))
+            return (catalogs[provider] ?? []).contains { !used.contains($0.id) }
         }
     }
 
     func providerLabel(_ provider: String) -> String {
-        Self.providerLabels[provider] ?? provider
+        providerNames[provider] ?? Self.providerLabels[provider] ?? provider
     }
 
     func models(for provider: String) -> [AIModelOption] {
@@ -184,9 +204,25 @@ final class AIPrefsModel {
 
     func addProvider(_ provider: String) {
         edit { plan in
-            guard !plan.contains(where: { $0.provider == provider }) else { return }
+            guard plan.count < Self.maxPlanEntries else { return }
+            let used = Set(plan.filter { $0.provider == provider }.map(\.model))
+            guard let model = catalogs[provider]?.first(where: { !used.contains($0.id) }) else { return }
             plan.append(AIPlanEntry(provider: provider,
-                                    model: catalogs[provider]?.first?.id ?? ""))
+                                    model: model.id))
+        }
+    }
+
+    func duplicate(_ id: UUID) {
+        edit { plan in
+            guard plan.count < Self.maxPlanEntries else { return }
+            guard let entry = plan.first(where: { $0.id == id }) else { return }
+            let used = Set(plan.filter { $0.provider == entry.provider }.map(\.model))
+            guard let model = catalogs[entry.provider]?.first(where: { !used.contains($0.id) }) else { return }
+            let copy = AIPlanEntry(provider: entry.provider, model: model.id,
+                                   useSearch: entry.useSearch, haltOnError: entry.haltOnError,
+                                   enabled: entry.enabled)
+            guard let index = plan.firstIndex(where: { $0.id == id }) else { return }
+            plan.insert(copy, at: index + 1)
         }
     }
 
@@ -228,8 +264,12 @@ final class AIPrefsModel {
     /// n'empêche pas les autres.
     private func loadCatalogs() async {
         let api = self.api
+        if let directory = try? await api.aiProviderDirectory(), !directory.isEmpty {
+            providerOrder = directory.filter(\.enabled).map(\.providerID)
+            providerNames = Dictionary(uniqueKeysWithValues: directory.map { ($0.providerID, $0.name) })
+        }
         await withTaskGroup(of: (String, [AIModelOption]).self) { group in
-            for p in Self.providerOrder {
+            for p in providerOrder {
                 group.addTask {
                     let models = (try? await api.aiModelCatalog(provider: p)) ?? []
                     return (p, models)
@@ -244,6 +284,15 @@ final class AIPrefsModel {
     func save() async {
         let key = contextKey
         let entries = plan(for: key)
+        if entries.count > Self.maxPlanEntries {
+            saveError = "La limite est de \(Self.maxPlanEntries) modèles par priorité"
+            return
+        }
+        var selectedModels = Set<String>()
+        if let duplicate = entries.first(where: { !selectedModels.insert("\($0.provider):\($0.model)").inserted }) {
+            saveError = "Choisissez un modèle différent pour chaque ligne \(providerLabel(duplicate.provider))"
+            return
+        }
         // Refuse un modèle vide ou absent du catalogue live : il ne répondrait pas.
         if let bad = entries.first(where: { !isAvailable($0) }) {
             saveError = "Modèle indisponible pour \(providerLabel(bad.provider)) — choisissez-en un autre"
@@ -283,6 +332,7 @@ final class AIPrefsModel {
 
     private func isAvailable(_ entry: AIPlanEntry) -> Bool {
         guard !entry.model.isEmpty else { return false }
+        guard providerOrder.contains(entry.provider) else { return false }
         guard let cat = catalogs[entry.provider], !cat.isEmpty else { return true }
         return cat.contains { $0.id == entry.model }
     }
@@ -421,6 +471,15 @@ struct AIPrefsSheet: View {
                     withAnimation(.snappy) { model.move(entry.id, by: 1) }
                 }
                 .disabled(isLast)
+                if model.models(for: entry.provider).contains(where: { option in
+                    option.id != entry.model && !model.currentPlan.contains(where: {
+                        $0.id != entry.id && $0.provider == entry.provider && $0.model == option.id
+                    })
+                }) {
+                    Button("Dupliquer", systemImage: "plus.square.on.square") {
+                        withAnimation(.snappy) { model.duplicate(entry.id) }
+                    }
+                }
                 Button("Retirer", systemImage: "xmark.circle.fill", role: .destructive) {
                     withAnimation(.snappy) { model.remove(entry.id) }
                 }
@@ -451,7 +510,11 @@ struct AIPrefsSheet: View {
 
     @ViewBuilder
     private func modelPicker(_ entry: AIPlanEntry) -> some View {
-        let models = model.models(for: entry.provider)
+        let allModels = model.models(for: entry.provider)
+        let usedByOtherRows = Set(model.currentPlan.filter {
+            $0.id != entry.id && $0.provider == entry.provider
+        }.map(\.model))
+        let models = allModels.filter { !usedByOtherRows.contains($0.id) }
         if models.isEmpty {
             LabeledContent("Modèle") {
                 Text(entry.model.isEmpty ? "Catalogue indisponible" : entry.model)

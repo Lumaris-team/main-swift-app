@@ -154,7 +154,7 @@ final class APIClient {
         J.dict(try await call("api/dump", method: "GET")) ?? [:]
     }
 
-    /// GET /api/settings/stats → {ai, storage, d1} — settings statistics rings.
+    /// GET /api/settings/stats → {ai, storage, d1, workers} — settings usage statistics.
     func stats() async throws -> [String: Any] {
         J.dict(try await call("api/settings/stats", method: "GET")) ?? [:]
     }
@@ -211,6 +211,13 @@ final class APIClient {
         guard let dict = J.dict(raw), JSONSerialization.isValidJSONObject(dict) else { return [] }
         let data = try JSONSerialization.data(withJSONObject: dict)
         return try JSONDecoder().decode(AIModelCatalog.self, from: data).models ?? []
+    }
+
+    func aiProviderDirectory() async throws -> [AIProviderOption] {
+        let raw = try await call("api/settings/ai-providers", method: "GET")
+        guard let dict = J.dict(raw), JSONSerialization.isValidJSONObject(dict),
+              let data = try? JSONSerialization.data(withJSONObject: dict) else { return [] }
+        return (try? JSONDecoder().decode(AIProviderDirectory.self, from: data).providers) ?? []
     }
 
     /// GET /api/websites — saved websites [{name, url, ...}].
