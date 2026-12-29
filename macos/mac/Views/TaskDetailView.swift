@@ -657,16 +657,16 @@ struct TaskEditorView: View {
                         Text("Période").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         Spacer()
                         Button(role: .destructive) {
-                            let id = range.wrappedValue.id
+                            let id = range.id
                             ranges.wrappedValue.removeAll { $0.id == id }
                         } label: { Image(systemName: "trash") }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Retirer cette période")
                     }
                     DatePicker("Du", selection: $range.start, displayedComponents: .date)
-                        .onChange(of: range.start) { _, value in if range.end < value { range.end = value } }
+                        .onChange(of: range.start) { _, value in if range.end < value { $range.wrappedValue.end = value } }
                     DatePicker("Au", selection: $range.end, displayedComponents: .date)
-                        .onChange(of: range.end) { _, value in if range.start > value { range.start = value } }
+                        .onChange(of: range.end) { _, value in if range.start > value { $range.wrappedValue.start = value } }
                 }
                 .padding(12)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))

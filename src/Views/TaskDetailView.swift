@@ -1737,7 +1737,7 @@ struct TaskEditorView: View {
                         Text("Période").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         Spacer()
                         Button(role: .destructive) {
-                            let id = range.wrappedValue.id
+                            let id = range.id
                             ranges.wrappedValue.removeAll { $0.id == id }
                         } label: {
                             Image(systemName: "trash").font(.caption)
@@ -1747,11 +1747,11 @@ struct TaskEditorView: View {
                     }
                     DatePicker("Du", selection: $range.start, displayedComponents: .date)
                         .onChange(of: range.start) { _, newStart in
-                            if range.end < newStart { range.end = newStart }
+                            if range.end < newStart { $range.wrappedValue.end = newStart }
                         }
                     DatePicker("Au", selection: $range.end, displayedComponents: .date)
                         .onChange(of: range.end) { _, newEnd in
-                            if range.start > newEnd { range.start = newEnd }
+                            if range.start > newEnd { $range.wrappedValue.start = newEnd }
                         }
                 }
                 .padding(11)
