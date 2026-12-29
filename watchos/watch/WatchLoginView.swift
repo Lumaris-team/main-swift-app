@@ -42,6 +42,14 @@ struct WatchLoginView: View {
                         }.navigationTitle("Lumaris")
                     }
                 }
+                Section("Lumaris Pro") {
+                    Text("Luma à la voix, IA des chapitres, synthèse globale et ÉcoleDirecte.")
+                        .font(.footnote)
+                    Text("99 € / an · 14 jours offerts à la création · renouvellement manuel")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Link("Découvrir la formule", destination: URL(string: "https://lumaris.fr.eu.org/pro")!)
+                }
             }
             .navigationTitle("Lumaris")
         }

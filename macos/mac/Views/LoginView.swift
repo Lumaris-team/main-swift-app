@@ -62,6 +62,30 @@ struct LoginView: View {
                 }
                 .frame(maxWidth: 380)
                 .padding(.horizontal, 32)
+                Link(destination: URL(string: "https://lumaris.fr.eu.org/pro")!) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            Label("Lumaris Pro", systemImage: "sparkles")
+                                .font(.headline.weight(.bold))
+                            Spacer()
+                            Text("99 € / an")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.cyan)
+                        }
+                        Text("Luma à la voix · IA des chapitres · synthèse globale · ÉcoleDirecte")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Text("14 jours offerts à la création · renouvellement manuel")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: 380, alignment: .leading)
+                    .padding(15)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.12)))
+                    .contentShape(RoundedRectangle(cornerRadius: 16))
+                }
+                .buttonStyle(.plain)
                 HStack(spacing: 24) {
                     Link("Découvrir sans compte", destination: URL(string: Config.siteBase + "/#fonctionnalites")!)
                     LumaQuizJoinButton {

@@ -2,6 +2,12 @@ import SwiftUI
 
 /// Same offline catalogue as the public website. No session or API is used.
 struct DiscoveryView: View {
+    private let presentationOnly: Bool
+
+    init(presentationOnly: Bool = false) {
+        self.presentationOnly = presentationOnly
+    }
+
     private struct SectionData: Decodable, Identifiable {
         let title: String
         let icon: String
@@ -62,6 +68,35 @@ struct DiscoveryView: View {
                         }
                     } footer: {
                         Text("Les outils disponibles dépendent de l’appareil et des services associés. La participation à un quiz est ouverte sans compte.")
+                    }
+                    if presentationOnly {
+                        Section {
+                            Link(destination: URL(string: "https://lumaris.fr.eu.org/pro")!) {
+                                VStack(alignment: .leading, spacing: 9) {
+                                    HStack {
+                                        Label("Lumaris Pro", systemImage: "sparkles")
+                                            .font(.headline.weight(.bold))
+                                        Spacer(minLength: 8)
+                                        Text("99 € / an")
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(.mint)
+                                    }
+                                    Text("Luma à la voix, les outils IA des chapitres, la synthèse globale et ÉcoleDirecte.")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                    Text("14 jours offerts à la création d’un compte · renouvellement manuel")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Label("Découvrir la formule", systemImage: "arrow.up.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.mint)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 5)
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.mint.opacity(0.08))
+                        }
                     }
                 }
                 let results = matching

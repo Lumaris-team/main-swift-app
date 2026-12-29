@@ -81,7 +81,7 @@ struct LoginView: View {
         }
         .background { TwilightBackground() }
         .scrollDismissesKeyboard(.interactively)
-        .sheet(isPresented: $discover) { DiscoveryView() }
+        .sheet(isPresented: $discover) { DiscoveryView(presentationOnly: true) }
     }
 
     private func field<Content: View>(_ title: String, icon: String, active: Bool,
