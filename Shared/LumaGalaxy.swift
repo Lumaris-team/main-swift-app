@@ -13,13 +13,26 @@ enum LumaPalette: String, CaseIterable, Identifiable {
         case .nebula: "Nébuleuse"
         }
     }
-    var colors: [Color] {
+    var rgbComponents: [(Double, Double, Double)] {
         switch self {
-        case .aurora: [Color(red: 0.30, green: 0.79, blue: 1), Color(red: 0.64, green: 0.42, blue: 1), Color(red: 0.38, green: 1, blue: 0.83)]
-        case .ocean: [Color(red: 0.10, green: 0.48, blue: 1), Color(red: 0.20, green: 0.92, blue: 0.94), Color(red: 0.36, green: 0.65, blue: 1)]
-        case .rose: [Color(red: 1, green: 0.30, blue: 0.60), Color(red: 1, green: 0.61, blue: 0.75), Color(red: 0.68, green: 0.37, blue: 1)]
-        case .solar: [Color(red: 1, green: 0.43, blue: 0.18), Color(red: 1, green: 0.80, blue: 0.29), Color(red: 0.97, green: 0.36, blue: 0.58)]
-        case .nebula: [Color(red: 0.46, green: 0.28, blue: 1), Color(red: 0.94, green: 0.39, blue: 0.92), Color(red: 0.37, green: 0.74, blue: 1)]
+        case .aurora: return [(0.30, 0.79, 1), (0.64, 0.42, 1), (0.38, 1, 0.83)]
+        case .ocean: return [(0.10, 0.48, 1), (0.20, 0.92, 0.94), (0.36, 0.65, 1)]
+        case .rose: return [(1, 0.30, 0.60), (1, 0.61, 0.75), (0.68, 0.37, 1)]
+        case .solar: return [(1, 0.43, 0.18), (1, 0.80, 0.29), (0.97, 0.36, 0.58)]
+        case .nebula: return [(0.46, 0.28, 1), (0.94, 0.39, 0.92), (0.37, 0.74, 1)]
+        }
+    }
+    var colors: [Color] {
+        rgbComponents.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
+    }
+    /// Dégradé lisse 64 tons comme `makeColors()` côté web — fini les bandes
+    /// de couleur dures qui donnaient un rendu « pas à jour » sur iPhone.
+    var gradient: [Color] {
+        let c = rgbComponents
+        return (0..<64).map { i in
+            let t = Double(i) / 63.0 * 2
+            let (a, b, u) = t < 1 ? (c[0], c[1], t) : (c[1], c[2], t - 1)
+            return Color(red: a.0 + (b.0 - a.0) * u, green: a.1 + (b.1 - a.1) * u, blue: a.2 + (b.2 - a.2) * u)
         }
     }
 }
@@ -78,6 +91,23 @@ struct LumaGalaxy: View {
         return (x * cr - y2 * sr, x * sr + y2 * cr, z2)
     }
 
+    /// Index dans le dégradé 64 tons — même formule que `colorIndex` du web.
+    private func gradientIndex(u: Double, v: Double, t: Double) -> Int {
+        let m = u / (2 * .pi) + (v + 0.56) * 0.14 + t * 0.025
+        let wrapped = m - floor(m)
+        return min(63, max(0, Int((wrapped * 63).rounded())))
+    }
+
+    /// Hash entier déterministe [0,1) — assez de jitter par particule et par
+    /// frame sans le coût de transcendantes supplémentaires.
+    private func unitHash(_ a: Int, _ b: Int, _ salt: Int) -> Double {
+        var h = UInt64(truncatingIfNeeded: a &* 0x9E37_79B1)
+            &+ UInt64(truncatingIfNeeded: b &* 0x85EB_CA77)
+            &+ UInt64(truncatingIfNeeded: salt &* 0xC2B2_AE3D)
+        h ^= h >> 16; h &*= 0x7FEB_352D; h ^= h >> 15; h &*= 0x846C_A68B; h ^= h >> 16
+        return Double(h & 0xFF_FFFF) / 16_777_216.0
+    }
+
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { timeline in
             let speed = animationSpeed
@@ -95,30 +125,38 @@ struct LumaGalaxy: View {
                 let driftY = smoothNoise(t * 0.91, seed: 23.8) * 0.020 * thinkingBlend * exploratory
                 let pulse = 1 + sin(t * 1.6) * 0.012 + activeVoice * 0.07
                 let cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch), cr = cos(roll), sr = sin(roll)
-                let colors = palette.colors
+                let colors = palette.gradient
                 context.blendMode = .plusLighter
                 for band in 0..<27 {
                     let v = (Double(band) + 0.5) / 27.0 * 1.12 - 0.56
                     for step in 0..<576 {
                         let u = Double(step) / 576.0 * Double.pi * 2.0 + activeVoice * 0.018 * sin(t * 5 + Double(step))
-                        let base = point(u, v)
+                        // Même texture floue que les bords : dispersion dans un
+                        // petit volume autour de la surface (plus de bandes saccadées).
+                        var base = point(u, v)
+                        let spread = 0.016 + unitHash(band, step, 0) * 0.038
+                        base.0 += (unitHash(band, step, 1) - 0.5) * spread * 2
+                        base.1 += (unitHash(band, step, 2) - 0.5) * spread * 2
+                        base.2 += (unitHash(band, step, 3) - 0.5) * spread * 2
                         let rotated = rotate(base, yawCos: cy, yawSin: sy, pitchCos: cp, pitchSin: sp, rollCos: cr, rollSin: sr)
                         let rotatedX = rotated.0, rotatedY = rotated.1, rotatedZ = rotated.2
                         let depth = 1.0 / (1.0 + rotatedZ * 0.16)
                         let projectedX = canvasWidth / 2 + (driftX + rotatedX * pulse) * scale * depth
                         let projectedY = canvasHeight / 2 + (driftY + rotatedY * pulse * 0.70) * scale * depth
                         let projected = CGPoint(x: CGFloat(projectedX), y: CGFloat(projectedY))
-                        let speckle = abs(sin(Double(band + 1) * 127.1 + Double(step + 1) * 311.7) * 43758.5453)
-                        let brightness = speckle - floor(speckle)
-                        let dotRadius = CGFloat(max(0.65, (0.72 + brightness * 0.78 + activeVoice * 0.38) * depth))
-                        let colorIndex = (step / 48 + band / 9 + Int(t * 0.08)) % colors.count
-                        let alpha = min(0.97, 0.34 + brightness * 0.54 + max(0, rotatedZ) * 0.08)
+                        let noise = sin(Double(band + 1) * 127.1 + Double(step + 1) * 311.7) * 43758.5453
+                        let random = noise - floor(noise)
+                        let brightness = 0.46 + 0.54 * random
+                        // Formule des bords appliquée à toute la galaxie — points
+                        // aussi grands et doux que sur le web.
+                        let dotRadius = CGFloat(max(1.3, (0.95 + brightness * 1.25 + activeVoice * 0.8) * (0.82 + depth * 0.2)))
+                        let alpha = min(0.98, (0.29 + brightness * 0.65) * (0.72 + max(0, rotatedZ) * 0.22))
                         // CGRect plutôt qu'ellipseIn : à ~23k particules, le coût
                         // par point devient le goulot — des points de ~1px sont
                         // visuellement identiques (comme fillRect côté web).
                         let dot = Path(CGRect(x: projected.x - dotRadius / 2, y: projected.y - dotRadius / 2,
                                               width: dotRadius, height: dotRadius))
-                        context.fill(dot, with: .color(colors[colorIndex].opacity(alpha)))
+                        context.fill(dot, with: .color(colors[gradientIndex(u: u, v: v, t: t)].opacity(alpha)))
                     }
                 }
 
@@ -141,8 +179,7 @@ struct LumaGalaxy: View {
                         for around in 0..<8 {
                             let angle = Double(around) / 8 * Double.pi * 2
                             let noiseInput = (side + 2) * 71.9 + Double(step + 1) * 19.19 + Double(around + 1) * 91.73
-                            let noiseWave = sin(noiseInput)
-                            let noise = abs(noiseWave * 43758.5453)
+                            let noise = sin(noiseInput) * 43758.5453
                             let random = noise - floor(noise)
                             let radius = 0.044 + random * 0.034
                             let ca = cos(angle + (random - 0.5) * 0.28), sa = sin(angle + (random - 0.5) * 0.28)
@@ -154,11 +191,12 @@ struct LumaGalaxy: View {
                             let projectedX = canvasWidth / 2 + (driftX + rotated.0 * pulse) * scale * depth
                             let projectedY = canvasHeight / 2 + (driftY + rotated.1 * pulse * 0.70) * scale * depth
                             let projected = CGPoint(x: CGFloat(projectedX), y: CGFloat(projectedY))
-                            let dotRadius = CGFloat((0.95 + random * 1.05 + activeVoice * 0.65) * depth)
-                            let color = colors[(step / 40 + around / 3 + Int(t * 0.08)) % colors.count]
+                            let brightness = 0.38 + random * 0.62
+                            let dotRadius = CGFloat(max(1.3, (0.95 + brightness * 1.25 + activeVoice * 0.8) * (0.82 + depth * 0.2)))
+                            let alpha = min(0.98, (0.29 + brightness * 0.65) * (0.72 + max(0, rotated.2) * 0.22))
                             let dot = Path(CGRect(x: projected.x - dotRadius / 2, y: projected.y - dotRadius / 2,
                                                   width: dotRadius, height: dotRadius))
-                            context.fill(dot, with: .color(color.opacity(0.38 + random * 0.52)))
+                            context.fill(dot, with: .color(colors[gradientIndex(u: u, v: v, t: t)].opacity(alpha)))
                         }
                     }
                 }

@@ -42,9 +42,7 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
         listeningGeneration += 1
         let generation = listeningGeneration
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            try await activateAudioSession()
             let input = audioEngine.inputNode
             try? input.setVoiceProcessingEnabled(true)
             let format = input.outputFormat(forBus: 0)
@@ -162,10 +160,37 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
         isSpeaking = false
     }
 
+    /// File série dédiée : setCategory/setActive peuvent bloquer — les sortir
+    /// du main thread évite le warning AVAudioSession (l'API async dédiée
+    /// n'existe qu'à partir d'iOS 27). L'ordre activate → deactivate est
+    /// garanti par la sérialisation FIFO de la queue.
+    private let audioSessionQueue = DispatchQueue(label: "lumaris.luma-audio-session")
+
+    private func activateAudioSession() async throws {
+        let session = AVAudioSession.sharedInstance()
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            audioSessionQueue.async {
+                do {
+                    try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
+                    try session.setActive(true, options: .notifyOthersOnDeactivation)
+                    cont.resume()
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func deactivateAudioSession() {
+        audioSessionQueue.async {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
     func stopAll() {
         stopListening(cancel: true)
         stopSpeaking()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        deactivateAudioSession()
     }
 
     private func armSilenceTimeout() {

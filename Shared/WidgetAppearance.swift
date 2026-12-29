@@ -174,9 +174,14 @@ struct WidgetAppearanceSurface: View {
         case "liquid_glass":
             ZStack {
                 Color(red: 0.035, green: 0.043, blue: 0.071).opacity(0.35)
-                Rectangle().fill(.ultraThinMaterial)
-                LinearGradient(colors: [.white.opacity(0.16), .clear, .cyan.opacity(0.07)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                if #available(iOS 26.0, macOS 26.0, watchOS 26.0, *) {
+                    Color.clear
+                        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                } else {
+                    Rectangle().fill(.ultraThinMaterial)
+                    LinearGradient(colors: [.white.opacity(0.16), .clear, .cyan.opacity(0.07)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
             }
         default: lumarisBackground
         }

@@ -1083,7 +1083,7 @@ struct SettingsView: View {
                     } label: {
                         SettingsIndexLabel(
                             title: "Services et automatisations",
-                            detail: "Widgets, calendrier et ÉcoleDirecte",
+                            detail: "Calendrier et ÉcoleDirecte",
                             systemImage: "arrow.triangle.2.circlepath",
                             tint: store.theme.accent
                         )

@@ -600,6 +600,10 @@ private struct PendingFile: Identifiable {
     }
 }
 
+/// File série pour les appels AVAudioSession de l'import — setActive peut
+/// bloquer : hors du main thread (warning AVAudioSession), ordre FIFO gardé.
+private let importAudioSessionQueue = DispatchQueue(label: "lumaris.import-audio-session")
+
 struct ImportLessonSheet: View {
     @ObservedObject var store: WorkspaceStore
     let chapter: [String: Any]
@@ -795,9 +799,18 @@ struct ImportLessonSheet: View {
                 return
             }
             do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-                try session.setActive(true)
+                try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                    importAudioSessionQueue.async {
+                        do {
+                            let s = AVAudioSession.sharedInstance()
+                            try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+                            try s.setActive(true)
+                            cont.resume()
+                        } catch {
+                            cont.resume(throwing: error)
+                        }
+                    }
+                }
                 let fmt = DateFormatter()
                 fmt.dateFormat = "yyyy-MM-dd HH-mm"
                 let url = FileManager.default.temporaryDirectory
@@ -824,7 +837,9 @@ struct ImportLessonSheet: View {
         recorder?.stop()
         recorder = nil
         isRecording = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        importAudioSessionQueue.async {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
         guard save, let url = recordingURL else { return }
         recordingURL = nil
         Task { await transcribeVoice(url: url) }
