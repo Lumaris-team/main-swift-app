@@ -51,6 +51,12 @@ struct LumaGalaxy: View {
     @State private var thinkingBlend = 0.0
     @State private var facingBlend = 0.0
     @State private var rotationAngle = 0.0
+    @State private var dragYaw = 0.0
+    @State private var dragPitch = 0.0
+    @State private var dragging = false
+    @State private var dragAnchorYaw = 0.0
+    @State private var dragAnchorPitch = 0.0
+    @State private var hasDragAnchor = false
 
     private var animationSpeed: Double {
         switch phase {
@@ -118,8 +124,8 @@ struct LumaGalaxy: View {
                 let t = motionTime
                 let scale = min(canvasWidth / 3.72, canvasHeight / 2.48)
                 let exploratory = 1 - facingBlend
-                let yaw = (rotationAngle + sin(t * 0.21) * 0.045 + smoothNoise(t * 0.78, seed: 4.1) * 0.48 * thinkingBlend + activeVoice * 0.12) * exploratory
-                let pitch = (sin(t * 0.17) * 0.032 + smoothNoise(t * 1.07, seed: 8.7) * 0.28 * thinkingBlend + activeVoice * 0.10) * exploratory
+                let yaw = (rotationAngle + sin(t * 0.21) * 0.045 + smoothNoise(t * 0.78, seed: 4.1) * 0.48 * thinkingBlend + activeVoice * 0.12) * exploratory + dragYaw
+                let pitch = (sin(t * 0.17) * 0.032 + smoothNoise(t * 1.07, seed: 8.7) * 0.28 * thinkingBlend + activeVoice * 0.10) * exploratory + dragPitch
                 let roll = (sin(t * 0.13) * 0.025 + smoothNoise(t * 0.56, seed: 13.2) * 0.22 * thinkingBlend) * exploratory
                 let driftX = smoothNoise(t * 1.18, seed: 19.4) * 0.028 * thinkingBlend * exploratory
                 let driftY = smoothNoise(t * 0.91, seed: 23.8) * 0.020 * thinkingBlend * exploratory
@@ -202,6 +208,27 @@ struct LumaGalaxy: View {
                 }
             }
             .accessibilityHidden(true)
+            // Drag direct de la galaxie — inerte dans les widgets/Live Activity
+            // (rendu statique) et désactivé en « réflexion » (phase .thinking,
+            // mouvement aléatoire). Les offsets retombent à zéro à la relâche.
+            .gesture(
+                DragGesture(minimumDistance: 4)
+                    .onChanged { value in
+                        guard phase != .thinking else { return }
+                        if !hasDragAnchor {
+                            dragAnchorYaw = dragYaw
+                            dragAnchorPitch = dragPitch
+                            hasDragAnchor = true
+                        }
+                        dragging = true
+                        dragYaw = dragAnchorYaw - Double(value.translation.width) * 0.0055
+                        dragPitch = min(1.15, max(-1.15, dragAnchorPitch + Double(value.translation.height) * 0.0055))
+                    }
+                    .onEnded { _ in
+                        dragging = false
+                        hasDragAnchor = false
+                    }
+            )
             .onChange(of: timeline.date) { previous, current in
                 let delta = min(0.1, max(0, current.timeIntervalSince(previous)))
                 motionTime += delta * speed
@@ -211,9 +238,13 @@ struct LumaGalaxy: View {
                 facingBlend += (faceTarget - facingBlend) * min(1, delta * 4.2)
                 if phase == .speaking {
                     rotationAngle *= exp(-delta * 4.4)
-                } else {
+                } else if !dragging {
                     let turnRate = phase == .thinking ? 0.62 : 0.10 + activeVoice * 0.44
                     rotationAngle = (rotationAngle + delta * turnRate * speed).truncatingRemainder(dividingBy: 2 * .pi)
+                }
+                if !dragging {
+                    dragYaw *= exp(-delta * 3.4)
+                    dragPitch *= exp(-delta * 3.4)
                 }
             }
         }
