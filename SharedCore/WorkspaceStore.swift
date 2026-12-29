@@ -52,6 +52,7 @@ final class WorkspaceStore: ObservableObject {
         }
         if !themeSettings.isEmpty {
             theme = AppTheme(settings: themeSettings)
+            WidgetSnapshotStore.updateAppearance(WidgetAppearance(settings: themeSettings))
         }
     }
 
@@ -118,6 +119,7 @@ final class WorkspaceStore: ObservableObject {
            let settings = J.dict(J.dict(resp)?["settings"]),
            settings["color1"] != nil || settings["color2"] != nil || settings["background_color_1"] != nil {
             theme = AppTheme(settings: settings)
+            WidgetSnapshotStore.updateAppearance(WidgetAppearance(settings: settings))
         }
         persistAndDump(tasksTables: tables, subjectsRows: subjects, chapterRows: chapters)
         // Refresh home-screen widgets with the fresh data (throttled).

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Theme mirrored from the web dashboard customization
 /// (GET /api/settings/customization → background_* fields).
-/// Same gradient stops as the website: c1 0% → c2 50% → c3 100%.
+/// Same gradient stops as the website: c1 0% → c3 50% → c2 100%.
 struct AppTheme {
     /// Site UI palette — workspace style.css :root (fixed values, like the web)
     static let uiAccent = Color(red: 0.549, green: 0.925, blue: 1.0)    // #8cecff
@@ -16,6 +16,7 @@ struct AppTheme {
     /// Interactive accent — always the site cyan, never the background color1.
     var accent = AppTheme.uiAccent
     var accentStrong = AppTheme.uiAccentStrong
+    var fontFamilyName = "Inter, ui-sans-serif, system-ui, sans-serif"
     var fontWeightName = "500"
     var fontSize: CGFloat = 16
     /// Vrai tant qu'aucun réglage customization n'a été appliqué (ni miroir
@@ -60,6 +61,8 @@ struct AppTheme {
         let orient = Self.settingValue(settings, "gradient_orientation").isEmpty
             ? J.str(settings, "background_gradient_orientation") : Self.settingValue(settings, "gradient_orientation")
         if !orient.isEmpty { gradientOrientation = orient }
+        fontFamilyName = Self.settingValue(settings, "font_family").isEmpty
+            ? J.str(settings, "background_font_family") : Self.settingValue(settings, "font_family")
         fontWeightName = Self.settingValue(settings, "font_weight").isEmpty
             ? J.str(settings, "background_font_weight") : Self.settingValue(settings, "font_weight")
         let sizeStr = Self.settingValue(settings, "font_size").isEmpty
@@ -88,7 +91,13 @@ struct AppTheme {
         case "800": w = .heavy
         default: w = .medium
         }
-        return .system(size: fontSize, weight: w)
+        let family = fontFamilyName.lowercased()
+        let design: Font.Design
+        if family.contains("jetbrains mono") { design = .monospaced }
+        else if family.contains("lora") { design = .serif }
+        else if family.contains("poppins") { design = .rounded }
+        else { design = .default }
+        return .system(size: fontSize, weight: w, design: design)
     }
 
     /// Fond signature Lumaris — identique à la page de login globale :
@@ -135,7 +144,7 @@ struct AppTheme {
         } else if let solid = solidColor {
             solid.ignoresSafeArea()
         } else {
-            let stops: [Color] = [c1, c2, c3]
+            let stops: [Color] = [c1, c3, c2]
             if gradientStyle == "radial" {
                 RadialGradient(colors: stops, center: .center, startRadius: 0, endRadius: 460)
                     .ignoresSafeArea()

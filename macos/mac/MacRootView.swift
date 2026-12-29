@@ -46,6 +46,9 @@ final class MacActions {
 /// Porte d'entrée : login ou workspace (sidebar + détail).
 struct MacRootView: View {
     @EnvironmentObject var auth: AuthManager
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("lumaris.settings.density") private var displayDensity = "comfortable"
+    @AppStorage("lumaris.settings.reduceMotion") private var reduceMotion = false
     @State private var lumaQuizInvite: LumaQuizInvite?
     @State private var widgetDestination: WidgetDestination?
 
@@ -64,6 +67,8 @@ struct MacRootView: View {
         .sheet(item: $lumaQuizInvite) { invite in
             LumaQuizInviteView(invite: invite)
         }
+        .environment(\.accessibilityReduceMotion, systemReduceMotion || reduceMotion)
+        .environment(\.controlSize, displayDensity == "compact" ? .small : .regular)
     }
 }
 

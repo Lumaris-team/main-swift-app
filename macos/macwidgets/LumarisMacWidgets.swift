@@ -27,7 +27,6 @@ struct SnapshotProvider: TimelineProvider {
 
 // MARK: - Shared UI
 
-private let widgetBG = Color(red: 0.031, green: 0.035, blue: 0.071) // #080912
 private let accent = Color(red: 0.435, green: 0.831, blue: 0.949)  // #6fd4f2
 private let violet = Color(red: 0.486, green: 0.302, blue: 1.0)    // #7c4dff
 
@@ -96,7 +95,10 @@ struct TodayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "TodayWidget", provider: SnapshotProvider()) { entry in
             TodayWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Aujourd'hui")
         .description("Tâches du jour, prochain test et cartes dues en un coup d'œil.")
@@ -141,7 +143,10 @@ struct TasksWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "TasksWidget", provider: SnapshotProvider()) { entry in
             TasksWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Tâches restantes")
         .description("Compteur et prochaines tâches à faire.")
@@ -181,7 +186,10 @@ struct GradesWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "GradesWidget", provider: SnapshotProvider()) { entry in
             GradesWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Notes & moyenne")
         .description("Dernière note et moyenne générale ÉcoleDirecte.")
@@ -229,7 +237,10 @@ struct FlashcardsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "FlashcardsWidget", provider: SnapshotProvider()) { entry in
             FlashcardsWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Flashcards dues")
         .description("Cartes SM-2 à réviser aujourd'hui.")
@@ -260,7 +271,10 @@ struct HomeworkWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "HomeworkWidget", provider: SnapshotProvider()) { entry in
             HomeworkWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Devoirs à rendre")
         .description("Devoirs ÉcoleDirecte non faits et prochaine échéance.")
@@ -302,7 +316,10 @@ struct NextTestWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NextTestWidget", provider: SnapshotProvider()) { entry in
             NextTestWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Prochain test")
         .description("Le chapitre dont le prochain contrôle arrive le plus tôt.")
@@ -416,7 +433,10 @@ struct ScheduleWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "ScheduleWidget", provider: SnapshotProvider()) { entry in
             ScheduleWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Emploi du temps")
         .description("Les cours d'aujourd'hui, le cours en cours mis en avant.")
@@ -476,7 +496,10 @@ struct NextCourseWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NextCourseWidget", provider: SnapshotProvider()) { entry in
             NextCourseWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Prochain cours")
         .description("Le prochain cours d'aujourd'hui avec compte à rebours.")
@@ -516,7 +539,10 @@ struct CancelledWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "CancelledWidget", provider: SnapshotProvider()) { entry in
             CancelledWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Cours annulés")
         .description("Les prochaines annulations ÉcoleDirecte avec leur date et leur horaire.")
@@ -538,19 +564,24 @@ struct CancelledWidgetView: View {
                 Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
             }
             BigStat(value: "\(courses.count)", label: "cours annulé\(courses.count > 1 ? "s" : "")", color: .red)
-            if family == .systemMedium {
-                ForEach(Array(courses.prefix(3).enumerated()), id: \.offset) { _, c in
-                    HStack(spacing: 6) {
+            if !courses.isEmpty {
+                let limit = family == .systemSmall ? 1 : family == .systemMedium ? 3 : 5
+                ForEach(Array(courses.prefix(limit).enumerated()), id: \.offset) { _, c in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(WP.str(c, "subject"))
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
                         Text(dateLabel(c))
-                            .font(.caption2.weight(.bold)).foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
-                        Text(WP.str(c, "subject")).font(.caption.weight(.medium)).lineLimit(1)
-                        Spacer(minLength: 0)
-                        Text("\(WP.str(c, "start"))–\(WP.str(c, "end"))").font(.caption2).foregroundStyle(.tertiary)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
-            } else if let first = courses.first {
-                Text("\(dateLabel(first)) : \(WP.str(first, "subject"))")
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                if courses.count > limit {
+                    Text("+ \(courses.count - limit) autre\(courses.count - limit == 1 ? "" : "s")")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -559,7 +590,7 @@ struct CancelledWidgetView: View {
 
     private func dateLabel(_ course: [String: Any]) -> String {
         if let date = WidgetSnapshot.civilDay(WP.str(course, "date")) {
-            return date.formatted(.dateTime.locale(Locale(identifier: "fr_FR")).weekday(.abbreviated).day().month(.abbreviated))
+            return date.formatted(.dateTime.locale(Locale(identifier: "fr_FR")).weekday(.wide).day().month(.wide))
         }
         let week = WP.str(course, "week")
         let day = WP.str(course, "day").capitalized
@@ -573,7 +604,10 @@ struct NewGradesWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NewGradesWidget", provider: SnapshotProvider()) { entry in
             NewGradesWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Nouvelles notes")
         .description("Les notes apparues depuis la dernière synchronisation.")
@@ -619,7 +653,10 @@ struct AveragesWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "AveragesWidget", provider: SnapshotProvider()) { entry in
             AveragesWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Moyennes")
         .description("Moyennes par période : trimestres, semestres, examen blanc, année.")
@@ -675,7 +712,10 @@ struct OverdueWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "OverdueWidget", provider: SnapshotProvider()) { entry in
             OverdueWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Tâches en retard")
         .description("Les tâches dont l'échéance est dépassée.")
@@ -725,7 +765,10 @@ struct DashboardWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "DashboardWidget", provider: SnapshotProvider()) { entry in
             DashboardWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Tableau de bord")
         .description("Vue d'ensemble : tâches, cours, notes, devoirs et prochain test.")
@@ -781,7 +824,10 @@ struct TomorrowWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "TomorrowWidget", provider: SnapshotProvider()) { entry in
             TomorrowWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
                 .widgetURL(WidgetDestination.tomorrow.url)
         }
         .configurationDisplayName("Demain")
@@ -832,7 +878,10 @@ struct WeekWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "WeekWidget", provider: SnapshotProvider()) { entry in
             WeekWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
                 .widgetURL(WidgetDestination.week.url)
         }
         .configurationDisplayName("Ma semaine")
@@ -890,7 +939,10 @@ struct WorkspaceShortcutsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "WorkspaceShortcutsWidget", provider: SnapshotProvider()) { entry in
             WorkspaceShortcutsWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
         }
         .configurationDisplayName("Accès rapide")
         .description("Crée une tâche ou ouvre les révisions, le planning et l’assistant.")
@@ -937,7 +989,10 @@ struct PomodoroWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "PomodoroWidget", provider: SnapshotProvider()) { entry in
             PomodoroWidgetView(entry: entry)
-                .containerBackground(widgetBG, for: .widget)
+                .widgetTypography(entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                .containerBackground(for: .widget) {
+                    WidgetAppearanceSurface(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+                }
                 .widgetURL(WidgetDestination.pomodoro.url)
         }
         .configurationDisplayName("Pomodoro")

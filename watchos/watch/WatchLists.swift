@@ -67,11 +67,16 @@ enum WatchGradesMode { case new, all }
 struct WatchGradesView: View {
     let mode: WatchGradesMode
     @AppStorage(WidgetSnapshotStore.dataKey, store: WidgetSnapshotStore.defaults) private var snapshotData = Data()
+    @AppStorage("lumaris.notes.sort") private var notesSort = "noteDate"
 
     private var items: [[String: Any]] {
         _ = snapshotData
         let key = mode == .new ? "newGrades" : "allGrades"
-        return WatchPayloads.items(key, "grades")
+        return WatchPayloads.items(key, "grades").sorted { left, right in
+            let leftDate = notesSort == "addedAt" ? J.str(left, "dateSaisie") : J.str(left, "date")
+            let rightDate = notesSort == "addedAt" ? J.str(right, "dateSaisie") : J.str(right, "date")
+            return leftDate > rightDate
+        }
     }
 
     var body: some View {
@@ -216,23 +221,40 @@ struct WatchCoursesView: View {
 /// Devoirs ÉcoleDirecte non faits.
 struct WatchHomeworksView: View {
     @AppStorage(WidgetSnapshotStore.dataKey, store: WidgetSnapshotStore.defaults) private var snapshotData = Data()
+    @AppStorage("lumaris.homework.grouping") private var homeworkGrouping = "day"
 
     private var items: [[String: Any]] {
         _ = snapshotData
         return WatchPayloads.items("homeworksOpen", "items")
     }
 
+    private var groups: [(String, [[String: Any]])] {
+        let grouped = Dictionary(grouping: items) { item -> String in
+            switch homeworkGrouping {
+            case "subject": return J.str(item, "subject").isEmpty ? "Sans matière" : J.str(item, "subject")
+            case "type": return J.str(item, "kind").isEmpty ? "Devoir" : J.str(item, "kind")
+            default: return J.str(item, "date").prefix(10).isEmpty ? "Sans date" : String(J.str(item, "date").prefix(10))
+            }
+        }
+        return grouped.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            .compactMap { key in grouped[key].map { (key, $0) } }
+    }
+
     var body: some View {
         List {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, h in
-                NavigationLink {
-                    WatchHomeworkDetailView(homework: h)
-                } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(J.str(h, "title").isEmpty ? "Devoir" : J.str(h, "title"))
-                            .font(.headline).lineLimit(2)
-                        Text([J.str(h, "subject"), J.str(h, "date")].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            ForEach(groups, id: \.0) { group in
+                Section(group.0 == "Sans date" ? group.0 : homeworkGrouping == "day" ? watchDayLabel(group.0) : group.0) {
+                    ForEach(Array(group.1.enumerated()), id: \.offset) { _, h in
+                        NavigationLink {
+                            WatchHomeworkDetailView(homework: h)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(J.str(h, "title").isEmpty ? "Devoir" : J.str(h, "title"))
+                                    .font(.headline).lineLimit(2)
+                                Text([J.str(h, "subject"), J.str(h, "date")].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
                     }
                 }
             }
@@ -245,6 +267,11 @@ struct WatchHomeworksView: View {
             }
         }
     }
+}
+
+private func watchDayLabel(_ key: String) -> String {
+    guard let date = ISO8601DateFormatter().date(from: key + "T12:00:00Z") else { return key }
+    return date.formatted(date: .abbreviated, time: .omitted)
 }
 
 private struct WatchHomeworkDetailView: View {

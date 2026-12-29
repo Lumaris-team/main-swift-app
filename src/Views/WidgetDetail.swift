@@ -12,6 +12,7 @@ struct WidgetDetail: View {
     @State private var refreshAfterDeck = false
     @State private var homeworkDay = "all"
     @AppStorage("lumaris.notes.layout") private var notesLayout = "list"
+    @AppStorage("lumaris.notes.sort") private var notesSort = "noteDate"
     @AppStorage("lumaris.homework.grouping") private var homeworkGrouping = "day"
 
     private struct Deck: Identifiable {
@@ -47,6 +48,12 @@ struct WidgetDetail: View {
         let items: [WidgetSnapshot.Deadline]
     }
 
+    private struct MarkGroup: Identifiable {
+        let subject: String
+        let items: [WidgetSnapshot.Mark]
+        var id: String { subject }
+    }
+
     private var decks: [Deck] {
         let today = J.todayKey()
         return store.chapters.compactMap { chapter -> Deck? in
@@ -67,13 +74,19 @@ struct WidgetDetail: View {
     }
 
     private var sortedMarks: [WidgetSnapshot.Mark] {
-        (snapshot?.marks ?? []).sorted { left, right in
-            let l = parsedDate(left.date)
-            let r = parsedDate(right.date)
-            if let l, let r, l != r { return l > r }
-            if l != nil && r == nil { return true }
-            if l == nil && r != nil { return false }
-            return left.id.localizedStandardCompare(right.id) == .orderedAscending
+        WidgetSnapshot.sortedMarks(snapshot?.marks ?? [], byEntryDate: notesSort == "addedAt")
+    }
+
+    private var markGroups: [MarkGroup] {
+        let grouped = Dictionary(grouping: sortedMarks) { mark in
+            let subject = mark.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+            return subject.isEmpty ? "Sans matière" : subject
+        }
+        return grouped.keys.sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+        }.compactMap { subject in
+            guard let items = grouped[subject] else { return nil }
+            return MarkGroup(subject: subject, items: items)
         }
     }
 
@@ -166,30 +179,35 @@ struct WidgetDetail: View {
                             Text(average, format: .number.precision(.fractionLength(2)))
                                 .font(.largeTitle.bold())
                                 .foregroundStyle(store.theme.accent)
+                                .listRowBackground(Color.clear)
                         }
                     }
                     if !sortedMarks.isEmpty {
                         Section {
-                            HStack(spacing: 12) {
+                            HStack(spacing: 10) {
                                 Label("Affichage", systemImage: "rectangle.grid.1x2")
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.secondary)
-                                Spacer(minLength: 4)
-                                Picker("Affichage des notes", selection: $notesLayout) {
-                                    Text("Liste").tag("list")
-                                    Text("Tableau").tag("table")
+                                Spacer(minLength: 2)
+                                HStack(spacing: 6) {
+                                    glassChoice("Liste", selected: notesLayout == "list") { notesLayout = "list" }
+                                    glassChoice("Tableau", selected: notesLayout == "table") { notesLayout = "table" }
                                 }
-                                .labelsHidden()
-                                .pickerStyle(.segmented)
-                                .frame(maxWidth: 190)
                             }
                             .listRowBackground(Color.clear)
 
                             if notesLayout == "table" {
-                                notesTable(sortedMarks)
+                                notesTable()
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
                             } else {
+                                notesSortControls
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
                                 ForEach(sortedMarks) { mark in
                                     noteRow(mark)
+                                        .listRowBackground(Color.clear)
+                                        .listRowSeparator(.hidden)
                                 }
                             }
                         } header: {
@@ -229,11 +247,15 @@ struct WidgetDetail: View {
                     } else {
                         Section {
                             homeworkControls
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
                         }
                         ForEach(homeworkGroups(visibleHomework)) { group in
                             Section {
                                 ForEach(group.items) { homework in
                                     homeworkRow(homework)
+                                        .listRowBackground(Color.clear)
+                                        .listRowSeparator(.hidden)
                                 }
                             } header: {
                                 SectionChip(title: group.title, count: group.items.count,
@@ -256,6 +278,8 @@ struct WidgetDetail: View {
                             deadlineRow(item, showContent: false)
                         }
                         .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
                 }
             }
@@ -291,53 +315,83 @@ struct WidgetDetail: View {
 
     private var homeworkControls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("Regrouper par")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                Picker("Regrouper les devoirs", selection: $homeworkGrouping) {
-                    Text("Jour").tag("day")
-                    Text("Matière").tag("subject")
-                    Text("Type").tag("type")
+                HStack(spacing: 6) {
+                    glassChoice("Jour", selected: homeworkGrouping == "day") { homeworkGrouping = "day" }
+                    glassChoice("Matière", selected: homeworkGrouping == "subject") { homeworkGrouping = "subject" }
+                    glassChoice("Type", selected: homeworkGrouping == "type") { homeworkGrouping = "type" }
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize(horizontal: false, vertical: true)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(homeworkDayOptions) { option in
-                        Button { homeworkDay = option.key } label: {
-                            HStack(spacing: 6) {
-                                Text(option.title)
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(1)
-                                Text("\(option.count)")
-                                    .font(.caption2.weight(.bold).monospacedDigit())
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(store.theme.accent.opacity(0.16), in: Capsule())
-                            }
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 8)
-                            .background {
-                                Capsule().fill(homeworkDay == option.key
-                                    ? store.theme.accent.opacity(0.17) : Color(uiColor: .secondarySystemGroupedBackground))
-                            }
-                            .overlay {
-                                Capsule().strokeBorder(homeworkDay == option.key
-                                    ? store.theme.accent.opacity(0.48) : AppTheme.uiLine, lineWidth: 1)
-                            }
-                            .foregroundStyle(homeworkDay == option.key ? store.theme.accent : Color.primary)
+            FlowLayout(spacing: 8) {
+                ForEach(homeworkDayOptions) { option in
+                    Button { homeworkDay = option.key } label: {
+                        HStack(spacing: 6) {
+                            Text(option.title)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                            Text("\(option.count)")
+                                .font(.caption2.weight(.bold).monospacedDigit())
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(store.theme.accent.opacity(0.16), in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(homeworkDay == option.key ? store.theme.accent.opacity(0.11) : Color.clear,
+                                    in: Capsule())
+                        .liquidGlass()
+                        .overlay {
+                            Capsule().strokeBorder(homeworkDay == option.key
+                                ? store.theme.accent.opacity(0.48) : AppTheme.uiLine, lineWidth: 1)
+                        }
+                        .foregroundStyle(homeworkDay == option.key ? store.theme.accent : Color.primary)
                     }
+                    .buttonStyle(.plain)
                 }
-                .padding(.vertical, 2)
             }
         }
         .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+    }
+
+    private func glassChoice(_ title: String, selected: Bool,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 8)
+                .background(selected ? store.theme.accent.opacity(0.12) : Color.clear, in: Capsule())
+                .liquidGlass()
+                .overlay {
+                    Capsule().strokeBorder(selected ? store.theme.accent.opacity(0.42) : AppTheme.uiLine,
+                                           lineWidth: 1)
+                }
+                .foregroundStyle(selected ? store.theme.accent : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var notesSortControls: some View {
+        HStack(spacing: 10) {
+            Label("Trier par", systemImage: "arrow.up.arrow.down")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Picker("Trier les notes", selection: $notesSort) {
+                Text("Date de la note").tag("noteDate")
+                Text("Date d’ajout").tag("addedAt")
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .tint(store.theme.accent)
+        }
+        .padding(.vertical, 3)
     }
 
     private func noteRow(_ mark: WidgetSnapshot.Mark) -> some View {
@@ -371,60 +425,74 @@ struct WidgetDetail: View {
                     .background(store.theme.accent.opacity(0.11), in: Capsule())
             }
             .contentShape(Rectangle())
-            .padding(.vertical, 4)
+            .themeCard(padding: 12)
         }
         .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
         .accessibilityHint("Ouvre le détail de cette note")
     }
 
-    @ViewBuilder private func notesTable(_ marks: [WidgetSnapshot.Mark]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    tableCell("Matière", width: 120, header: true)
-                    tableCell("Évaluation", width: 190, header: true)
-                    tableCell("Résultat", width: 90, header: true)
-                    tableCell("Date", width: 105, header: true)
-                }
-                .padding(.vertical, 9)
-                .background(store.theme.accent.opacity(0.08))
-                ForEach(marks) { mark in
-                    Button { detailSheet = .mark(mark) } label: {
-                        HStack(spacing: 12) {
-                            tableCell(mark.subject.isEmpty ? "Sans matière" : mark.subject, width: 120)
-                            tableCell(mark.title.isEmpty ? "Évaluation" : mark.title, width: 190)
-                            tableCell(mark.value.isEmpty ? "—" : mark.value, width: 90, accent: true)
-                            tableCell(parsedDate(mark.date)?.formatted(.dateTime.day().month(.abbreviated).year()) ?? "—", width: 105)
-                        }
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                        .overlay(alignment: .bottom) { Rectangle().fill(AppTheme.uiLine).frame(height: 0.5) }
+    @ViewBuilder private func notesTable() -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(markGroups) { group in
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(group.subject)
+                            .font(.headline.weight(.semibold))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Text(group.items.count == 1 ? "1 note" : "\(group.items.count) notes")
+                            .font(.caption.weight(.medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 3)
+
+                    ForEach(group.items) { mark in
+                        Button { detailSheet = .mark(mark) } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Text(mark.title.isEmpty ? "Évaluation" : mark.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .multilineTextAlignment(.leading)
+                                        .lineLimit(3)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(mark.value.isEmpty ? "—" : mark.value)
+                                        .font(.subheadline.weight(.bold).monospacedDigit())
+                                        .foregroundStyle(store.theme.accent)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 6)
+                                        .background(store.theme.accent.opacity(0.12), in: Capsule())
+                                }
+                                HStack(spacing: 7) {
+                                    Text(parsedDate(mark.date)?.formatted(.dateTime.day().month(.abbreviated).year()) ?? "Date inconnue")
+                                    if let term = mark.term, !term.isEmpty { Text("· \(term)") }
+                                    if mark.isNonSignificant == true { Text("· Non comptée") }
+                                }
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .themeCard(padding: 11)
+                            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Ouvre le détail de cette note")
+                    }
                 }
             }
-            .frame(minWidth: 535, alignment: .leading)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
         }
-        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-    }
-
-    private func tableCell(_ text: String, width: CGFloat, header: Bool = false, accent: Bool = false) -> some View {
-        Text(text)
-            .font(header ? .caption.weight(.bold) : (accent ? .subheadline.weight(.bold).monospacedDigit() : .subheadline))
-            .foregroundStyle(header ? Color.secondary : (accent ? store.theme.accent : Color.primary))
-            .lineLimit(header ? 1 : 2)
-            .frame(width: width, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .listRowInsets(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
     }
 
     private func homeworkRow(_ item: WidgetSnapshot.Deadline) -> some View {
         Button { detailSheet = .homework(item) } label: {
             deadlineRow(item, showContent: true)
-                .contentShape(Rectangle())
-                .padding(.vertical, 4)
         }
         .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
         .accessibilityHint("Ouvre le contenu complet du devoir")
     }
 
@@ -441,10 +509,9 @@ struct WidgetDetail: View {
                 Text(item.title.isEmpty ? (showContent ? "Devoir" : "Contrôle") : item.title)
                     .font(.subheadline).foregroundStyle(.primary).lineLimit(2)
                 if showContent, let content = item.content?.trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty {
-                    Text(content)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(3, reservesSpace: false)
-                        .multilineTextAlignment(.leading)
+                    EDHomeworkRichText(content: content, accent: store.theme.accent,
+                                       font: .caption, compact: true)
+                        .foregroundStyle(.secondary)
                 }
                 HStack(spacing: 7) {
                     if let date = item.date {
@@ -461,6 +528,8 @@ struct WidgetDetail: View {
                 .font(.caption.weight(.bold)).foregroundStyle(.tertiary)
                 .padding(.top, 12)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .themeCard(padding: 12)
     }
 
     private func dayKey(_ date: Date) -> String {
@@ -475,11 +544,7 @@ struct WidgetDetail: View {
     }
 
     private func parsedDate(_ value: String) -> Date? {
-        if let date = WidgetSnapshot.civilDay(value) { return date }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "fr_FR")
-        formatter.dateFormat = "dd/MM/yyyy"
-        return formatter.date(from: value)
+        WidgetSnapshot.gradeDate(value)
     }
 
     private func reloadSnapshot() {
@@ -539,8 +604,7 @@ private struct MarkDetailSheet: View {
                             Text(comment).font(.body).textSelection(.enabled)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .themeCard(padding: 16)
                     }
                 }
                 .padding(20)
@@ -556,14 +620,14 @@ private struct MarkDetailSheet: View {
 
     private func dateText(_ raw: String) -> String? {
         guard !raw.isEmpty else { return nil }
-        if let date = WidgetSnapshot.civilDay(raw) { return date.formatted(date: .long, time: .omitted) }
+        if let date = WidgetSnapshot.gradeDate(raw) { return date.formatted(date: .long, time: .omitted) }
         return raw
     }
 
     private func detailCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0, content: content)
-            .padding(.horizontal, 15)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .themeCard(padding: 15)
     }
 
     @ViewBuilder private func detailRow(_ title: String, value: String?) -> some View {
@@ -596,20 +660,23 @@ private struct HomeworkDetailSheet: View {
                             LabeledContent("Type", value: kind).padding(.vertical, 12)
                         }
                     }
-                    .padding(.horizontal, 15)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .themeCard(padding: 15)
 
                     VStack(alignment: .leading, spacing: 9) {
                         Text("Contenu du devoir").font(.headline)
                         let content = item.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                        Text(content.isEmpty ? "ÉcoleDirecte n’a pas fourni de contenu pour ce devoir." : content)
-                            .font(.body)
-                            .foregroundStyle(content.isEmpty ? .secondary : .primary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if content.isEmpty {
+                            Text("ÉcoleDirecte n’a pas fourni de contenu pour ce devoir.")
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            EDHomeworkRichText(content: content, accent: accent, font: .body)
+                                .foregroundStyle(.primary)
+                        }
                     }
-                    .padding(16)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .themeCard(padding: 16)
                 }
                 .padding(20)
             }
@@ -620,6 +687,32 @@ private struct HomeworkDetailSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .frostedSheet()
+    }
+}
+
+private struct EDHomeworkRichText: View {
+    let content: String
+    let accent: Color
+    let font: Font
+    var compact = false
+
+    private var formatted: AttributedString {
+        (try? AttributedString(markdown: content, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(content)
+    }
+
+    @ViewBuilder
+    var body: some View {
+        if compact {
+            Text(formatted)
+                .font(font)
+                .lineLimit(3, reservesSpace: false)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            MarkdownText(text: content, accent: accent, font: font)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

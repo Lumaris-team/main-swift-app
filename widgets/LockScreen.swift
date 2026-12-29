@@ -2,6 +2,12 @@ import SwiftUI
 import WidgetKit
 
 extension TileContent {
+    private var shouldHideNextCourse: Bool {
+        guard tile == .course, let snapshot = entry.snapshot,
+              (snapshot.scheduleUntil ?? .distantPast) > now else { return false }
+        return snapshot.upcomingWithinTwoHours(at: now) == nil
+    }
+
     private var lockText: (title: String, detail: String) {
         guard let s = entry.snapshot else { return ("Lumaris","Ouvre l’app") }
         if (tile == .cards && s.cardsUpdated == nil) || (tile == .tasks && s.tasks == nil) ||
@@ -23,25 +29,30 @@ extension TileContent {
     }
 
     @ViewBuilder var accessory: some View {
-        let value = lockText
-        switch family {
-        case .accessoryInline:
-            Label(value.title + " · " + value.detail, systemImage: tile.symbol)
-        case .accessoryCircular:
-            ZStack {
-                AccessoryWidgetBackground()
-                VStack(spacing: 0) {
-                    Image(systemName:tile.symbol).font(.caption).widgetAccentable()
-                    if let s = entry.snapshot, tile != .cards || s.cardsUpdated != nil {
-                        Text("\(tile == .cards ? s.cardsDue : s.tasksRemaining)").font(.headline.bold())
-                    } else { Text("–") }
+        if shouldHideNextCourse {
+            EmptyView()
+        } else {
+            let value = lockText
+            switch family {
+            case .accessoryInline:
+                Label(value.title + " · " + value.detail, systemImage: tile.symbol)
+            case .accessoryCircular:
+                ZStack {
+                    AccessoryWidgetBackground()
+                    VStack(spacing: 0) {
+                        Image(systemName:tile.symbol).font(.caption).widgetAccentable()
+                        if let s = entry.snapshot, tile != .cards || s.cardsUpdated != nil {
+                            Text("\(tile == .cards ? s.cardsDue : s.tasksRemaining)").font(.headline.bold())
+                        } else { Text("–") }
+                    }
                 }
-            }.accessibilityElement(children:.ignore).accessibilityLabel(value.title)
-        default:
-            VStack(alignment: .leading, spacing: 1) {
-                Label(value.title,systemImage:tile.symbol).font(.headline).widgetAccentable()
-                Text(value.detail).font(.caption).foregroundStyle(.secondary)
-            }.lineLimit(1).minimumScaleFactor(0.75)
+                .accessibilityElement(children:.ignore).accessibilityLabel(value.title)
+            default:
+                VStack(alignment: .leading, spacing: 1) {
+                    Label(value.title,systemImage:tile.symbol).font(.headline).widgetAccentable()
+                    Text(value.detail).font(.caption).foregroundStyle(.secondary)
+                }.lineLimit(1).minimumScaleFactor(0.75)
+            }
         }
     }
 }

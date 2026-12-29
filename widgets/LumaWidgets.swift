@@ -3,6 +3,8 @@ import SwiftUI
 import WidgetKit
 
 private struct LumaLaunchView: View {
+    let appearance: WidgetAppearance
+
     private var palette: LumaPalette {
         LumaPalette(rawValue: UserDefaults(suiteName: WidgetSnapshotStore.suiteName)?.string(forKey: "luma.palette") ?? "aurora") ?? .aurora
     }
@@ -13,14 +15,17 @@ private struct LumaLaunchView: View {
             Text("Assistant vocal").font(.caption2).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .containerBackground(for: .widget) { Color.black.opacity(0.88) }
+        .widgetTypography(appearance)
+        .containerBackground(for: .widget) { WidgetAppearanceSurface(appearance: appearance) }
         .widgetURL(WidgetDestination.luma.url)
     }
 }
 
 struct LumaLaunchWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "LumaLaunchWidget", provider: SnapshotProvider(tile: .today)) { _ in LumaLaunchView() }
+        StaticConfiguration(kind: "LumaLaunchWidget", provider: SnapshotProvider(tile: .today)) { entry in
+            LumaLaunchView(appearance: entry.snapshot?.widgetAppearance ?? WidgetAppearance())
+        }
             .configurationDisplayName("Luma")
             .description("Ouvre l’assistante vocale Lumaris.")
             .supportedFamilies([.systemSmall, .systemMedium])
@@ -39,9 +44,12 @@ struct LumaLiveActivity: Widget {
                 .widgetURL(stopURL)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.center) {
+                DynamicIslandExpandedRegion(.bottom) {
                     LumaGalaxy(palette: LumaPalette(rawValue: context.attributes.palette) ?? .aurora, phase: context.state.phase)
-                        .frame(width: 120, height: 54)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 190)
+                        .scaleEffect(1.35)
+                        .clipped()
                 }
             } compactLeading: {
                 LumaGalaxy(palette: LumaPalette(rawValue: context.attributes.palette) ?? .aurora, phase: context.state.phase)

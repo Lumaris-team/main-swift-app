@@ -41,6 +41,10 @@ struct TimetableView: View {
         J.array(data?["cancelledNext3Months"])
     }
 
+    private var modifiedCourses: [[String: Any]] {
+        J.array(data?["modifiedNext3Months"])
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -94,11 +98,21 @@ struct TimetableView: View {
                                 }
                             }
                         }
+                        if !modifiedCourses.isEmpty {
+                            Section("Cours modifiés · 3 prochains mois") {
+                                ForEach(Array(modifiedCourses.enumerated()), id: \.offset) { _, c in
+                                    MacModifiedCourseCard(course: c)
+                                        .listRowBackground(Color.clear)
+                                        .listRowSeparator(.hidden)
+                                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                                }
+                            }
+                        }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .overlay {
-                        if courses.isEmpty && cancelledCourses.isEmpty {
+                        if courses.isEmpty && cancelledCourses.isEmpty && modifiedCourses.isEmpty {
                             ContentUnavailableView("Aucun cours", systemImage: "calendar",
                                                    description: Text("Pas de cours ce jour-là."))
                         }
@@ -226,6 +240,67 @@ private struct MacCancellationCourseCard: View {
             }
             Spacer()
             Text("Annulé").font(.caption2.weight(.semibold)).foregroundStyle(.red)
+        }
+        .themeCard()
+    }
+}
+
+private struct MacModifiedCourseCard: View {
+    let course: [String: Any]
+    private var before: [String: Any]? { J.dict(course["before"]) }
+    private var after: [String: Any] { J.dict(course["after"]) ?? course }
+    private var fields: Set<String> { Set(course["changedFields"] as? [String] ?? []) }
+
+    private func dateLabel(_ value: String) -> String {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "fr_FR")
+        parser.timeZone = TimeZone(identifier: "Europe/Paris")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let date = parser.date(from: value) else { return value.isEmpty ? "Date à confirmer" : value }
+        let output = DateFormatter()
+        output.locale = parser.locale
+        output.timeZone = parser.timeZone
+        output.dateFormat = "EEEE d MMMM"
+        return output.string(from: date).capitalized
+    }
+
+    private func schedule(_ value: [String: Any]) -> String {
+        let start = J.str(value, "horaireDebut")
+        let end = J.str(value, "horaireFin")
+        let time = start.isEmpty ? "" : " · \(start)\(end.isEmpty ? "" : "–\(end)")"
+        return "\(dateLabel(J.str(value, "date")))\(time)"
+    }
+
+    private var lines: [String] {
+        guard let before else { return ["Modification signalée par ÉcoleDirecte · \(schedule(after))"] }
+        var result: [String] = []
+        if fields.contains("date") || fields.contains("horaireDebut") || fields.contains("horaireFin") {
+            result.append("Horaire · \(schedule(before)) → \(schedule(after))")
+        }
+        if fields.contains("salle") {
+            result.append("Salle · \(J.str(before, "salle").isEmpty ? "Non précisée" : J.str(before, "salle")) → \(J.str(after, "salle").isEmpty ? "Non précisée" : J.str(after, "salle"))")
+        }
+        if fields.contains("subject") {
+            result.append("Matière · \(J.str(before, "subject").isEmpty ? "Cours" : J.str(before, "subject")) → \(J.str(after, "subject").isEmpty ? "Cours" : J.str(after, "subject"))")
+        }
+        return result.isEmpty ? ["Modification signalée par ÉcoleDirecte · \(schedule(after))"] : result
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "calendar.badge.clock")
+                .foregroundStyle(.blue)
+                .frame(width: 34, height: 34)
+                .background(.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(J.str(course, "subject").isEmpty ? "Cours" : J.str(course, "subject"))
+                    .font(.body.weight(.semibold))
+                ForEach(lines, id: \.self) { line in
+                    Text(line).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer()
+            Text("Modifié").font(.caption2.weight(.semibold)).foregroundStyle(.blue)
         }
         .themeCard()
     }

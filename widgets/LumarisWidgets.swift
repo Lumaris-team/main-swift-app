@@ -24,7 +24,7 @@ struct SnapshotProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<SnapshotEntry>) -> Void) {
         let now = Date()
         let snapshot = WidgetSnapshotStore.load()
-        let dates = snapshot?.entryDates(from: now) ?? [now]
+        let dates = snapshot?.entryDates(from: now, includeNextCourseVisibilityChanges: tile == .course) ?? [now]
         // Schedule changes locally. A delayed system refresh must not keep
         // yesterday's timetable on screen or show a lesson after it ends.
         completion(Timeline(entries: dates.map { SnapshotEntry(date: $0, snapshot: snapshot) },
@@ -51,8 +51,10 @@ struct WidgetHost: View {
     let entry: SnapshotEntry
 
     var body: some View {
+        let appearance = entry.snapshot?.widgetAppearance ?? WidgetAppearance()
         TileContent(tile: tile, family: family, entry: entry)
-            .containerBackground(for: .widget) { AuroraBackground() }
+            .widgetTypography(appearance)
+            .containerBackground(for: .widget) { WidgetAppearanceSurface(appearance: appearance) }
             .widgetURL(tile.destination(entry).url)
             .privacySensitive(tile != .shortcuts)
     }

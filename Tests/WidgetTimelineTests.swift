@@ -9,6 +9,26 @@ enum WidgetTimelineTests {
         let sunday = WidgetSnapshot.civilDay("2026-03-29",calendar:calendar)!
         let monday = WidgetSnapshot.civilDay("2026-03-30",calendar:calendar)!
         precondition(WidgetSnapshot.civilDay("2026-02-29",calendar:calendar) == nil)
+        precondition(WidgetSnapshot.gradeDate("15/03/2026", calendar: calendar) != nil)
+        precondition(WidgetSnapshot.gradeDate("31/02/2026", calendar: calendar) == nil)
+        let marks = [
+            WidgetSnapshot.Mark(subject: "Maths", title: "Contrôle", value: "12/20",
+                                date: "2026-03-10", enteredAt: "2026-03-12"),
+            WidgetSnapshot.Mark(subject: "Français", title: "Rédaction", value: "15/20",
+                                date: "2026-03-11", enteredAt: "2026-03-09"),
+        ]
+        precondition(WidgetSnapshot.sortedMarks(marks, byEntryDate: false, calendar: calendar).first?.subject == "Français")
+        precondition(WidgetSnapshot.sortedMarks(marks, byEntryDate: true, calendar: calendar).first?.subject == "Maths")
+        let edHTML = "<p>Lire <strong>attentivement</strong> :</p><ul><li>Faire les exercices 1 &amp; 2</li><li>Écrire&nbsp;une phrase.</li></ul>"
+        let cleanedHTML = WidgetSnapshot.cleanHomeworkContent(edHTML)
+        precondition(cleanedHTML.contains("Lire **attentivement** :"))
+        precondition(cleanedHTML.contains("- Faire les exercices 1 & 2"))
+        precondition(cleanedHTML.contains("- Écrire une phrase."))
+        let styledHTML = WidgetSnapshot.cleanHomeworkContent("<span style=\"font-weight: 700\">À faire</span><br><em>Pour lundi</em>")
+        precondition(styledHTML.contains("**À faire**"))
+        precondition(styledHTML.contains("*Pour lundi*"))
+        let encodedHTML = Data("<p><b>Important</b></p>".utf8).base64EncodedString()
+        precondition(WidgetSnapshot.cleanHomeworkContent(encodedHTML) == "**Important**")
         precondition(monday.timeIntervalSince(sunday) == 23 * 3600)
         func clock(_ text: String) -> Date? {
             WidgetSnapshot.lessonTime(text,on:sunday,calendar:calendar)
@@ -33,6 +53,17 @@ enum WidgetTimelineTests {
         precondition(snapshot.upcoming(at:sunday)?.subject == "Maths")
         precondition(snapshot.upcoming(at:end)?.subject == "Musique")
         precondition(snapshot.upcoming(at:monday)?.subject == "Français")
+        var lockScreenSnapshot = WidgetSnapshot()
+        let justOutsideWindow = start.addingTimeInterval(2 * 60 * 60 + 1)
+        lockScreenSnapshot.courses = [
+            .init(subject:"Trop tard",room:"",start:justOutsideWindow,end:justOutsideWindow.addingTimeInterval(3600))
+        ]
+        precondition(lockScreenSnapshot.upcomingWithinTwoHours(at:start) == nil)
+        let revealAt = justOutsideWindow.addingTimeInterval(-2 * 60 * 60)
+        precondition(lockScreenSnapshot.entryDates(from:start,includeNextCourseVisibilityChanges:true,calendar:calendar).contains(revealAt))
+        precondition(lockScreenSnapshot.upcomingWithinTwoHours(at:revealAt)?.subject == "Trop tard")
+        lockScreenSnapshot.courses?.append(.init(subject:"En cours",room:"",start:start.addingTimeInterval(-1800),end:start.addingTimeInterval(1800)))
+        precondition(lockScreenSnapshot.upcomingWithinTwoHours(at:start)?.subject == "En cours")
         precondition(snapshot.classes(on:sunday,calendar:calendar).count == 2)
         precondition(snapshot.classes(on:monday,calendar:calendar).count == 1)
         precondition(snapshot.nextExam(at:end,calendar:calendar)?.title == "Oral")
@@ -45,7 +76,7 @@ enum WidgetTimelineTests {
         precondition(decoded.courses == snapshot.courses)
         let legacy = try JSONDecoder().decode(WidgetSnapshot.self, from:JSONEncoder().encode(WidgetSnapshot()))
         precondition(legacy.courses == nil)
-        for link in [WidgetDestination.planning,.newTask,.grades,.review,.tomorrow,.exams,.homework,.assistant,.tasks,.home] {
+        for link in [WidgetDestination.planning,.newTask,.grades,.review,.tomorrow,.exams,.homework,.assistant,.tasks,.home,.luma] {
             precondition(WidgetDestination(url:link.url) == link)
         }
         for url in ["https://widget/tasks","lumaris://other/tasks","lumaris://widget/unknown","lumaris://widget/tasks?account=someone","lumaris://widget/tasks/other"] {

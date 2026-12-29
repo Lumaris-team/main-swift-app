@@ -20,6 +20,7 @@ struct LumaAssistantView: View {
     @StateObject private var voice = LumaVoiceEngine()
     @StateObject private var activity = LumaActivityManager.shared
     @AppStorage("luma.palette", store: UserDefaults(suiteName: WidgetSnapshotStore.suiteName)) private var paletteRaw = LumaPalette.aurora.rawValue
+    @AppStorage("luma.voice.muted") private var speechMuted = false
     @State private var messages: [LumaMessage] = []
     @State private var draft = ""
     @State private var phase: LumaActivityPhase?
@@ -35,6 +36,8 @@ struct LumaAssistantView: View {
     @State private var isBouncing = false
     @State private var error: String?
     @State private var stoppedByUser = false
+    @State private var listenOnlyMode = false
+    @State private var lockedTranscript = ""
     @State private var sessionEpoch = 0
     @State private var activeRequestID: UUID?
     @State private var activeRequest: Task<Void, Never>?
@@ -53,6 +56,14 @@ struct LumaAssistantView: View {
                 Menu {
                     Button { voiceMode = true } label: { Label("Assistant vocal", systemImage: "waveform") }
                     Button { switchToChat() } label: { Label("Passer en chat", systemImage: "text.bubble") }
+                    Button { toggleListenOnly() } label: {
+                        Label(listenOnlyMode ? "Désactiver l’écoute seule" : "Activer l’écoute seule",
+                              systemImage: listenOnlyMode ? "lock.fill" : "lock.open")
+                    }
+                    Button { toggleMute() } label: {
+                        Label(speechMuted ? "Rétablir la voix" : "Couper la voix",
+                              systemImage: speechMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    }
                     Button { showSettings = true } label: { Label("Réglages de Luma", systemImage: "slider.horizontal.3") }
                     Button(role: .destructive) { showReset = true } label: { Label("Effacer la conversation", systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -65,9 +76,21 @@ struct LumaAssistantView: View {
         .sheet(isPresented: $showSettings) { paletteSettings }
         .task {
             voice.onFinalTranscript = { text in
-                submit(text, fromVoice: true)
+                if listenOnlyMode {
+                    lockedTranscript = [lockedTranscript, text].filter { !$0.isEmpty }.joined(separator: " ")
+                    statusText = lockedTranscript
+                    Task { await startListeningForCurrentMode() }
+                } else {
+                    let combined = [lockedTranscript, text].filter { !$0.isEmpty }.joined(separator: " ")
+                    lockedTranscript = ""
+                    submit(combined, fromVoice: true)
+                }
             }
             voice.onRecognitionFailure = { message in
+                if listenOnlyMode && message.hasPrefix("Je ne t’ai pas entendue") {
+                    Task { await startListeningForCurrentMode() }
+                    return
+                }
                 error = message
                 phase = nil
                 statusText = nil
@@ -80,17 +103,19 @@ struct LumaAssistantView: View {
                 activity.update(phase: next)
             }
             voice.onSpeechFinished = {
-                guard voiceMode, !stoppedByUser, !isLoading else { phase = nil; return }
-                Task { await toggleListening() }
+                guard voiceMode, !stoppedByUser, !isLoading, !speechMuted else { phase = nil; return }
+                Task { await startListeningForCurrentMode() }
             }
             async let historyTask = loadHistory()
             async let paletteTask = loadPalette()
-            await historyTask
-            await paletteTask
+            // Le widget Luma doit entrer directement en écoute : le démarrage
+            // vocal ne dépend pas du temps de réponse de l'historique ou des préférences.
             if startListeningOnAppear && !autoStartConsumed {
                 autoStartConsumed = true
                 await toggleListening()
             }
+            await historyTask
+            await paletteTask
         }
         .onReceive(NotificationCenter.default.publisher(for: .lumaStopRequested)) { _ in
             stoppedByUser = true
@@ -102,6 +127,8 @@ struct LumaAssistantView: View {
             voice.stopAll()
             phase = nil
             statusText = nil
+            listenOnlyMode = false
+            lockedTranscript = ""
         }
         .onDisappear {
             stoppedByUser = true
@@ -111,6 +138,8 @@ struct LumaAssistantView: View {
             activeRequestID = nil
             voice.stopAll()
             activity.stop()
+            listenOnlyMode = false
+            lockedTranscript = ""
         }
         .background { store.theme.backgroundView() }
     }
@@ -161,8 +190,35 @@ struct LumaAssistantView: View {
                     .font(.caption.weight(.semibold)).tracking(1.4).textCase(.uppercase)
                     .foregroundStyle(palette.colors[0]).contentTransition(.opacity)
                 if voice.isListening {
-                    Text("Envoi après 3 secondes de silence")
+                    Text(listenOnlyMode ? "Aucune réponse avant le déverrouillage" : "Envoi après 3 secondes de silence")
                         .font(.caption2).foregroundStyle(.tertiary)
+                }
+                HStack(spacing: 8) {
+                    Button { toggleListenOnly() } label: {
+                        Label(listenOnlyMode ? "Écoute seule" : "Verrouiller", systemImage: listenOnlyMode ? "lock.fill" : "lock.open")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12).frame(height: 34)
+                            .foregroundStyle(listenOnlyMode ? palette.colors[0] : .secondary)
+                            .background(listenOnlyMode ? palette.colors[0].opacity(0.16) : AppTheme.uiPanel, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(listenOnlyMode ? "Désactiver l’écoute seule" : "Activer l’écoute seule")
+                    .accessibilityAddTraits(listenOnlyMode ? .isSelected : [])
+                    Button { toggleMute() } label: {
+                        Label(speechMuted ? "Voix coupée" : "Voix", systemImage: speechMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12).frame(height: 34)
+                            .foregroundStyle(speechMuted ? .secondary : palette.colors[0])
+                            .background(AppTheme.uiPanel, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(speechMuted ? "Rétablir la voix de Luma" : "Couper la voix de Luma")
+                }
+                if listenOnlyMode && !listenOnlyTranscript.isEmpty {
+                    Text(listenOnlyTranscript)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).lineLimit(2)
+                        .padding(.horizontal, 20)
                 }
                 Button {
                     if voice.isListening { voice.finishListening() }
@@ -230,10 +286,19 @@ struct LumaAssistantView: View {
 
     private var phaseLabel: String {
         if !historyLoaded { return "Je prépare notre conversation" }
+        if listenOnlyMode { return voice.isVoiceActive ? "Écoute seule · je t’entends" : "Écoute seule · je garde le silence" }
         if voice.isListening { return voice.isVoiceActive ? "Je t’entends" : "Je t’écoute" }
         if isLoading { return "Je réfléchis" }
         if voice.isSpeaking { return "Je te réponds" }
         return "Prête quand tu veux"
+    }
+
+    private var listenOnlyTranscript: String {
+        let captured = lockedTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = voice.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !current.isEmpty else { return captured }
+        if captured.isEmpty || captured == current || captured.hasSuffix(current) { return captured.isEmpty ? current : captured }
+        return "\(captured) \(current)"
     }
 
     private func messageBubble(_ message: LumaMessage) -> some View {
@@ -397,11 +462,16 @@ struct LumaAssistantView: View {
     }
 
     private func loadPalette() async {
-        if let prefs = try? await store.api.workspacePrefs(),
-           let row = prefs["luma.appearance"] as? [String: Any],
-           let value = row["value"] as? String,
-           LumaPalette(rawValue: value) != nil {
-            paletteRaw = value
+        if let prefs = try? await store.api.workspacePrefs() {
+            if let row = prefs["luma.appearance"] as? [String: Any],
+               let value = row["value"] as? String,
+               LumaPalette(rawValue: value) != nil {
+                paletteRaw = value
+            }
+            if let row = prefs["luma.voice.muted"] as? [String: Any],
+               let value = row["value"] as? Bool {
+                speechMuted = value
+            }
         }
     }
 
@@ -422,13 +492,84 @@ struct LumaAssistantView: View {
         if let error = voice.error { self.error = error }
     }
 
+    private func startListeningForCurrentMode() async {
+        guard voiceMode, !stoppedByUser, !isLoading else { return }
+        if voice.isSpeaking { voice.stopSpeaking() }
+        if !voice.isListening { await voice.startListening() }
+        guard voice.isListening else {
+            if let error = voice.error { self.error = error }
+            return
+        }
+        let next: LumaActivityPhase = voice.isVoiceActive ? .hearing : .listening
+        phase = next
+        activity.begin(phase: next, palette: palette)
+    }
+
+    private func toggleListenOnly() {
+        if !voiceMode { voiceMode = true }
+        stoppedByUser = false
+        if listenOnlyMode {
+            let current = voice.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            let buffered = lockedTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+            let combined = [buffered, current].filter { !$0.isEmpty }.joined(separator: " ")
+            listenOnlyMode = false
+            lockedTranscript = ""
+            statusText = nil
+            if !combined.isEmpty {
+                voice.stopListening(cancel: true)
+                submit(combined, fromVoice: true)
+            } else if !voice.isListening {
+                Task { await startListeningForCurrentMode() }
+            }
+            return
+        }
+
+        let alreadyListening = voice.isListening
+        listenOnlyMode = true
+        lockedTranscript = ""
+        error = nil
+        if isLoading {
+            sessionEpoch += 1
+            activeRequest?.cancel()
+            activeRequest = nil
+            activeRequestID = nil
+            isLoading = false
+            statusText = nil
+        }
+        phase = .listening
+        if alreadyListening {
+            activity.update(phase: voice.isVoiceActive ? .hearing : .listening)
+        } else {
+            voice.stopAll()
+            Task { await startListeningForCurrentMode() }
+        }
+    }
+
+    private func toggleMute() {
+        speechMuted.toggle()
+        let value = speechMuted
+        Task { try? await store.api.workspacePrefPut(setting: "luma.voice.muted", value: value) }
+        if speechMuted {
+            voice.stopSpeaking()
+            if voiceMode && !listenOnlyMode && !isLoading && !voice.isListening {
+                Task { await startListeningForCurrentMode() }
+            }
+        }
+    }
+
     private func switchToChat() {
+        let heard = listenOnlyMode ? listenOnlyTranscript : ""
         voiceMode.toggle()
-        if !voiceMode { voice.stopAll(); activity.stop(); phase = nil }
+        if !voiceMode {
+            if !heard.isEmpty { draft = heard }
+            listenOnlyMode = false; lockedTranscript = ""
+            voice.stopAll(); activity.stop(); phase = nil
+        }
     }
 
     private func submit(_ raw: String, fromVoice: Bool) {
         guard !isLoading else { return }
+        guard !fromVoice || !listenOnlyMode else { return }
         guard !fromVoice || !stoppedByUser else { return }
         if !fromVoice {
             stoppedByUser = false
@@ -439,7 +580,7 @@ struct LumaAssistantView: View {
 
     private func send(_ raw: String, fromVoice: Bool) async {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isLoading else { return }
+        guard !text.isEmpty, !isLoading, !listenOnlyMode else { return }
         let requestEpoch = sessionEpoch
         let requestID = UUID()
         activeRequestID = requestID
@@ -447,12 +588,15 @@ struct LumaAssistantView: View {
         if !fromVoice { draft = "" }
         isLoading = true; error = nil; phase = .thinking; statusText = nil
         if fromVoice { activity.update(phase: .thinking) }
-        if voiceMode { voice.speak("Je réfléchis.") }
+        if voiceMode && !speechMuted { voice.speak("Je réfléchis.") }
         defer {
             if activeRequestID == requestID {
                 activeRequestID = nil
                 activeRequest = nil
                 isLoading = false
+                if voiceMode && !listenOnlyMode && fromVoice && !stoppedByUser && (speechMuted || !voice.isSpeaking) {
+                    Task { await startListeningForCurrentMode() }
+                }
             }
         }
         do {
@@ -464,7 +608,7 @@ struct LumaAssistantView: View {
                 phase = phaseName == "lecture" ? .thinking : .thinking
                 if let line = event["text"] as? String {
                     statusText = line
-                    if voiceMode { voice.speak(line) }
+                    if voiceMode && !speechMuted { voice.speak(line) }
                 }
                 activity.update(phase: .thinking)
             }
@@ -479,7 +623,7 @@ struct LumaAssistantView: View {
             if voiceMode {
                 phase = .speaking
                 activity.update(phase: .speaking)
-                voice.speak(reply)
+                if !speechMuted { voice.speak(reply) }
             } else { phase = nil }
         } catch {
             guard requestEpoch == sessionEpoch, !stoppedByUser else { return }
@@ -490,11 +634,20 @@ struct LumaAssistantView: View {
     }
 
     private func confirm(_ item: LumaPending, yes: Bool) async {
+        guard !isLoading else { return }
+        isLoading = true
+        if voiceMode { voice.stopListening(cancel: true); phase = .thinking }
+        defer {
+            isLoading = false
+            if voiceMode && !stoppedByUser && (listenOnlyMode || speechMuted || !voice.isSpeaking) {
+                Task { await startListeningForCurrentMode() }
+            }
+        }
         do {
             let result = try await store.api.lumaConfirm(item.id, confirm: yes)
             let line = yes && result["confirmed"] as? Bool == true ? "C’est fait." : "D’accord, je n’ai rien changé."
             messages.append(LumaMessage(role: "assistant", text: line))
-            if voiceMode { voice.speak(line) }
+            if voiceMode && !listenOnlyMode && !speechMuted { voice.speak(line) }
             pending = nil; pendingDetailsExpanded = false
         } catch { self.error = error.localizedDescription }
     }

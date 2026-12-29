@@ -128,7 +128,6 @@ struct TileContent: View {
             }
         }
         .buttonStyle(.plain)
-        .fontDesign(.rounded)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 

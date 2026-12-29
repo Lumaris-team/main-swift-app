@@ -117,13 +117,30 @@ extension TileContent {
     }
 
     @ViewBuilder func cancelled(_ s: WidgetSnapshot) -> some View {
-        let list = (s.courses ?? []).filter { $0.cancelled && $0.end > now }
-        if let c = list.first {
-            Spacer(minLength: 2)
-            hero(c.start.clock)
-            Text(c.start.dayLabel(since: now)).font(.caption.weight(.medium))
-            Spacer(minLength: 2)
-            focus(c.subject, list.count > 1 ? "+ \(list.count - 1) " + (list.count == 2 ? "autre" : "autres") : "Cours annulé")
+        let list = (s.courses ?? []).filter { $0.cancelled && $0.end > now }.sorted { $0.start < $1.start }
+        if !list.isEmpty {
+            let limit = crowded ? 2 : 3
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(list.prefix(limit).enumerated()), id: \.offset) { _, course in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(course.subject)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Text(course.start.formatted(.dateTime.locale(Locale(identifier: "fr_FR")).weekday(.wide).day().month(.wide)))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if list.count > limit {
+                    Text("+ \(list.count - limit) autre\(list.count - limit == 1 ? "" : "s")")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.top, 5)
         } else if (s.scheduleUntil ?? .distantPast) <= now {
             refreshHint
         } else {

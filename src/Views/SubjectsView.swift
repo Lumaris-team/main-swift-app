@@ -2127,6 +2127,7 @@ struct FlashcardReviewSheet: View {
         .buttonStyle(.plain)
     }
 
+    @MainActor
     private func grade(_ q: Int) async {
         guard let card = current else { return }
         saving = true
@@ -2141,7 +2142,10 @@ struct FlashcardReviewSheet: View {
             if q < 3 { failed.append(card) }
             index += 1
             flipped = false
-            if index >= queue.count { done = true }
+            if index >= queue.count {
+                done = true
+                LumarisHaptics.flashcardsCompleted()
+            }
         } catch {
             self.error = error.localizedDescription
         }

@@ -15,6 +15,8 @@ struct LumarisWatchApp: App {
 
 struct WatchRootView: View {
     @EnvironmentObject var auth: AuthManager
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("lumaris.settings.reduceMotion") private var reduceMotion = false
 
     var body: some View {
         Group {
@@ -24,5 +26,6 @@ struct WatchRootView: View {
                 WatchLoginView()
             }
         }
+        .environment(\.accessibilityReduceMotion, systemReduceMotion || reduceMotion)
     }
 }

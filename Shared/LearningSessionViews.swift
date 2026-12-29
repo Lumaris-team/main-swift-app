@@ -273,6 +273,9 @@ struct LearningSessionRunnerView: View {
     @State private var error: String?
     @State private var result: [String: Any]?
     @State private var answeredQuestion: [String: Any]?
+    #if os(iOS)
+    @State private var completionHapticSent = false
+    #endif
     @State private var questionStartedAt = Date()
     @State private var lastCheckpointAt = Date()
     @State private var secondsLeft: Int?
@@ -957,6 +960,12 @@ struct LearningSessionRunnerView: View {
             let response = try await store.api.learning("session-answer", request)
             answeredQuestion = question
             result = J.dict(response["result"])
+            #if os(iOS)
+            if ["test", "exercise"].contains(activityType),
+               let answerResult = J.dict(response["result"]), answerResult["correct"] != nil {
+                LumarisHaptics.answerResult(correct: J.bool(answerResult, "correct"))
+            }
+            #endif
             session = J.dict(response["session"]) ?? session
             revealed = false
         } catch {
@@ -981,6 +990,12 @@ struct LearningSessionRunnerView: View {
         defer { isWorking = false }
         do {
             session = try await store.api.learning("session-finish", ["session_id": sessionId])
+            #if os(iOS)
+            if !completionHapticSent {
+                completionHapticSent = true
+                LumarisHaptics.activityCompleted()
+            }
+            #endif
         } catch {
             self.error = error.localizedDescription
         }

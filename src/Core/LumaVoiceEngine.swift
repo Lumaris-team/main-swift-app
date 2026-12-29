@@ -20,6 +20,7 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
     private let synthesizer = AVSpeechSynthesizer()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+    private var listeningGeneration = 0
     private var tapInstalled = false
     private var silenceTask: Task<Void, Never>?
     private var lastMeterUpdate = 0.0
@@ -32,11 +33,14 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
     }
 
     func startListening() async {
-        guard !isListening else { return }
+        guard !isListening, !isSpeaking, !synthesizer.isSpeaking else { return }
         guard let recognizer, recognizer.isAvailable else { error = "La reconnaissance vocale est indisponible."; return }
         let authorized = await requestPermissions()
         guard authorized else { error = "Autorise le micro et la reconnaissance vocale dans Réglages."; return }
+        guard !isListening, !isSpeaking, !synthesizer.isSpeaking else { return }
         stopListening(cancel: true)
+        listeningGeneration += 1
+        let generation = listeningGeneration
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
@@ -76,6 +80,7 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
                     if failure != nil {
                         Task { @MainActor in
                             guard let self else { return }
+                            guard self.listeningGeneration == generation else { return }
                             let wasListening = self.isListening
                             guard wasListening else { return }
                             let message = "La reconnaissance vocale s’est interrompue. Réessaie dans un endroit plus calme."
@@ -88,7 +93,7 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
                 }
                 let text = result.bestTranscription.formattedString
                 Task { @MainActor in
-                    guard let self, self.isListening else { return }
+                    guard let self, self.isListening, self.listeningGeneration == generation else { return }
                     if text != self.transcript {
                         self.transcript = text
                         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -104,6 +109,7 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
     }
 
     func stopListening(cancel: Bool = false) {
+        listeningGeneration += 1
         silenceTask?.cancel()
         silenceTask = nil
         if audioEngine.isRunning { audioEngine.stop() }
@@ -138,6 +144,7 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
     func speak(_ text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { onSpeechFinished?(); return }
+        stopListening(cancel: true)
         let utterance = AVSpeechUtterance(string: clean)
         utterance.voice = AVSpeechSynthesisVoice.speechVoices()
             .filter { $0.language.lowercased().hasPrefix("fr") }
@@ -150,10 +157,14 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
         isSpeaking = true
     }
 
-    func stopAll() {
-        stopListening(cancel: true)
+    func stopSpeaking() {
         synthesizer.stopSpeaking(at: .immediate)
         isSpeaking = false
+    }
+
+    func stopAll() {
+        stopListening(cancel: true)
+        stopSpeaking()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 

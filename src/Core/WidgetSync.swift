@@ -462,84 +462,16 @@ enum WidgetSync {
 
     private static func hwContent(_ d: [String: Any]) -> String {
         if let af = J.dict(d["aFaire"]) {
-            if let value = J.optStr(af, "contenu"), !value.isEmpty { return cleanHomeworkContent(value) }
+            if let value = J.optStr(af, "contenu"), !value.isEmpty { return WidgetSnapshot.cleanHomeworkContent(value) }
             if let session = J.dict(af["contenuDeSeance"]), let value = J.optStr(session, "contenu"), !value.isEmpty {
-                return cleanHomeworkContent(value)
+                return WidgetSnapshot.cleanHomeworkContent(value)
             }
         }
         if let session = J.dict(d["contenuDeSeance"]), let value = J.optStr(session, "contenu"), !value.isEmpty {
-            return cleanHomeworkContent(value)
+            return WidgetSnapshot.cleanHomeworkContent(value)
         }
         let content = J.optStr(d, "contenu") ?? J.optStr(d, "content") ?? ""
-        return cleanHomeworkContent(content)
-    }
-
-    /// ÉcoleDirecte peut renvoyer le contenu détaillé en base64 et en HTML.
-    /// Le worker sait aussi l'enrichir ; ce repli rend les réponses live
-    /// utilisables directement par l'app lorsque le miroir n'est pas servi.
-    private static func cleanHomeworkContent(_ raw: String) -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return "" }
-        if !text.hasPrefix("<"), let decoded = decodeHomeworkBase64(text) { text = decoded }
-        text = text
-            .replacingOccurrences(of: #"(?i)<\s*br\s*/?\s*>"#, with: "\n", options: .regularExpression)
-            .replacingOccurrences(of: #"(?i)</\s*(p|div|li)\s*>"#, with: "\n", options: .regularExpression)
-            .replacingOccurrences(of: #"<[^>]*>"#, with: "", options: .regularExpression)
-        let entities: [(String, String)] = [
-            ("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
-            ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"),
-        ]
-        for (entity, value) in entities {
-            text = text.replacingOccurrences(of: entity, with: value, options: .caseInsensitive)
-        }
-        text = decodeHomeworkNumericEntities(text)
-        return text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n")
-    }
-
-    private static func decodeHomeworkBase64(_ raw: String) -> String? {
-        if raw.contains(where: { $0.isWhitespace }) { return nil }
-        let normalized = raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        guard normalized.count >= 8,
-              normalized.range(of: #"^[A-Za-z0-9+/]*={0,2}$"#, options: .regularExpression) != nil,
-              normalized.count % 4 != 1 else { return nil }
-        let padded = normalized + String(repeating: "=", count: (4 - normalized.count % 4) % 4)
-        guard let data = Data(base64Encoded: padded) else { return nil }
-        let decoded = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252)
-        guard let decoded,
-              !decoded.unicodeScalars.contains(where: {
-                  CharacterSet.controlCharacters.contains($0) && ![9, 10, 13].contains($0.value)
-              }) else { return nil }
-        return decoded
-    }
-
-    private static func decodeHomeworkNumericEntities(_ raw: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: #"&#(x[0-9a-f]+|[0-9]+);"#, options: [.caseInsensitive]) else { return raw }
-        let source = raw as NSString
-        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: source.length))
-        guard !matches.isEmpty else { return raw }
-        var result = ""
-        var cursor = 0
-        for match in matches {
-            result += source.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
-            let code = source.substring(with: match.range(at: 1))
-            let scalarValue: UInt32?
-            if code.lowercased().hasPrefix("x") {
-                scalarValue = UInt32(code.dropFirst(), radix: 16)
-            } else {
-                scalarValue = UInt32(code)
-            }
-            if let scalarValue, let scalar = Unicode.Scalar(scalarValue) {
-                result.append(String(scalar))
-            } else {
-                result += source.substring(with: match.range)
-            }
-            cursor = NSMaxRange(match.range)
-        }
-        result += source.substring(from: cursor)
-        return result
+        return WidgetSnapshot.cleanHomeworkContent(content)
     }
 
     private static func hwKind(_ d: [String: Any]) -> String {

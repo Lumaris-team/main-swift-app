@@ -2,6 +2,9 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject var auth: AuthManager
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("lumaris.settings.density") private var displayDensity = "comfortable"
+    @AppStorage("lumaris.settings.reduceMotion") private var reduceMotion = false
     /// Actions rapides de l'icône — déposées par AppDelegate, routées
     /// comme les deep-links widget (initial: true couvre le cold start).
     @ObservedObject private var shortcutRouter = ShortcutRouter.shared
@@ -39,6 +42,8 @@ struct RootView: View {
         // Le site est toujours color-scheme: dark — textes clairs garantis
         // sur le dégradé, quel que soit le mode du téléphone.
         .environment(\.colorScheme, .dark)
+        .environment(\.accessibilityReduceMotion, systemReduceMotion || reduceMotion)
+        .environment(\.controlSize, displayDensity == "compact" ? .small : .regular)
     }
 }
 
@@ -73,6 +78,8 @@ struct WorkspaceTabs: View {
         case .pomodoro:
             tab = 3
             widgetSheet = .pomodoro
+        case .luma:
+            widgetSheet = .luma
         default: widgetSheet = destination
         }
     }

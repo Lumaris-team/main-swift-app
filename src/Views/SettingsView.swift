@@ -26,6 +26,66 @@ private struct SettingsIndexLabel: View {
     }
 }
 
+private struct SettingsSubpart: Identifiable {
+    let id: String
+    let title: String
+}
+
+/// Chaque grande rubrique garde son propre Form et son propre défilement.
+/// Le menu en haut permet de retrouver une sous-partie sans quitter la rubrique.
+private struct SettingsCategoryPage<Content: View>: View {
+    let title: String
+    let parts: [SettingsSubpart]
+    let refresh: () async -> Void
+    let content: Content
+    @State private var currentPartID: String
+
+    init(title: String, parts: [SettingsSubpart], refresh: @escaping () async -> Void,
+         @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.parts = parts
+        self.refresh = refresh
+        self.content = content()
+        _currentPartID = State(initialValue: parts.first?.id ?? "")
+    }
+
+    private var currentPartTitle: String {
+        parts.first(where: { $0.id == currentPartID })?.title ?? "Sous-parties"
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            Form { content }
+                .scrollContentBackground(.hidden)
+                .softTopScrollEdge()
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if !parts.isEmpty {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Menu {
+                                ForEach(parts) { part in
+                                    Button {
+                                        currentPartID = part.id
+                                        withAnimation(.easeInOut(duration: 0.28)) {
+                                            proxy.scrollTo(part.id, anchor: .top)
+                                        }
+                                    } label: {
+                                        Label(part.title, systemImage: currentPartID == part.id ? "checkmark.circle.fill" : "circle")
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "list.bullet.rectangle")
+                            }
+                            .accessibilityLabel("Sous-partie actuelle : \(currentPartTitle)")
+                        }
+                    }
+                }
+                .refreshable { await refresh() }
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var store: WorkspaceStore
     @EnvironmentObject var auth: AuthManager
@@ -39,14 +99,27 @@ struct SettingsView: View {
     @State private var edPauseMessage: String?
 
     @State private var backgroundType = "gradient"
-    @State private var gradientStyle = "linear"
+    @State private var gradientStyle = "radial"
     @State private var gradientOrientation = "135deg"
-    @State private var color1 = Color(red: 0.043, green: 0.247, blue: 0.569)
-    @State private var color2 = Color(red: 0.110, green: 0.549, blue: 1.0)
-    @State private var color3 = Color(red: 0.545, green: 0.361, blue: 0.965)
-    @State private var solidColor = Color(red: 0.031, green: 0.063, blue: 0.059)
+    @State private var color1 = Color(red: 0.027, green: 0.035, blue: 0.075)
+    @State private var color2 = Color(red: 0.075, green: 0.129, blue: 0.243)
+    @State private var color3 = Color(red: 0.090, green: 0.078, blue: 0.227)
+    @State private var solidColor = Color(red: 0.027, green: 0.035, blue: 0.075)
+    @State private var fontFamily = "Inter, ui-sans-serif, system-ui, sans-serif"
     @State private var fontWeight = "500"
     @State private var fontSize: Double = 16
+    @State private var widgetBackgroundStyle = "lumaris"
+    @State private var widgetGradientStyle = "radial"
+    @State private var widgetGradientOrientation = "135deg"
+    @State private var widgetColor1 = Color(red: 0.027, green: 0.035, blue: 0.075)
+    @State private var widgetColor2 = Color(red: 0.075, green: 0.129, blue: 0.243)
+    @State private var widgetColor3 = Color(red: 0.090, green: 0.078, blue: 0.227)
+    @State private var widgetSolidColor = Color(red: 0.031, green: 0.035, blue: 0.071)
+    @State private var widgetFontFamily = "rounded"
+    @State private var widgetFontWeight = "500"
+    @State private var widgetFontScale = "regular"
+    @State private var widgetFontColorMode = "automatic"
+    @State private var widgetFontColor = Color(red: 0.949, green: 0.941, blue: 0.922)
 
     @State private var stats: [String: Any]?
     @State private var statsLoading = false
@@ -54,6 +127,17 @@ struct SettingsView: View {
     @State private var showAIPrefs = false
     @State private var showExamTemplate = false
     @State private var sessionBusy = false
+    @AppStorage("lumaris.settings.density") private var displayDensity = "comfortable"
+    @AppStorage("lumaris.settings.reduceMotion") private var reduceMotion = false
+    @AppStorage("lumaris.notes.layout") private var notesLayout = "list"
+    @AppStorage("lumaris.notes.sort") private var notesSort = "noteDate"
+    @AppStorage("lumaris.homework.grouping") private var homeworkGrouping = "day"
+    @State private var displayPreferencesLoaded = false
+    @AppStorage(LumarisHaptics.enabledKey) private var hapticsEnabled = true
+    @AppStorage(LumarisHaptics.activityCompletedKey) private var hapticsActivityCompleted = true
+    @AppStorage(LumarisHaptics.correctAnswerKey) private var hapticsCorrectAnswer = true
+    @AppStorage(LumarisHaptics.incorrectAnswerKey) private var hapticsIncorrectAnswer = true
+    @AppStorage(LumarisHaptics.flashcardsCompletedKey) private var hapticsFlashcardsCompleted = true
 
     @State private var saving = false
     @State private var savedFlash = false
@@ -63,7 +147,6 @@ struct SettingsView: View {
 
     private let orientations = ["0deg", "45deg", "90deg", "135deg", "180deg", "225deg", "270deg", "315deg"]
     private let weights = [("400", "Normal"), ("500", "Moyen"), ("600", "Semibold"), ("700", "Gras"), ("800", "Très gras")]
-    private let fontSizes: [Double] = [14, 15, 16, 17, 18, 20, 22, 24, 26, 28]
 
     private var aiPrefsSection: some View {
         Section {
@@ -123,96 +206,340 @@ struct SettingsView: View {
         }
     }
 
-    private var personalizationSection: some View {
-        Section {
-            Picker("Type", selection: $backgroundType) {
-                Text("Dégradé").tag("gradient")
-                Text("Uni").tag("solid")
+    private var sharedDisplayPreferences: some View {
+        Group {
+            Section("Interface et accessibilité") {
+                Picker("Densité", selection: $displayDensity) {
+                    Text("Confortable").tag("comfortable")
+                    Text("Compacte").tag("compact")
+                }
+                Toggle("Réduire les animations", isOn: $reduceMotion)
             }
-            .pickerStyle(.segmented)
+            .id("interface")
 
-            if backgroundType == "gradient" {
-                Picker("Style", selection: $gradientStyle) {
-                    Text("Linéaire").tag("linear")
-                    Text("Radial").tag("radial")
+            Section("Notes") {
+                Picker("Présentation", selection: $notesLayout) {
+                    Text("Liste chronologique").tag("list")
+                    Text("Tableau par matière").tag("table")
+                }
+                Picker("Trier par", selection: $notesSort) {
+                    Text("Date de la note").tag("noteDate")
+                    Text("Date d’ajout").tag("addedAt")
+                }
+            }
+            .id("notes")
+
+            Section("Devoirs") {
+                Picker("Regrouper par défaut", selection: $homeworkGrouping) {
+                    Text("Jour").tag("day")
+                    Text("Matière").tag("subject")
+                    Text("Type").tag("type")
+                }
+            }
+            .id("homework")
+
+            Section {
+                Toggle("Vibrations de Lumaris", isOn: $hapticsEnabled)
+                Toggle("Réponse correcte", isOn: $hapticsCorrectAnswer)
+                    .disabled(!hapticsEnabled)
+                Toggle("Réponse à retravailler", isOn: $hapticsIncorrectAnswer)
+                    .disabled(!hapticsEnabled)
+                Toggle("Fin d’un test ou d’une activité", isOn: $hapticsActivityCompleted)
+                    .disabled(!hapticsEnabled)
+                Toggle("Fin d’une révision flashcards", isOn: $hapticsFlashcardsCompleted)
+                    .disabled(!hapticsEnabled)
+            } header: {
+                Text("Vibrations")
+            } footer: {
+                Text("Réglages propres à cet iPhone. Les vibrations suivent aussi les réglages système de l’appareil.")
+            }
+            .id("haptics")
+
+            if let error {
+                Section("Synchronisation") { Text(error).foregroundStyle(AppTheme.uiDanger).font(.footnote) }
+            }
+        }
+    }
+
+    private func loadDisplayPreferences() async {
+        do {
+            let prefs = try await store.api.workspacePrefs()
+            guard let entry = J.dict(prefs["app.settings.display"]),
+                  let value = J.dict(entry["value"]) else {
+                displayPreferencesLoaded = true
+                return
+            }
+            displayDensity = J.str(value, "density") == "compact" ? "compact" : "comfortable"
+            reduceMotion = (value["reduceMotion"] as? Bool) ?? false
+            notesLayout = J.str(value, "notesLayout") == "subject" ? "table" : "list"
+            notesSort = J.str(value, "notesSort") == "addedAt" ? "addedAt" : "noteDate"
+            let grouping = J.str(value, "homeworkGrouping")
+            homeworkGrouping = ["subject", "type"].contains(grouping) ? grouping : "day"
+        } catch {
+            self.error = "Préférences partagées indisponibles : \(error.localizedDescription)"
+            return
+        }
+        displayPreferencesLoaded = true
+    }
+
+    private func saveDisplayPreferences() {
+        guard displayPreferencesLoaded else { return }
+        let value: [String: Any] = [
+            "density": displayDensity,
+            "reduceMotion": reduceMotion,
+            "notesLayout": notesLayout == "table" ? "subject" : "list",
+            "notesSort": notesSort == "addedAt" ? "addedAt" : "gradeDate",
+            "homeworkGrouping": homeworkGrouping,
+        ]
+        Task {
+            do { try await store.api.workspacePrefPut(setting: "app.settings.display", value: value) }
+            catch { self.error = "Préférences non synchronisées : \(error.localizedDescription)" }
+        }
+    }
+
+    private var personalizationSection: some View {
+        Group {
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(AppAppearancePreset.all) { preset in
+                            Button { applyAppearancePreset(preset) } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ZStack(alignment: .bottomLeading) {
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(Color.clear)
+                                            .background {
+                                                if preset.backgroundType == "solid" {
+                                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                        .fill(AppTheme.hex(preset.solidColor) ?? .black)
+                                                } else {
+                                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                        .fill(LinearGradient(colors: preset.previewColors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                                                }
+                                            }
+                                        HStack(spacing: 4) {
+                                            ForEach(Array(preset.previewColors.enumerated()), id: \.offset) { item in
+                                                let color = item.element
+                                                Circle().fill(color).frame(width: 9, height: 9)
+                                                    .overlay(Circle().stroke(.white.opacity(0.3), lineWidth: 0.5))
+                                            }
+                                            Spacer()
+                                            Text("Aa")
+                                                .font(AppTheme(settings: preset.settings).font)
+                                                .foregroundStyle(.white)
+                                        }
+                                        .padding(9)
+                                    }
+                                    .frame(height: 60)
+                                    Text(preset.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                    Text(preset.description).font(.caption2).foregroundStyle(.secondary)
+                                        .lineLimit(2).multilineTextAlignment(.leading).frame(height: 30, alignment: .top)
+                                }
+                                .padding(9)
+                                .frame(width: 166, alignment: .leading)
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                        .stroke(isAppearancePresetSelected(preset) ? store.theme.accent.opacity(0.85) : Color.white.opacity(0.09), lineWidth: isAppearancePresetSelected(preset) ? 1.5 : 1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Style \(preset.name), \(preset.description)")
+                            .accessibilityAddTraits(isAppearancePresetSelected(preset) ? .isSelected : [])
+                        }
+                    }
+                    .padding(.vertical, 3)
+                }
+            } header: {
+                Text("Styles Lumaris")
+            } footer: {
+                Text("Un style remplit les champs ci-dessous. Vous pouvez ensuite les modifier librement ; seul le résultat est synchronisé.")
+            }
+            .id("appearance-presets")
+
+            Section("Arrière-plan") {
+                Picker("Type", selection: $backgroundType) {
+                    Text("Dégradé").tag("gradient")
+                    Text("Uni").tag("solid")
                 }
                 .pickerStyle(.segmented)
 
-                if gradientStyle == "linear" {
-                    HStack(spacing: 4) {
-                        ForEach(orientations, id: \.self) { o in
-                            Button { gradientOrientation = o } label: {
-                                Text(o.replacingOccurrences(of: "deg", with: "°"))
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
-                                    .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .foregroundStyle(gradientOrientation == o ? store.theme.accent : .secondary)
-                                    .frame(maxWidth: .infinity)
+                if backgroundType == "gradient" {
+                    Picker("Style", selection: $gradientStyle) {
+                        Text("Linéaire").tag("linear")
+                        Text("Radial").tag("radial")
+                    }
+                    .pickerStyle(.segmented)
+
+                    if gradientStyle == "linear" {
+                        HStack(spacing: 4) {
+                            ForEach(orientations, id: \.self) { o in
+                                Button { gradientOrientation = o } label: {
+                                    Text(o.replacingOccurrences(of: "deg", with: "°"))
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.7)
+                                        .padding(.horizontal, 12).padding(.vertical, 7)
+                                        .foregroundStyle(gradientOrientation == o ? store.theme.accent : .secondary)
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+                        }
+                        .padding(4)
+                        .liquidGlass()
+                        .frame(maxWidth: .infinity)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                    }
+
+                    colorRow("Couleur 1 (accent)", $color1)
+                    colorRow("Couleur 3 (milieu)", $color3)
+                    colorRow("Couleur 2 (fin)", $color2)
+                } else {
+                    colorRow("Couleur unie", $solidColor)
+                }
+            }
+            .id("appearance-background")
+
+            Section("Typographie") {
+                Picker("Police", selection: $fontFamily) {
+                    Text("Inter · sans-serif").tag("Inter, ui-sans-serif, system-ui, sans-serif")
+                    Text("IBM Plex Sans · sobre").tag("'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif")
+                    Text("Poppins · arrondie").tag("'Poppins', ui-sans-serif, system-ui, sans-serif")
+                    Text("JetBrains Mono · monospace").tag("'JetBrains Mono', ui-monospace, monospace")
+                    Text("Lora · sérif").tag("'Lora', Georgia, serif")
+                    Text("Système").tag("system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif")
+                }
+                Picker("Gras", selection: $fontWeight) {
+                    ForEach(weights, id: \.0) { w in Text(w.1).tag(w.0) }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Taille")
+                        Spacer()
+                        Text(fontSize.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(fontSize)) pt" : String(format: "%.1f pt", fontSize))
+                            .foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Slider(value: $fontSize, in: 14...28, step: 0.5)
+                        .accessibilityLabel("Taille du texte")
+                }
+                Text("Les polices sans fichier natif utilisent sur iPhone le dessin système le plus proche.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .id("appearance-typography")
+
+            widgetAppearanceSection
+
+            Section {
+                Button {
+                    resetCustomization()
+                } label: {
+                    Label("Réinitialiser la personnalisation", systemImage: "arrow.counterclockwise")
+                        .foregroundStyle(.secondary)
+                }
+                Button {
+                    Task { await save() }
+                } label: {
+                    HStack {
+                        if saving { ProgressView() } else { Image(systemName: "checkmark.circle.fill") }
+                        Text(savedFlash ? "Enregistré !" : "Enregistrer les réglages")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .disabled(saving)
+                .foregroundStyle(store.theme.accent)
+                if let error { Text(error).foregroundStyle(AppTheme.uiDanger).font(.footnote) }
+            } footer: {
+                Text("Prévisualisation en direct — « Enregistrer » synchronise avec le site. « Réinitialiser » restaure le brouillon sans rien sauvegarder.")
+            }
+        }
+    }
+
+    private var widgetAppearanceSection: some View {
+        Group {
+            Section("Aperçu des widgets") {
+                WidgetAppearancePreview(appearance: WidgetAppearance(settings: payload()))
+                Text("Ce style s’applique aux widgets Lumaris de l’iPhone. Il est synchronisé avec vos autres appareils Apple.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .id("appearance-widgets")
+
+            Section("Fond des widgets") {
+                Picker("Style", selection: $widgetBackgroundStyle) {
+                    Text("Lumaris").tag("lumaris")
+                    Text("Fond de l’app").tag("app")
+                    Text("Dégradé personnalisé").tag("gradient")
+                    Text("Verre liquide").tag("liquid_glass")
+                    Text("Sobre").tag("basic")
+                    Text("Couleur unie").tag("solid")
+                }
+                if widgetBackgroundStyle == "gradient" {
+                    Picker("Dégradé", selection: $widgetGradientStyle) {
+                        Text("Radial").tag("radial")
+                        Text("Linéaire").tag("linear")
+                    }.pickerStyle(.segmented)
+                    if widgetGradientStyle == "linear" {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 7) {
+                                ForEach(orientations, id: \.self) { angle in
+                                    Button { widgetGradientOrientation = angle } label: {
+                                        Text(angle.replacingOccurrences(of: "deg", with: "°"))
+                                            .font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 7)
+                                            .foregroundStyle(widgetGradientOrientation == angle ? store.theme.accent : .secondary)
+                                            .background(widgetGradientOrientation == angle ? store.theme.accent.opacity(0.15) : Color.white.opacity(0.05), in: Capsule())
+                                    }.buttonStyle(.plain)
+                                }
+                            }
                         }
                     }
-                    .padding(4)
-                    .liquidGlass()
-                    .frame(maxWidth: .infinity)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                    colorRow(widgetGradientStyle == "radial" ? "Centre · 1" : "Départ · 1", $widgetColor1)
+                    colorRow(widgetGradientStyle == "radial" ? "Bord · 2" : "Fin · 2", $widgetColor2)
+                    colorRow(widgetGradientStyle == "radial" ? "Transition · 3" : "Étape · 3", $widgetColor3)
+                } else if widgetBackgroundStyle == "solid" {
+                    colorRow("Couleur du fond", $widgetSolidColor)
+                } else if widgetBackgroundStyle == "app" {
+                    Text("Le widget reprend automatiquement le fond choisi dans Apparence.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if widgetBackgroundStyle == "liquid_glass" {
+                    Text("Une surface translucide avec un reflet discret, adaptée au fond d’écran.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-
-                colorRow("Couleur 1 (accent)", $color1)
-                colorRow("Couleur 3 (milieu)", $color3)
-                colorRow("Couleur 2 (fin)", $color2)
-            } else {
-                colorRow("Couleur unie", $solidColor)
             }
+            .id("appearance-widgets-background")
 
-            Picker("Gras", selection: $fontWeight) {
-                ForEach(weights, id: \.0) { w in Text(w.1).tag(w.0) }
-            }
-            Picker("Taille", selection: $fontSize) {
-                ForEach(fontSizes, id: \.self) { s in Text("\(Int(s)) pt").tag(s) }
-            }
-
-            Button {
-                resetCustomization()
-            } label: {
-                Label("Réinitialiser la personnalisation", systemImage: "arrow.counterclockwise")
-                    .foregroundStyle(.secondary)
-            }
-
-            Button {
-                Task { await save() }
-            } label: {
-                HStack {
-                    if saving { ProgressView() } else { Image(systemName: "checkmark.circle.fill") }
-                    Text(savedFlash ? "Enregistré !" : "Enregistrer les réglages")
+            Section("Écriture des widgets") {
+                Picker("Police", selection: $widgetFontFamily) {
+                    Text("Système").tag("system")
+                    Text("Arrondie").tag("rounded")
+                    Text("Sérif").tag("serif")
+                    Text("Monospace").tag("monospaced")
                 }
-                .frame(maxWidth: .infinity)
+                Picker("Épaisseur", selection: $widgetFontWeight) {
+                    ForEach(weights, id: \.0) { item in Text(item.1).tag(item.0) }
+                }
+                Picker("Taille", selection: $widgetFontScale) {
+                    Text("Petite").tag("small")
+                    Text("Standard").tag("regular")
+                    Text("Grande").tag("large")
+                }
+                Picker("Couleur", selection: $widgetFontColorMode) {
+                    Text("Automatique").tag("automatic")
+                    Text("Cyan Lumaris").tag("lumaris")
+                    Text("Personnalisée").tag("custom")
+                }
+                if widgetFontColorMode == "custom" { colorRow("Couleur du texte", $widgetFontColor) }
             }
-            .disabled(saving)
-            .foregroundStyle(store.theme.accent)
-
-            if let error {
-                Text(error).foregroundStyle(AppTheme.uiDanger).font(.footnote)
-            }
-        } header: {
-            Text("Personnalisation")
-        } footer: {
-            Text("Les réglages sont prévisualisés en direct — « Enregistrer » les synchronise avec le site. « Réinitialiser » restaure les valeurs d'origine dans le brouillon, sans rien sauvegarder.")
+            .id("appearance-widgets-typography")
         }
     }
 
     private func settingsPage<Content: View>(
         _ title: String,
+        parts: [SettingsSubpart] = [],
         @ViewBuilder content: () -> Content
     ) -> some View {
-        Form { content() }
-            .scrollContentBackground(.hidden)
-            .softTopScrollEdge()
+        SettingsCategoryPage(title: title, parts: parts, refresh: { await loadStats() }, content: content)
             .background { store.theme.backgroundView() }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .refreshable { await loadStats() }
     }
 
     var body: some View {
@@ -220,7 +547,12 @@ struct SettingsView: View {
             List {
                 Section("Préférences") {
                     NavigationLink {
-                        settingsPage("Apparence") { personalizationSection }
+                        settingsPage("Apparence", parts: [
+                            SettingsSubpart(id: "appearance-presets", title: "Styles Lumaris"),
+                            SettingsSubpart(id: "appearance-background", title: "Arrière-plan"),
+                            SettingsSubpart(id: "appearance-typography", title: "Typographie"),
+                            SettingsSubpart(id: "appearance-widgets", title: "Widgets"),
+                        ]) { personalizationSection }
                     } label: {
                         SettingsIndexLabel(
                             title: "Apparence",
@@ -230,10 +562,37 @@ struct SettingsView: View {
                         )
                     }
                     NavigationLink {
-                        settingsPage("Utilisation") {
-                            storageSection
-                            aiSection
-                            databaseSection
+                        settingsPage("Préférences", parts: [
+                            SettingsSubpart(id: "interface", title: "Interface et accessibilité"),
+                            SettingsSubpart(id: "haptics", title: "Vibrations"),
+                            SettingsSubpart(id: "notes", title: "Notes"),
+                            SettingsSubpart(id: "homework", title: "Devoirs"),
+                        ]) {
+                            sharedDisplayPreferences
+                        }
+                        .task { await loadDisplayPreferences() }
+                        .onChange(of: displayDensity) { _, _ in saveDisplayPreferences() }
+                        .onChange(of: reduceMotion) { _, _ in saveDisplayPreferences() }
+                        .onChange(of: notesLayout) { _, _ in saveDisplayPreferences() }
+                        .onChange(of: notesSort) { _, _ in saveDisplayPreferences() }
+                        .onChange(of: homeworkGrouping) { _, _ in saveDisplayPreferences() }
+                    } label: {
+                        SettingsIndexLabel(
+                            title: "Préférences",
+                            detail: "Interface, vibrations, notes et devoirs",
+                            systemImage: "slider.horizontal.3",
+                            tint: store.theme.accent
+                        )
+                    }
+                    NavigationLink {
+                        settingsPage("Utilisation", parts: [
+                            SettingsSubpart(id: "storage", title: "Stockage"),
+                            SettingsSubpart(id: "ai", title: "Intelligence artificielle"),
+                            SettingsSubpart(id: "database", title: "Bases de données"),
+                        ]) {
+                            storageSection.id("storage")
+                            aiSection.id("ai")
+                            databaseSection.id("database")
                         }
                     } label: {
                         SettingsIndexLabel(
@@ -244,13 +603,17 @@ struct SettingsView: View {
                         )
                     }
                     NavigationLink {
-                        settingsPage("Espace de travail") {
+                        settingsPage("Espace de travail", parts: [
+                            SettingsSubpart(id: "workspace", title: "Gestion de l’espace"),
+                            SettingsSubpart(id: "ai-preferences", title: "Préférences IA"),
+                        ]) {
                             Section("Gestion") {
                                 Button { showWorkspaceAdmin = true } label: {
                                     Label("Tasks & lookups", systemImage: "square.grid.2x2")
                                 }
-                            }
+                            }.id("workspace")
                             aiPrefsSection
+                                .id("ai-preferences")
                         }
                     } label: {
                         SettingsIndexLabel(
@@ -264,11 +627,16 @@ struct SettingsView: View {
 
                 Section("Appareil et synchronisation") {
                     NavigationLink {
-                        settingsPage("Appareil et synchronisation") {
-                            lockedScreenSection
-                            screenTimeSection
-                            calendarSection
-                            edSection
+                        settingsPage("Appareil et synchronisation", parts: [
+                            SettingsSubpart(id: "locked-screen", title: "Écran verrouillé"),
+                            SettingsSubpart(id: "screen-time", title: "Temps d’écran"),
+                            SettingsSubpart(id: "calendar", title: "Calendrier"),
+                            SettingsSubpart(id: "ed", title: "ÉcoleDirecte"),
+                        ]) {
+                            lockedScreenSection.id("locked-screen")
+                            screenTimeSection.id("screen-time")
+                            calendarSection.id("calendar")
+                            edSection.id("ed")
                         }
                     } label: {
                         SettingsIndexLabel(
@@ -282,7 +650,9 @@ struct SettingsView: View {
 
                 Section("Compte") {
                     NavigationLink {
-                        settingsPage("Compte et sécurité") { securitySection }
+                        settingsPage("Compte et sécurité", parts: [
+                            SettingsSubpart(id: "session", title: "Session et compte"),
+                        ]) { securitySection.id("session") }
                     } label: {
                         SettingsIndexLabel(
                             title: "Compte et sécurité",
@@ -320,6 +690,7 @@ struct SettingsView: View {
             .onChange(of: color3) { _, _ in refreshTheme() }
             .onChange(of: color2) { _, _ in refreshTheme() }
             .onChange(of: solidColor) { _, _ in refreshTheme() }
+            .onChange(of: fontFamily) { _, _ in refreshTheme() }
             .onChange(of: fontWeight) { _, _ in refreshTheme() }
             .onChange(of: fontSize) { _, _ in refreshTheme() }
         }
@@ -730,9 +1101,22 @@ struct SettingsView: View {
         if let c = AppTheme.hex(sval(s, ["color2", "background_color_2"], fallback: "")) { color2 = c }
         if let c = AppTheme.hex(sval(s, ["color3", "background_color_3"], fallback: "")) { color3 = c }
         if let c = AppTheme.hex(sval(s, ["solid_color", "background_solid_color"], fallback: "")) { solidColor = c }
+        fontFamily = sval(s, ["font_family", "background_font_family"], fallback: "Inter, ui-sans-serif, system-ui, sans-serif")
         fontWeight = sval(s, ["font_weight", "background_font_weight"], fallback: "500")
         let sizeStr = sval(s, ["font_size", "background_font_size"], fallback: "16")
         fontSize = Double(sizeStr) ?? 16
+        widgetBackgroundStyle = sval(s, ["widget_background_style"], fallback: "lumaris")
+        widgetGradientStyle = sval(s, ["widget_gradient_style"], fallback: "radial")
+        widgetGradientOrientation = sval(s, ["widget_gradient_orientation"], fallback: "135deg")
+        if let c = AppTheme.hex(sval(s, ["widget_background_color1"], fallback: "#070913")) { widgetColor1 = c }
+        if let c = AppTheme.hex(sval(s, ["widget_background_color2"], fallback: "#13213E")) { widgetColor2 = c }
+        if let c = AppTheme.hex(sval(s, ["widget_background_color3"], fallback: "#17143A")) { widgetColor3 = c }
+        if let c = AppTheme.hex(sval(s, ["widget_solid_color"], fallback: "#080912")) { widgetSolidColor = c }
+        widgetFontFamily = sval(s, ["widget_font_family"], fallback: "rounded")
+        widgetFontWeight = sval(s, ["widget_font_weight"], fallback: "500")
+        widgetFontScale = sval(s, ["widget_font_scale"], fallback: "regular")
+        widgetFontColorMode = sval(s, ["widget_font_color_mode"], fallback: "automatic")
+        if let c = AppTheme.hex(sval(s, ["widget_font_color"], fallback: "#F2F0EB")) { widgetFontColor = c }
     }
 
     private func payload() -> [String: Any] {
@@ -744,8 +1128,21 @@ struct SettingsView: View {
             "color2": hex(color2),
             "color3": hex(color3),
             "solid_color": hex(solidColor),
+            "font_family": fontFamily,
             "font_weight": fontWeight,
-            "font_size": Int(fontSize),
+            "font_size": fontSize,
+            "widget_background_style": widgetBackgroundStyle,
+            "widget_gradient_style": widgetGradientStyle,
+            "widget_gradient_orientation": widgetGradientOrientation,
+            "widget_background_color1": hex(widgetColor1),
+            "widget_background_color2": hex(widgetColor2),
+            "widget_background_color3": hex(widgetColor3),
+            "widget_solid_color": hex(widgetSolidColor),
+            "widget_font_family": widgetFontFamily,
+            "widget_font_weight": widgetFontWeight,
+            "widget_font_scale": widgetFontScale,
+            "widget_font_color_mode": widgetFontColorMode,
+            "widget_font_color": hex(widgetFontColor),
         ]
     }
 
@@ -754,15 +1151,50 @@ struct SettingsView: View {
     /// tapé, comme le reset par groupe du site.
     private func resetCustomization() {
         backgroundType = dval("background_type", "gradient")
-        gradientStyle = dval("gradient_style", "linear")
+        gradientStyle = dval("gradient_style", "radial")
         gradientOrientation = dval("gradient_orientation", "135deg")
-        if let c = AppTheme.hex(dval("color1", "#090D1F")) { color1 = c }
-        if let c = AppTheme.hex(dval("color2", "#192343")) { color2 = c }
-        if let c = AppTheme.hex(dval("color3", "#2C2052")) { color3 = c }
-        if let c = AppTheme.hex(dval("solid_color", "#08100f")) { solidColor = c }
+        if let c = AppTheme.hex(dval("color1", "#070913")) { color1 = c }
+        if let c = AppTheme.hex(dval("color2", "#13213E")) { color2 = c }
+        if let c = AppTheme.hex(dval("color3", "#17143A")) { color3 = c }
+        if let c = AppTheme.hex(dval("solid_color", "#070913")) { solidColor = c }
+        fontFamily = dval("font_family", "Inter, ui-sans-serif, system-ui, sans-serif")
         fontWeight = dval("font_weight", "500")
         fontSize = Double(dval("font_size", "16")) ?? 16
+        widgetBackgroundStyle = dval("widget_background_style", "lumaris")
+        widgetGradientStyle = dval("widget_gradient_style", "radial")
+        widgetGradientOrientation = dval("widget_gradient_orientation", "135deg")
+        if let c = AppTheme.hex(dval("widget_background_color1", "#070913")) { widgetColor1 = c }
+        if let c = AppTheme.hex(dval("widget_background_color2", "#13213E")) { widgetColor2 = c }
+        if let c = AppTheme.hex(dval("widget_background_color3", "#17143A")) { widgetColor3 = c }
+        if let c = AppTheme.hex(dval("widget_solid_color", "#080912")) { widgetSolidColor = c }
+        widgetFontFamily = dval("widget_font_family", "rounded")
+        widgetFontWeight = dval("widget_font_weight", "500")
+        widgetFontScale = dval("widget_font_scale", "regular")
+        widgetFontColorMode = dval("widget_font_color_mode", "automatic")
+        if let c = AppTheme.hex(dval("widget_font_color", "#F2F0EB")) { widgetFontColor = c }
         refreshTheme()
+    }
+
+    private func applyAppearancePreset(_ preset: AppAppearancePreset) {
+        backgroundType = preset.backgroundType
+        gradientStyle = preset.gradientStyle
+        gradientOrientation = preset.gradientOrientation
+        color1 = AppTheme.hex(preset.color1) ?? color1
+        color2 = AppTheme.hex(preset.color2) ?? color2
+        color3 = AppTheme.hex(preset.color3) ?? color3
+        solidColor = AppTheme.hex(preset.solidColor) ?? solidColor
+        fontFamily = preset.fontFamily
+        fontWeight = preset.fontWeight
+        fontSize = preset.fontSize
+        refreshTheme()
+    }
+
+    private func isAppearancePresetSelected(_ preset: AppAppearancePreset) -> Bool {
+        backgroundType == preset.backgroundType && gradientStyle == preset.gradientStyle &&
+        gradientOrientation == preset.gradientOrientation && hex(color1).lowercased() == preset.color1.lowercased() &&
+        hex(color2).lowercased() == preset.color2.lowercased() && hex(color3).lowercased() == preset.color3.lowercased() &&
+        hex(solidColor).lowercased() == preset.solidColor.lowercased() && fontFamily == preset.fontFamily &&
+        fontWeight == preset.fontWeight && abs(fontSize - preset.fontSize) < 0.01
     }
 
     private func hex(_ color: Color) -> String {
@@ -781,6 +1213,7 @@ struct SettingsView: View {
         error = nil
         do {
             try await store.api.saveCustomization(payload())
+            WidgetSnapshotStore.updateAppearance(WidgetAppearance(settings: payload()))
             savedFlash = true
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             savedFlash = false

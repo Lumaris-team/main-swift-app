@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Theme mirrored from the web dashboard customization
-/// (GET /api/settings/customization → background_* fields).
+/// (GET /api/settings/customization → customization fields).
 /// Same gradient stops as the website: c1 0% → c3 50% → c2 100%.
 struct AppTheme {
     /// Site UI palette — workspace style.css :root (fixed values, like the web)
@@ -16,14 +16,15 @@ struct AppTheme {
     /// Interactive accent — always the site cyan, never the background color1.
     var accent = AppTheme.uiAccent
     var accentStrong = AppTheme.uiAccentStrong
+    var fontFamilyName = "Inter, ui-sans-serif, system-ui, sans-serif"
     var fontWeightName = "500"
     var fontSize: CGFloat = 16
 
-    private var c1 = Color(red: 0.043, green: 0.247, blue: 0.569)   // #0b3f91
-    private var c2 = Color(red: 0.110, green: 0.549, blue: 1.0)     // #1c8cff
-    private var c3 = Color(red: 0.545, green: 0.361, blue: 0.965)   // #8b5cf6
+    private var c1 = Color(red: 0.027, green: 0.035, blue: 0.075)   // #070913
+    private var c2 = Color(red: 0.075, green: 0.129, blue: 0.243)   // #13213E
+    private var c3 = Color(red: 0.090, green: 0.078, blue: 0.227)   // #17143A
     private var solidColor: Color?
-    private var gradientStyle = "linear"
+    private var gradientStyle = "radial"
     private var gradientOrientation = "135deg"
 
     static let fallback = AppTheme()
@@ -31,21 +32,38 @@ struct AppTheme {
     init() {}
 
     init(settings: [String: Any]) {
-        if let c = Self.hex(J.str(settings, "background_color_1")) { c1 = c }
-        if let c = Self.hex(J.str(settings, "background_color_2")) { c2 = c }
-        if let c = Self.hex(J.str(settings, "background_color_3")) { c3 = c }
-        if J.str(settings, "background_type") == "solid",
-           let c = Self.hex(J.str(settings, "background_solid_color")) {
+        if let c = Self.hex(Self.setting(settings, ["color1", "background_color_1"])) { c1 = c }
+        if let c = Self.hex(Self.setting(settings, ["color2", "background_color_2"])) { c2 = c }
+        if let c = Self.hex(Self.setting(settings, ["color3", "background_color_3"])) { c3 = c }
+        if Self.setting(settings, ["background_type"]) == "solid",
+           let c = Self.hex(Self.setting(settings, ["solid_color", "background_solid_color"])) {
             solidColor = c
         }
-        let style = J.str(settings, "background_gradient_style")
+        let style = Self.setting(settings, ["gradient_style", "background_gradient_style"])
         if style == "radial" || style == "linear" { gradientStyle = style }
-        let orient = J.str(settings, "background_gradient_orientation")
+        let orient = Self.setting(settings, ["gradient_orientation", "background_gradient_orientation"])
         if !orient.isEmpty { gradientOrientation = orient }
-        fontWeightName = J.str(settings, "background_font_weight")
-        let rawSize = settings["background_font_size"]
-        let size = (rawSize as? Double) ?? (rawSize as? Int).map(Double.init) ?? (rawSize as? String).flatMap(Double.init) ?? 0
+        let family = Self.setting(settings, ["font_family", "background_font_family"])
+        if !family.isEmpty { fontFamilyName = family }
+        let weight = Self.setting(settings, ["font_weight", "background_font_weight"])
+        if ["400", "500", "600", "700", "800"].contains(weight) { fontWeightName = weight }
+        let rawSize = Self.setting(settings, ["font_size", "background_font_size"])
+        let size = Double(rawSize) ?? 0
         if size >= 14 && size <= 28 { fontSize = CGFloat(size) }
+    }
+
+    private static func setting(_ settings: [String: Any], _ keys: [String]) -> String {
+        for key in keys {
+            guard let raw = settings[key], !(raw is NSNull) else { continue }
+            if let entry = raw as? [String: Any] {
+                let value = J.str(entry, "value")
+                if !value.isEmpty { return value }
+            } else {
+                let value = J.str(settings, key)
+                if !value.isEmpty { return value }
+            }
+        }
+        return ""
     }
 
     static func hex(_ s: String) -> Color? {
@@ -67,7 +85,13 @@ struct AppTheme {
         case "800": w = .heavy
         default: w = .medium
         }
-        return .system(size: fontSize, weight: w)
+        let family = fontFamilyName.lowercased()
+        let design: Font.Design
+        if family.contains("jetbrains mono") { design = .monospaced }
+        else if family.contains("lora") { design = .serif }
+        else if family.contains("poppins") { design = .rounded }
+        else { design = .default }
+        return .system(size: fontSize, weight: w, design: design)
     }
 
     /// Full-bleed background identical to the website's body background.

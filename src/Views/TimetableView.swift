@@ -55,6 +55,10 @@ struct TimetableView: View {
         J.array(data?["cancelledNext3Months"])
     }
 
+    private var modifiedCourses: [[String: Any]] {
+        J.array(data?["modifiedNext3Months"])
+    }
+
     /// Date réelle du jour affiché (semaine courante ou suivante).
     private var selectedDate: Date {
         let cal = Calendar.current
@@ -258,6 +262,20 @@ struct TimetableView: View {
                                     .padding(.top, 8)
                             }
                         }
+                        if !modifiedCourses.isEmpty {
+                            Section {
+                                ForEach(Array(modifiedCourses.enumerated()), id: \.offset) { _, course in
+                                    ModifiedCourseRow(course: course)
+                                        .listRowBackground(Color.clear)
+                                        .listRowSeparator(.hidden)
+                                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                                }
+                            } header: {
+                                SectionChip(title: "Cours modifiés · 3 prochains mois", count: modifiedCourses.count,
+                                            accent: store.theme.accent)
+                                    .padding(.top, 8)
+                            }
+                        }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
@@ -267,7 +285,7 @@ struct TimetableView: View {
                         topBars
                     }
                     .overlay {
-                        if daySections.isEmpty && cancelledCourses.isEmpty {
+                        if daySections.isEmpty && cancelledCourses.isEmpty && modifiedCourses.isEmpty {
                             ContentUnavailableView("Journée libre", systemImage: "calendar",
                                                    description: Text("Aucun cours ni tâche — ajoute quelque chose avec ＋."))
                         }
@@ -800,6 +818,88 @@ private struct CancellationCourseRow: View {
         .overlay {
             RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(.red.opacity(0.15), lineWidth: 1)
+        }
+    }
+}
+
+private struct ModifiedCourseRow: View {
+    let course: [String: Any]
+
+    private var before: [String: Any]? { J.dict(course["before"]) }
+    private var after: [String: Any] { J.dict(course["after"]) ?? course }
+    private var changedFields: Set<String> {
+        Set(course["changedFields"] as? [String] ?? [])
+    }
+
+    private func dateLabel(_ value: String) -> String {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "fr_FR")
+        parser.timeZone = TimeZone(identifier: "Europe/Paris")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let date = parser.date(from: value) else { return value.isEmpty ? "Date à confirmer" : value }
+        let output = DateFormatter()
+        output.locale = parser.locale
+        output.timeZone = parser.timeZone
+        output.dateFormat = "EEEE d MMMM"
+        return output.string(from: date).capitalized
+    }
+
+    private func scheduleLabel(_ value: [String: Any]) -> String {
+        let date = dateLabel(J.str(value, "date"))
+        let start = J.str(value, "horaireDebut")
+        let end = J.str(value, "horaireFin")
+        let time = start.isEmpty ? "" : " · \(start)\(end.isEmpty ? "" : "–\(end)")"
+        return "\(date)\(time)"
+    }
+
+    private var changeLines: [String] {
+        guard let before else { return ["Modification signalée par ÉcoleDirecte · \(scheduleLabel(after))"] }
+        var lines: [String] = []
+        if changedFields.contains("date") || changedFields.contains("horaireDebut") || changedFields.contains("horaireFin") {
+            lines.append("Horaire · \(scheduleLabel(before)) → \(scheduleLabel(after))")
+        }
+        if changedFields.contains("subject") {
+            lines.append("Matière · \(J.str(before, "subject").isEmpty ? "Cours" : J.str(before, "subject")) → \(J.str(after, "subject").isEmpty ? "Cours" : J.str(after, "subject"))")
+        }
+        if changedFields.contains("salle") {
+            lines.append("Salle · \(J.str(before, "salle").isEmpty ? "Non précisée" : J.str(before, "salle")) → \(J.str(after, "salle").isEmpty ? "Non précisée" : J.str(after, "salle"))")
+        }
+        if changedFields.contains("isAnnule") { lines.append("Le statut du cours a changé.") }
+        if lines.isEmpty { lines.append("Modification signalée par ÉcoleDirecte · \(scheduleLabel(after))") }
+        return lines
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "calendar.badge.clock")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.blue)
+                .frame(width: 34, height: 34)
+                .background(.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(J.str(course, "subject").isEmpty ? "Cours" : J.str(course, "subject"))
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                ForEach(changeLines, id: \.self) { line in
+                    Text(line)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 4)
+            Text("Modifié")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.blue)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(.blue.opacity(0.1), in: Capsule())
+        }
+        .padding(12)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(.blue.opacity(0.15), lineWidth: 1)
         }
     }
 }

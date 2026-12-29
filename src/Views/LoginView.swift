@@ -16,7 +16,7 @@ struct LoginView: View {
         ScrollView {
             VStack(spacing: 24) {
                 VStack(spacing: 10) {
-                    Image("LumarisLogo").resizable().scaledToFit().frame(width: 76, height: 76)
+                    Image("LumarisLogo").resizable().scaledToFit().frame(width: 80, height: 80)
                         .shadow(color: .indigo.opacity(0.65), radius: 24).accessibilityHidden(true)
                     Text("Lumaris").font(.largeTitle.bold())
                     Text("Vos cours et révisions, au même endroit.")

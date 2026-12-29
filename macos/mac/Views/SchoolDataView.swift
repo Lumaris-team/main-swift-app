@@ -108,6 +108,7 @@ struct SchoolDataView: View {
     @State private var error: String?
     @State private var selectedDay = "all"
     @AppStorage("lumaris.notes.layout") private var notesLayout = "list"
+    @AppStorage("lumaris.notes.sort") private var notesSort = "noteDate"
     @AppStorage("lumaris.homework.grouping") private var homeworkGrouping = "day"
 
     private let terms: [(String, String)] = [
@@ -117,8 +118,10 @@ struct SchoolDataView: View {
 
     private var sortedMarks: [MacSchoolMark] {
         marks.sorted { left, right in
-            let l = MacSchoolDate.parse(left.date)
-            let r = MacSchoolDate.parse(right.date)
+            let leftDate = notesSort == "addedAt" ? left.enteredAt : left.date
+            let rightDate = notesSort == "addedAt" ? right.enteredAt : right.date
+            let l = MacSchoolDate.parse(leftDate)
+            let r = MacSchoolDate.parse(rightDate)
             if let l, let r, l != r { return l > r }
             if l != nil && r == nil { return true }
             if l == nil && r != nil { return false }
