@@ -97,10 +97,10 @@ struct LumaGalaxy: View {
                 let cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch), cr = cos(roll), sr = sin(roll)
                 let colors = palette.colors
                 context.blendMode = .plusLighter
-                for band in 0..<25 {
-                    let v = (Double(band) + 0.5) / 25.0 * 1.12 - 0.56
-                    for step in 0..<144 {
-                        let u = Double(step) / 144.0 * Double.pi * 2.0 + activeVoice * 0.018 * sin(t * 5 + Double(step))
+                for band in 0..<27 {
+                    let v = (Double(band) + 0.5) / 27.0 * 1.12 - 0.56
+                    for step in 0..<576 {
+                        let u = Double(step) / 576.0 * Double.pi * 2.0 + activeVoice * 0.018 * sin(t * 5 + Double(step))
                         let base = point(u, v)
                         let rotated = rotate(base, yawCos: cy, yawSin: sy, pitchCos: cp, pitchSin: sp, rollCos: cr, rollSin: sr)
                         let rotatedX = rotated.0, rotatedY = rotated.1, rotatedZ = rotated.2
@@ -113,8 +113,11 @@ struct LumaGalaxy: View {
                         let dotRadius = CGFloat(max(0.65, (0.72 + brightness * 0.78 + activeVoice * 0.38) * depth))
                         let colorIndex = (step / 48 + band / 9 + Int(t * 0.08)) % colors.count
                         let alpha = min(0.97, 0.34 + brightness * 0.54 + max(0, rotatedZ) * 0.08)
-                        let dot = Path(ellipseIn: CGRect(x: projected.x - dotRadius / 2, y: projected.y - dotRadius / 2,
-                                                         width: dotRadius, height: dotRadius))
+                        // CGRect plutôt qu'ellipseIn : à ~23k particules, le coût
+                        // par point devient le goulot — des points de ~1px sont
+                        // visuellement identiques (comme fillRect côté web).
+                        let dot = Path(CGRect(x: projected.x - dotRadius / 2, y: projected.y - dotRadius / 2,
+                                              width: dotRadius, height: dotRadius))
                         context.fill(dot, with: .color(colors[colorIndex].opacity(alpha)))
                     }
                 }
@@ -122,8 +125,8 @@ struct LumaGalaxy: View {
                 // Soft rounded particle cylinders continue the ribbon's one
                 // boundary without leaving a flat, sharply delimited edge.
                 for side in [-1.0, 1.0] {
-                    for step in 0..<120 {
-                        let u = Double(step) / 120.0 * Double.pi * 2
+                    for step in 0..<480 {
+                        let u = Double(step) / 480.0 * Double.pi * 2
                         let v = side * 0.56
                         let center = point(u, v)
                         let before = point(u - 0.012, v)
@@ -135,8 +138,8 @@ struct LumaGalaxy: View {
                             tangent.2 * widthDirection.0 - tangent.0 * widthDirection.2,
                             tangent.0 * widthDirection.1 - tangent.1 * widthDirection.0
                         ))
-                        for around in 0..<9 {
-                            let angle = Double(around) / 9 * Double.pi * 2
+                        for around in 0..<8 {
+                            let angle = Double(around) / 8 * Double.pi * 2
                             let noiseInput = (side + 2) * 71.9 + Double(step + 1) * 19.19 + Double(around + 1) * 91.73
                             let noiseWave = sin(noiseInput)
                             let noise = abs(noiseWave * 43758.5453)
@@ -153,8 +156,8 @@ struct LumaGalaxy: View {
                             let projected = CGPoint(x: CGFloat(projectedX), y: CGFloat(projectedY))
                             let dotRadius = CGFloat((0.95 + random * 1.05 + activeVoice * 0.65) * depth)
                             let color = colors[(step / 40 + around / 3 + Int(t * 0.08)) % colors.count]
-                            let dot = Path(ellipseIn: CGRect(x: projected.x - dotRadius / 2, y: projected.y - dotRadius / 2,
-                                                             width: dotRadius, height: dotRadius))
+                            let dot = Path(CGRect(x: projected.x - dotRadius / 2, y: projected.y - dotRadius / 2,
+                                                  width: dotRadius, height: dotRadius))
                             context.fill(dot, with: .color(color.opacity(0.38 + random * 0.52)))
                         }
                     }
