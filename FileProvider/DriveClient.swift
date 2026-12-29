@@ -125,27 +125,15 @@ struct DriveClient {
         } else {
             guard let contents else { throw CocoaError(.fileReadNoSuchFile) }
             let size = try contents.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
-            guard size < 64*1024*1024 - 4096 else { throw NSFileProviderError(.insufficientQuota) }
+            guard size <= 64*1024*1024 else { throw NSFileProviderError(.insufficientQuota) }
             if mega {
-                var req = try request("api/files/upload",method:"POST")
-                let boundary = UUID().uuidString
-                req.setValue("multipart/form-data; boundary="+boundary,forHTTPHeaderField:"Content-Type")
-                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                defer { try? FileManager.default.removeItem(at:tmp) }
-                let escaped = name.replacingOccurrences(of:"\"",with:"%22")
-                let header = "--\(boundary)\r\nContent-Disposition: form-data; name=\"relativePath\"\r\n\r\n\(path)\r\n--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(escaped)\"\r\nContent-Type: application/octet-stream\r\n\r\n"
-                try Data(header.utf8).write(to:tmp)
-                let input = try FileHandle(forReadingFrom:contents)
-                let output = try FileHandle(forWritingTo:tmp)
-                try output.seekToEnd()
-                while let chunk = try input.read(upToCount:256*1024), !chunk.isEmpty {
-                    try Task.checkCancellation()
-                    try output.write(contentsOf:chunk)
-                }
-                try output.write(contentsOf:Data("\r\n--\(boundary)--\r\n".utf8))
-                try output.close()
-                try input.close()
-                _ = try await json(req, upload:tmp)
+                var target = URLComponents(url: access.base.appendingPathComponent("api/files/upload-stream"), resolvingAgainstBaseURL: false)
+                target?.queryItems = [URLQueryItem(name:"path",value:path)]
+                guard let targetURL = target?.url else { throw NSFileProviderError(.serverUnreachable) }
+                var req = try request(targetURL.absoluteString,method:"POST")
+                req.setValue("application/octet-stream",forHTTPHeaderField:"Content-Type")
+                req.setValue(String(size),forHTTPHeaderField:"X-File-Size")
+                _ = try await json(req, upload:contents)
             } else {
                 let data = try Data(contentsOf:contents,options:.mappedIfSafe)
                 do { try await EDDirectClient.upload(data,filename:name,parent:parent.path,domain:access.domain) }

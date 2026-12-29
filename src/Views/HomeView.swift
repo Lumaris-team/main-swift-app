@@ -375,7 +375,7 @@ struct HomeView: View {
             .map { m in
                 let note = J.str(m, "note")
                 let sur = J.str(m, "note_sur")
-                let value = sur.isEmpty || sur == "20" ? note : "\(note)/\(sur)"
+                let value = GradeDisplayFormatter.format(raw: note, scale: sur)
                 return (subject: J.optStr(m, "matiere") ?? "", title: J.str(m, "titre"),
                         value: value, date: String(J.str(m, "date").prefix(10)))
             }

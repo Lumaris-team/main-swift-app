@@ -109,6 +109,7 @@ struct SubjectDetailView: View {
     @State private var confirmDelete = false
     @State private var showSynthesis = false
     @State private var showQuiz = false
+    @State private var showSubjectErrors = false
 
     private var chapters: [[String: Any]] {
         store.chaptersOf(J.int(subject, "subject_id"))
@@ -120,6 +121,9 @@ struct SubjectDetailView: View {
                 Section("Révision globale") {
                     Button { showSynthesis = true } label: {
                         Label("Synthèse de \(J.str(subject, "subject_name"))", systemImage: "sparkles")
+                    }
+                    Button { showSubjectErrors = true } label: {
+                        Label("Journal des erreurs · \(MacSubjectErrorJournal.entries(subjects: [subject], chapters: chapters, subjectId: J.int(subject, "subject_id")).count)", systemImage: "exclamationmark.bubble")
                     }
                     Button { showQuiz = true } label: {
                         Label("Créer un LumaQuiz", systemImage: "sparkles.rectangle.stack")
@@ -201,6 +205,9 @@ struct SubjectDetailView: View {
                 GlobalSynthesisView(store: store, subjectId: J.int(subject, "subject_id"),
                                     subjectName: J.str(subject, "subject_name"))
             }
+            .sheet(isPresented: $showSubjectErrors) {
+                MacSubjectErrorsView(store: store, subjectId: J.int(subject, "subject_id"))
+            }
             .sheet(isPresented: $showQuiz) {
                 MacLumaQuizView(store: store, subjectID: J.int(subject, "subject_id"),
                                 subjectName: J.str(subject, "subject_name"))
@@ -230,6 +237,7 @@ struct ChapterDetailView: View {
     @State private var showAskPreferences = false
     @State private var showGrapher = false
     @State private var showQuiz = false
+    @State private var showSubjectErrors = false
     @AppStorage("ai.chat.style") private var chatStyle = "balanced"
     @AppStorage("ai.chat.detail") private var chatDetail = "balanced"
     @AppStorage("ai.chat.language") private var chatLanguage = "auto"
@@ -323,6 +331,9 @@ struct ChapterDetailView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Button { showQuiz = true } label: {
                         Label("Créer un LumaQuiz sur ce chapitre", systemImage: "sparkles.rectangle.stack")
+                    }
+                    Button { showSubjectErrors = true } label: {
+                        Label("Journal des erreurs de la matière", systemImage: "exclamationmark.bubble")
                     }
                 }
 
@@ -477,6 +488,9 @@ struct ChapterDetailView: View {
                                 subjectName: store.subjectName(J.int(chapter, "subject_id")),
                                 chapterID: J.int(chapter, "lesson_id"),
                                 chapterName: J.str(chapter, "lesson_name"))
+            }
+            .sheet(isPresented: $showSubjectErrors) {
+                MacSubjectErrorsView(store: store, subjectId: J.int(chapter, "subject_id"))
             }
             .task { await loadAskModels() }
         }
@@ -780,11 +794,16 @@ private struct GlobalSynthesisView: View {
     @State private var saving = false
     @State private var complete = false
     @State private var error: String?
+    @State private var showErrorJournal = false
 
     private var exercises: [[String: Any]] { J.array(session?["exercises"]) }
     private var cards: [[String: Any]] { J.array(session?["cards"]) }
     private var isFlashcardMode: Bool { J.str(session ?? [:], "mode") == "flashcards" }
     private var currentItems: [[String: Any]] { isFlashcardMode ? cards : exercises }
+    private var weekErrors: [MacSubjectErrorEntry] {
+        MacSubjectErrorJournal.entries(subjects: store.subjects, chapters: store.chapters,
+                                       subjectId: subjectId, weekOnly: true)
+    }
 
     var body: some View {
         NavigationStack {
@@ -824,6 +843,17 @@ private struct GlobalSynthesisView: View {
                     Text("Flashcards").tag("flashcards")
                 }
             }
+            Section("Erreurs de la semaine · \(weekErrors.count)") {
+                if weekErrors.isEmpty {
+                    Text("Aucune erreur enregistrée cette semaine.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    ForEach(weekErrors) { error in MacSubjectErrorCard(entry: error) }
+                }
+                Button("Ouvrir le journal complet", systemImage: "list.bullet.rectangle") {
+                    showErrorJournal = true
+                }
+            }
             if !subjectName.isEmpty {
                 Section("Matière") { Text(subjectName) }
             }
@@ -841,6 +871,9 @@ private struct GlobalSynthesisView: View {
             if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
         }
         .frostedScrollSurface()
+        .sheet(isPresented: $showErrorJournal) {
+            MacSubjectErrorsView(store: store, subjectId: subjectId, initialWeekOnly: true)
+        }
     }
 
     private func sessionContent(_ value: [String: Any]) -> some View {
@@ -1003,5 +1036,352 @@ private struct GlobalSynthesisView: View {
             }
             saving = false
         }
+    }
+}
+
+// MARK: - Subject error journal (macOS)
+
+private struct MacSubjectErrorEntry: Identifiable {
+    let id: String
+    let subjectId: Int
+    let subjectName: String
+    let lessonName: String
+    let notion: String
+    let question: String
+    let given: String
+    let expected: String
+    let feedback: String
+    let degree: String
+    let difficulty: Int?
+    let date: String
+    let lastSeen: String
+    let count: Int
+    let method: String
+    let source: String
+    let origin: String
+
+    var dateLabel: String {
+        let key = String((lastSeen.isEmpty ? date : lastSeen).prefix(10))
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let value = parser.date(from: key) else { return "Date inconnue" }
+        let output = DateFormatter()
+        output.locale = Locale(identifier: "fr_FR")
+        output.dateFormat = "EEE d MMM yyyy"
+        return output.string(from: value)
+    }
+}
+
+private enum MacSubjectErrorJournal {
+    private static func errors(_ rawValue: Any?) -> [[String: Any]] {
+        guard let raw = rawValue as? String, let data = raw.data(using: .utf8),
+              let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return [] }
+        return value["errors"] as? [[String: Any]] ?? []
+    }
+
+    static func entries(subjects: [[String: Any]], chapters: [[String: Any]],
+                        subjectId: Int? = nil, weekOnly: Bool = false) -> [MacSubjectErrorEntry] {
+        var result: [MacSubjectErrorEntry] = []
+        for subject in subjects {
+            let sid = J.int(subject, "subject_id")
+            guard subjectId == nil || subjectId == sid else { continue }
+            let name = J.str(subject, "subject_name")
+            let subjectChapters = chapters.filter { J.int($0, "subject_id") == sid }
+            for (index, error) in errors(subject["error_log"]).enumerated() {
+                let id = J.optStr(error, "id") ?? "\(index)"
+                let lessonId = J.int(error, "lesson_id")
+                let lessonName = J.str(error, "lesson_name").isEmpty
+                    ? subjectChapters.first(where: { J.int($0, "lesson_id") == lessonId }).map { J.str($0, "lesson_name") } ?? ""
+                    : J.str(error, "lesson_name")
+                result.append(make(error, id: "subject-\(sid)-\(id)", subjectId: sid,
+                                   subjectName: name, lessonName: lessonName, origin: "subject"))
+            }
+            for chapter in subjectChapters {
+                for (index, error) in errors(chapter["error_log"]).enumerated() {
+                    let id = J.optStr(error, "id") ?? "\(index)"
+                    result.append(make(error, id: "chapter-\(J.int(chapter, "lesson_id"))-\(id)",
+                                       subjectId: sid, subjectName: name,
+                                       lessonName: J.str(chapter, "lesson_name"), origin: "chapter"))
+                }
+            }
+        }
+        let range = weekRange()
+        return result.filter { entry in
+            guard weekOnly else { return true }
+            return [entry.date, entry.lastSeen].contains { key in
+                let day = String(key.prefix(10))
+                return day >= range.from && day <= range.through
+            }
+        }.sorted {
+            let left = $0.lastSeen.isEmpty ? $0.date : $0.lastSeen
+            let right = $1.lastSeen.isEmpty ? $1.date : $1.lastSeen
+            return left == right ? $0.notion.localizedCaseInsensitiveCompare($1.notion) == .orderedAscending : left > right
+        }
+    }
+
+    private static func make(_ value: [String: Any], id: String, subjectId: Int,
+                             subjectName: String, lessonName: String, origin: String) -> MacSubjectErrorEntry {
+        let difficulty = J.int(value, "difficulty")
+        return MacSubjectErrorEntry(id: id, subjectId: subjectId, subjectName: subjectName,
+                                    lessonName: lessonName, notion: J.str(value, "notion"),
+                                    question: J.str(value, "question"), given: J.str(value, "given"),
+                                    expected: J.str(value, "expected"), feedback: J.str(value, "feedback"),
+                                    degree: J.str(value, "degree"), difficulty: (1...5).contains(difficulty) ? difficulty : nil,
+                                    date: J.str(value, "date"), lastSeen: J.str(value, "last_seen"),
+                                    count: max(1, J.int(value, "count")), method: J.str(value, "method"),
+                                    source: J.str(value, "source"), origin: origin)
+    }
+
+    private static func weekRange(now: Date = Date()) -> (from: String, through: String) {
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = .current
+        let start = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? calendar.startOfDay(for: now)
+        let end = calendar.date(byAdding: .day, value: 6, to: start) ?? start
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return (formatter.string(from: start), formatter.string(from: end))
+    }
+}
+
+private struct MacSubjectErrorCard: View {
+    let entry: MacSubjectErrorEntry
+
+    private var degreeColor: Color {
+        switch entry.degree {
+        case "forte": return .red
+        case "legere": return .yellow
+        default: return .orange
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Text(entry.degree == "forte" ? "Forte" : entry.degree == "legere" ? "Légère" : "Moyenne")
+                    .font(.caption2.weight(.bold)).padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(degreeColor.opacity(0.14), in: Capsule()).foregroundStyle(degreeColor)
+                Text(entry.notion.isEmpty ? "Notion à préciser" : entry.notion).font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(entry.dateLabel).font(.caption2).foregroundStyle(.secondary)
+            }
+            if !entry.question.isEmpty { Text(entry.question).font(.callout) }
+            if !entry.given.isEmpty { Text("Réponse donnée · \(entry.given)").font(.caption).foregroundStyle(.red) }
+            if !entry.expected.isEmpty { Text("Réponse attendue · \(entry.expected)").font(.caption).foregroundStyle(.green) }
+            if !entry.feedback.isEmpty { Text(entry.feedback).font(.caption).foregroundStyle(.secondary) }
+            HStack(spacing: 7) {
+                Text(entry.subjectName)
+                if !entry.lessonName.isEmpty { Text(entry.lessonName) }
+                if let difficulty = entry.difficulty { Text("Difficulté \(difficulty)/5") }
+                if entry.count > 1 { Text("×\(entry.count)") }
+                if !entry.method.isEmpty { Text(entry.method) }
+            }.font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+private struct MacSubjectErrorsView: View {
+    @ObservedObject var store: WorkspaceStore
+    private let fixedSubjectId: Int?
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedSubjectId: Int
+    @State private var query = ""
+    @State private var weekOnly: Bool
+    @State private var showingAdd = false
+    @State private var alertMessage: String?
+
+    init(store: WorkspaceStore, subjectId: Int? = nil, initialWeekOnly: Bool = false) {
+        self.store = store
+        fixedSubjectId = subjectId
+        _selectedSubjectId = State(initialValue: subjectId ?? 0)
+        _weekOnly = State(initialValue: initialWeekOnly)
+    }
+
+    private var entries: [MacSubjectErrorEntry] {
+        let scoped = fixedSubjectId ?? (selectedSubjectId == 0 ? nil : selectedSubjectId)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return MacSubjectErrorJournal.entries(subjects: store.subjects, chapters: store.chapters,
+                                              subjectId: scoped, weekOnly: weekOnly).filter { entry in
+            q.isEmpty || [entry.notion, entry.question, entry.given, entry.expected,
+                          entry.feedback, entry.subjectName, entry.lessonName]
+                .contains { $0.localizedLowercase.contains(q) }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if fixedSubjectId == nil {
+                    Picker("Matière", selection: $selectedSubjectId) {
+                        Text("Toutes les matières").tag(0)
+                        ForEach(store.subjects.indices, id: \.self) { index in
+                            let subject = store.subjects[index]
+                            Text(J.str(subject, "subject_name")).tag(J.int(subject, "subject_id"))
+                        }
+                    }.pickerStyle(.menu).padding(.horizontal).padding(.top, 8)
+                }
+                Toggle("Afficher uniquement cette semaine", isOn: $weekOnly)
+                    .font(.subheadline).padding(.horizontal).padding(.vertical, 8)
+                if entries.isEmpty {
+                    ContentUnavailableView("Aucune erreur", systemImage: "checkmark.seal",
+                                           description: Text(query.isEmpty ? "Ajoute une erreur manuellement ou termine une séance." : "Aucun résultat pour « \(query) »."))
+                        .frame(maxHeight: .infinity)
+                } else {
+                    List {
+                        ForEach(entries) { entry in
+                            MacSubjectErrorCard(entry: entry)
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .contextMenu {
+                                    if entry.origin == "subject" && entry.source == "manual" {
+                                        Button("Supprimer", systemImage: "trash", role: .destructive) {
+                                            Task { await delete(entry) }
+                                        }
+                                    }
+                                }
+                        }
+                    }.listStyle(.plain).scrollContentBackground(.hidden)
+                }
+            }
+            .background(store.theme.backgroundView())
+            .navigationTitle("Journal des erreurs · \(entries.count)")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { showingAdd = true } label: { Label("Ajouter", systemImage: "plus") }
+                }
+            }
+            .searchable(text: $query, prompt: "Rechercher une erreur")
+            .sheet(isPresented: $showingAdd) {
+                MacManualSubjectErrorView(store: store,
+                                          subjectId: fixedSubjectId ?? (selectedSubjectId == 0 ? nil : selectedSubjectId))
+            }
+            .alert("Journal des erreurs", isPresented: Binding(
+                get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
+                Button("OK") { alertMessage = nil }
+            } message: { Text(alertMessage ?? "") }
+        }
+        .frostedSheet()
+    }
+
+    private func delete(_ entry: MacSubjectErrorEntry) async {
+        do {
+            let errorId = entry.id.replacingOccurrences(of: "subject-\(entry.subjectId)-", with: "")
+            _ = try await store.api.subjects("delete-subject-error", ["subject_id": entry.subjectId, "error_id": errorId])
+            await store.loadAll()
+        } catch { alertMessage = error.localizedDescription }
+    }
+}
+
+private struct MacManualSubjectErrorView: View {
+    @ObservedObject var store: WorkspaceStore
+    private let fixedSubjectId: Int?
+    @Environment(\.dismiss) private var dismiss
+    @State private var subjectId: Int
+    @State private var lessonId = 0
+    @State private var notion = ""
+    @State private var question = ""
+    @State private var given = ""
+    @State private var expected = ""
+    @State private var feedback = ""
+    @State private var date = Date()
+    @State private var degree = "moyenne"
+    @State private var difficulty = 0
+    @State private var count = 1
+    @State private var method = ""
+    @State private var saving = false
+    @State private var error: String?
+
+    init(store: WorkspaceStore, subjectId: Int? = nil) {
+        self.store = store
+        fixedSubjectId = subjectId
+        _subjectId = State(initialValue: subjectId ?? store.subjects.first.map { J.int($0, "subject_id") } ?? 0)
+    }
+
+    private var chapters: [[String: Any]] {
+        store.chapters.filter { J.int($0, "subject_id") == subjectId && !J.bool($0, "is_book") }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if fixedSubjectId == nil {
+                    Section("Matière") {
+                        Picker("Matière", selection: $subjectId) {
+                            ForEach(store.subjects.indices, id: \.self) { index in
+                                let subject = store.subjects[index]
+                                Text(J.str(subject, "subject_name")).tag(J.int(subject, "subject_id"))
+                            }
+                        }
+                    }
+                }
+                Section("Repères") {
+                    Picker("Chapitre", selection: $lessonId) {
+                        Text("Erreur générale de la matière").tag(0)
+                        ForEach(chapters.indices, id: \.self) { index in
+                            let chapter = chapters[index]
+                            Text(J.str(chapter, "lesson_name")).tag(J.int(chapter, "lesson_id"))
+                        }
+                    }
+                    TextField("Notion", text: $notion, prompt: Text("Ex. dérivée d’un produit"))
+                    DatePicker("Date de l’erreur", selection: $date, displayedComponents: .date)
+                }
+                Section("Erreur") {
+                    TextField("Question ou contexte", text: $question, axis: .vertical).lineLimit(3...7)
+                    TextField("Réponse donnée (facultatif)", text: $given, axis: .vertical).lineLimit(2...5)
+                    TextField("Réponse attendue (facultatif)", text: $expected, axis: .vertical).lineLimit(2...5)
+                    TextField("Correction ou conseil (facultatif)", text: $feedback, axis: .vertical).lineLimit(2...5)
+                }
+                Section("Suivi") {
+                    Picker("Gravité", selection: $degree) {
+                        Text("Légère").tag("legere"); Text("Moyenne").tag("moyenne"); Text("Forte").tag("forte")
+                    }
+                    Picker("Difficulté", selection: $difficulty) {
+                        Text("Non évaluée").tag(0)
+                        ForEach(1...5, id: \.self) { value in Text("\(value) / 5").tag(value) }
+                    }
+                    Stepper("Observée \(count) fois", value: $count, in: 1...100)
+                    TextField("Méthode associée (facultatif)", text: $method)
+                }
+                if let error { Section { Text(error).font(.footnote).foregroundStyle(.red) } }
+            }
+            .navigationTitle("Ajouter une erreur")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Enregistrement…" : "Enregistrer") { Task { await save() } }
+                        .disabled(saving || subjectId <= 0 || notion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                  || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onChange(of: subjectId) { _, _ in lessonId = 0 }
+        }.frostedSheet()
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        var row: [String: Any] = ["notion": notion.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  "question": question.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  "given": given.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  "expected": expected.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  "feedback": feedback.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  "degree": degree, "date": formatter.string(from: date),
+                                  "count": count, "method": method.trimmingCharacters(in: .whitespacesAndNewlines)]
+        if lessonId > 0 { row["lesson_id"] = lessonId }
+        if difficulty > 0 { row["difficulty"] = difficulty }
+        do {
+            _ = try await store.api.subjects("add-subject-error", ["subject_id": subjectId, "error": row])
+            await store.loadAll()
+            dismiss()
+        } catch let caught { self.error = caught.localizedDescription }
     }
 }

@@ -42,7 +42,9 @@ struct RootView: View {
         // Le site est toujours color-scheme: dark — textes clairs garantis
         // sur le dégradé, quel que soit le mode du téléphone.
         .environment(\.colorScheme, .dark)
-        .environment(\.accessibilityReduceMotion, systemReduceMotion || reduceMotion)
+        .transaction { transaction in
+            if systemReduceMotion || reduceMotion { transaction.disablesAnimations = true }
+        }
         .environment(\.controlSize, displayDensity == "compact" ? .small : .regular)
     }
 }

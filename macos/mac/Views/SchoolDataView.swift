@@ -494,10 +494,7 @@ struct SchoolDataView: View {
     }
 
     private func normalizedScore(_ raw: String, scale: String) -> String {
-        let value = Double(raw.replacingOccurrences(of: ",", with: "."))
-        let denominator = Double(scale.replacingOccurrences(of: ",", with: "."))
-        guard let value, let denominator, denominator > 0 else { return raw }
-        return String(format: "%.1f/20", value / denominator * 20).replacingOccurrences(of: ".", with: ",")
+        GradeDisplayFormatter.format(raw: raw, scale: scale)
     }
 
     private func parseHomeworks(_ payload: [String: Any]) -> [MacSchoolHomework] {

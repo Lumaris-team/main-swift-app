@@ -40,6 +40,13 @@ struct LoginView: View {
                     }
 
                     Button {
+                        // busy doit être posé avant le Task : sinon un second
+                        // clic (ou Entrée) peut lancer une 2e requête login
+                        // pendant que la 1re est encore en vol.
+                        guard !busy,
+                              !username.trimmingCharacters(in: .whitespaces).isEmpty,
+                              !password.isEmpty else { return }
+                        busy = true
                         Task { await performLogin() }
                     } label: {
                         Text(busy ? "Connexion…" : "Se connecter")
@@ -68,7 +75,6 @@ struct LoginView: View {
     }
 
     private func performLogin() async {
-        busy = true
         error = nil
         defer { busy = false }
         do {

@@ -29,6 +29,11 @@ final class APIClient {
         }
     }
 
+    private enum FileUploadPayload {
+        case data(Data)
+        case file(URL)
+    }
+
     /// Vrai pour les erreurs d'annulation (refresh interrompu, vue disparue,
     /// tâche SwiftUI annulée) — à ignorer : ce ne sont pas des pannes à
     /// afficher à l'utilisateur.
@@ -133,6 +138,10 @@ final class APIClient {
         J.dict(try await call("api/ed/\(subpath)", method: "GET", extraHeaders: headers)) ?? [:]
     }
 
+    func edPost(_ subpath: String, _ payload: [String: Any]) async throws -> [String: Any] {
+        J.dict(try await call("api/ed/\(subpath)", body: payload)) ?? [:]
+    }
+
     /// POST /api/ed/import — only sanitized grades, homework and timetable data.
     @discardableResult
     func edImport(_ payloads: [String: Any]) async throws -> [String: Any] {
@@ -141,7 +150,28 @@ final class APIClient {
 
     /// POST /api/learning/<action> — chapters, flashcards, learn sessions.
     func learning(_ action: String, _ payload: [String: Any] = [:]) async throws -> [String: Any] {
-        J.dict(try await call("api/learning/\(action)", body: payload)) ?? [:]
+        let result = J.dict(try await call("api/learning/\(action)", body: payload)) ?? [:]
+        if let linkedTask = result["linked_task"] as? [String: Any] {
+            await syncLinkedHomeworkIfAvailable(linkedTask)
+        }
+        return result
+    }
+
+    private func syncLinkedHomeworkIfAvailable(_ result: [String: Any]) async {
+        guard let sync = result["ed_homework_sync"] as? [String: Any],
+              let id = sync["id"] as? String,
+              let done = sync["done"] as? Bool,
+              let base = auth.workerBase else { return }
+        if await EDSessionKeeper.shared.edRequestPauseMessage(api: self) == nil {
+            do {
+                try await EDDirectClient.setHomeworkDone(id: id, done: done, domain: DriveAccess.domain(for: base))
+                if (try? await edPost("homeworks/done", ["id": id, "done": done])) == nil {
+                    _ = try? await edPost("homeworks/queue-done", ["id": id, "done": done])
+                }
+                return
+            } catch { /* Fall through and persist the desired state below. */ }
+        }
+        _ = try? await edPost("homeworks/queue-done", ["id": id, "done": done])
     }
 
     /// POST /api/quiz/<action> — LumaQuiz live-quiz creation (main worker).
@@ -266,11 +296,22 @@ final class APIClient {
         return (items("files", false), items("folders", true))
     }
 
-    /// POST /api/files/upload (multipart/form-data) — MEGA upload.
+    /// POST /api/files/upload-stream — raw streamed MEGA upload.
     /// Returns the worker payload ({nodeId, name, size, ...}).
     @discardableResult
     func fileUpload(data: Data, filename: String, mimeType: String, relativePath: String) async throws -> [String: Any] {
-        try await upload(data, filename, mimeType, relativePath)
+        try await upload(.data(data), byteCount: data.count, filename, mimeType, relativePath)
+    }
+
+    /// Upload a local file from disk without first copying its full contents
+    /// into a `Data` value. URLSession streams the file to the worker.
+    @discardableResult
+    func fileUpload(fileURL: URL, filename: String, mimeType: String, relativePath: String) async throws -> [String: Any] {
+        let values = try fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values.isRegularFile == true, let size = values.fileSize, size >= 0 else {
+            throw APIError.badResponse
+        }
+        return try await upload(.file(fileURL), byteCount: size, filename, mimeType, relativePath)
     }
 
     private func renewedFileToken(_ base:URL, viaWeb:Bool) async throws -> String? {
@@ -281,9 +322,8 @@ final class APIClient {
         return fresh
     }
 
-    private func upload(_ data:Data, _ filename:String, _ mimeType:String, _ relativePath:String) async throws -> [String:Any] {
-        guard data.count < 64*1024*1024-4096 else { throw APIError.workerError("Fichier trop volumineux (64 Mo maximum).") }
-        let filename = filename.replacingOccurrences(of:"\"",with:"%22").replacingOccurrences(of:"\r",with:"").replacingOccurrences(of:"\n",with:"")
+    private func upload(_ payload: FileUploadPayload, byteCount: Int, _ filename:String, _ mimeType:String, _ relativePath:String) async throws -> [String:Any] {
+        guard byteCount <= 64*1024*1024 else { throw APIError.workerError("Fichier trop volumineux (64 Mo maximum).") }
         guard isCurrentAccount, let base = auth.workerBase else { throw APIError.notAuthenticated }
         let viaWeb = SessionBridge.shared.webView != nil
         guard let token = viaWeb
@@ -291,32 +331,28 @@ final class APIClient {
                 : auth.jwt else {
             throw APIError.notAuthenticated
         }
-        let boundary = "LumarisBoundary\(UUID().uuidString)"
-        var body = Data()
-        func field(_ name: String, _ value: String) {
-            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".data(using: .utf8)!)
-        }
-        field("relativePath", relativePath)
-        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
-        body.append(data)
-        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        var target = URLComponents(url: base.appendingPathComponent("api/files/upload-stream"), resolvingAgainstBaseURL: false)
+        target?.queryItems = [URLQueryItem(name: "path", value: relativePath)]
+        guard let uploadURL = target?.url else { throw APIError.badResponse }
+        _ = filename
+        _ = mimeType
 
         func makeReq(_ tok: String) -> URLRequest {
-            var req = URLRequest(url: base.appendingPathComponent("api/files/upload"))
+            var req = URLRequest(url: uploadURL)
             req.httpMethod = "POST"
             req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            req.setValue(String(byteCount), forHTTPHeaderField: "X-File-Size")
             req.setValue("application/json", forHTTPHeaderField: "Accept")
-            req.httpBody = body
             req.timeoutInterval = 300
             return req
         }
 
-        var (respData, response) = try await URLSession.shared.data(for: makeReq(token))
+        var (respData, response) = try await sendUpload(makeReq(token), payload: payload)
         if let http = response as? HTTPURLResponse, http.statusCode == 401 {
             let fresh = try await renewedFileToken(base, viaWeb: viaWeb)
             if let fresh {
-                (respData, response) = try await URLSession.shared.data(for: makeReq(fresh))
+                (respData, response) = try await sendUpload(makeReq(fresh), payload: payload)
             }
         }
         guard isCurrentAccount else { throw APIError.notAuthenticated }
@@ -331,6 +367,15 @@ final class APIClient {
         }
         FilesLocation.refresh()
         return result
+    }
+
+    private func sendUpload(_ request: URLRequest, payload: FileUploadPayload) async throws -> (Data, URLResponse) {
+        switch payload {
+        case .data(let data):
+            return try await URLSession.shared.upload(for: request, from: data)
+        case .file(let url):
+            return try await URLSession.shared.upload(for: request, fromFile: url)
+        }
     }
 
     /// POST /api/storage/files/lookup {ids} → file metadata rows.

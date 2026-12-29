@@ -107,7 +107,41 @@ final class APIClient {
 
     /// POST /api/learning/<action> — chapters, flashcards, learn sessions.
     func learning(_ action: String, _ payload: [String: Any] = [:]) async throws -> [String: Any] {
-        J.dict(try await call("api/learning/\(action)", body: payload)) ?? [:]
+        let result = J.dict(try await call("api/learning/\(action)", body: payload)) ?? [:]
+        if let linkedTask = result["linked_task"] as? [String: Any] {
+            await syncLinkedHomeworkIfAvailable(linkedTask)
+        }
+        return result
+    }
+
+    private func syncLinkedHomeworkIfAvailable(_ result: [String: Any]) async {
+        guard let sync = result["ed_homework_sync"] as? [String: Any],
+              let id = sync["id"] as? String,
+              let done = sync["done"] as? Bool,
+              let base = auth.workerBase else { return }
+        if await edRequestsAreAllowed() {
+            do {
+                try await EDDirectClient.setHomeworkDone(id: id, done: done, domain: DriveAccess.domain(for: base))
+                if (try? await edPost("homeworks/done", ["id": id, "done": done])) == nil {
+                    _ = try? await edPost("homeworks/queue-done", ["id": id, "done": done])
+                }
+                return
+            } catch { /* Fall through and persist the desired state below. */ }
+        }
+        _ = try? await edPost("homeworks/queue-done", ["id": id, "done": done])
+    }
+
+    func edRequestsAreAllowed() async -> Bool {
+        guard let prefs = try? await workspacePrefs() else { return false }
+        let entry = J.dict(prefs["ed.requests.policy"])
+        let policy = J.dict(entry?["value"]) ?? [:]
+        let paused = (policy["paused"] as? Bool == true) || (policy["paused"] as? NSNumber)?.boolValue == true
+        guard paused else { return true }
+        if policy["until"] is NSNull { return false }
+        let rawUntil = policy["until"] as? NSNumber
+        let until = rawUntil?.doubleValue ?? Double(String(describing: policy["until"] ?? ""))
+        guard let until, until > Date().timeIntervalSince1970 * 1000 else { return true }
+        return false
     }
 
     /// GET /api/dump — full export of every D1 table (offline mirror source).
@@ -125,6 +159,20 @@ final class APIClient {
     /// POST /api/settings/customization — body {settings: {background_*...}}
     func saveCustomization(_ settings: [String: Any]) async throws {
         _ = try await call("api/settings/customization", method: "POST", body: ["settings": settings])
+    }
+
+    /// GET /api/settings/workspace → {prefs: {setting: {value, ...}}}.
+    func workspacePrefs() async throws -> [String: Any] {
+        J.dict(try await call("api/settings/workspace", method: "GET"))?["prefs"] as? [String: Any] ?? [:]
+    }
+
+    /// PUT /api/settings/workspace — persist one account-scoped preference.
+    func workspacePrefPut(setting: String, value: Any) async throws {
+        _ = try await call("api/settings/workspace", method: "PUT", body: ["setting": setting, "value": value])
+    }
+
+    func workspacePrefDelete(setting: String) async throws {
+        _ = try await call("api/settings/workspace", method: "DELETE", body: ["setting": setting])
     }
 
     /// GET /api/websites — saved websites [{name, url, ...}].

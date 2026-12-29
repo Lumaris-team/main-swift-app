@@ -81,11 +81,11 @@ struct LumaGalaxy: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { timeline in
             let speed = animationSpeed
+            let activeVoice = min(1, max(0, voiceLevel))
             Canvas { context, size in
                 let canvasWidth = Double(size.width)
                 let canvasHeight = Double(size.height)
                 let t = motionTime
-                let activeVoice = min(1, max(0, voiceLevel))
                 let scale = min(canvasWidth / 3.72, canvasHeight / 2.48)
                 let exploratory = 1 - facingBlend
                 let yaw = (rotationAngle + sin(t * 0.21) * 0.045 + smoothNoise(t * 0.78, seed: 4.1) * 0.48 * thinkingBlend + activeVoice * 0.12) * exploratory
@@ -105,8 +105,9 @@ struct LumaGalaxy: View {
                         let rotated = rotate(base, yawCos: cy, yawSin: sy, pitchCos: cp, pitchSin: sp, rollCos: cr, rollSin: sr)
                         let rotatedX = rotated.0, rotatedY = rotated.1, rotatedZ = rotated.2
                         let depth = 1.0 / (1.0 + rotatedZ * 0.16)
-                        let projected = CGPoint(x: CGFloat(canvasWidth / 2 + (driftX + rotatedX * pulse) * scale * depth),
-                                                y: CGFloat(canvasHeight / 2 + (driftY + rotatedY * pulse * 0.70) * scale * depth))
+                        let projectedX = canvasWidth / 2 + (driftX + rotatedX * pulse) * scale * depth
+                        let projectedY = canvasHeight / 2 + (driftY + rotatedY * pulse * 0.70) * scale * depth
+                        let projected = CGPoint(x: CGFloat(projectedX), y: CGFloat(projectedY))
                         let speckle = abs(sin(Double(band + 1) * 127.1 + Double(step + 1) * 311.7) * 43758.5453)
                         let brightness = speckle - floor(speckle)
                         let dotRadius = CGFloat(max(0.65, (0.72 + brightness * 0.78 + activeVoice * 0.38) * depth))
@@ -136,7 +137,9 @@ struct LumaGalaxy: View {
                         ))
                         for around in 0..<9 {
                             let angle = Double(around) / 9 * Double.pi * 2
-                            let noise = abs(sin((side + 2) * 71.9 + Double(step + 1) * 19.19 + Double(around + 1) * 91.73) * 43758.5453)
+                            let noiseInput = (side + 2) * 71.9 + Double(step + 1) * 19.19 + Double(around + 1) * 91.73
+                            let noiseWave = sin(noiseInput)
+                            let noise = abs(noiseWave * 43758.5453)
                             let random = noise - floor(noise)
                             let radius = 0.044 + random * 0.034
                             let ca = cos(angle + (random - 0.5) * 0.28), sa = sin(angle + (random - 0.5) * 0.28)
@@ -145,8 +148,9 @@ struct LumaGalaxy: View {
                                         center.2 + radius * (ca * widthDirection.2 + sa * normal.2))
                             let rotated = rotate(edge, yawCos: cy, yawSin: sy, pitchCos: cp, pitchSin: sp, rollCos: cr, rollSin: sr)
                             let depth = 1.0 / (1.0 + rotated.2 * 0.16)
-                            let projected = CGPoint(x: CGFloat(canvasWidth / 2 + (driftX + rotated.0 * pulse) * scale * depth),
-                                                    y: CGFloat(canvasHeight / 2 + (driftY + rotated.1 * pulse * 0.70) * scale * depth))
+                            let projectedX = canvasWidth / 2 + (driftX + rotated.0 * pulse) * scale * depth
+                            let projectedY = canvasHeight / 2 + (driftY + rotated.1 * pulse * 0.70) * scale * depth
+                            let projected = CGPoint(x: CGFloat(projectedX), y: CGFloat(projectedY))
                             let dotRadius = CGFloat((0.95 + random * 1.05 + activeVoice * 0.65) * depth)
                             let color = colors[(step / 40 + around / 3 + Int(t * 0.08)) % colors.count]
                             let dot = Path(ellipseIn: CGRect(x: projected.x - dotRadius / 2, y: projected.y - dotRadius / 2,

@@ -118,7 +118,7 @@ struct LumaQuizSheet: View {
 
         Section {
             Picker("Correcteur IA", selection: $grader) {
-                ForEach(AIPrefsModel.providerOrder, id: \.self) { key in
+                ForEach(AIPrefsModel.fallbackProviderOrder, id: \.self) { key in
                     Text(AIPrefsModel.providerLabels[key] ?? key).tag(key)
                 }
             }

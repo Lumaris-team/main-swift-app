@@ -1,6 +1,38 @@
 import Foundation
 import WidgetKit
 
+enum GradeDisplayFormatter {
+    static func format(raw: String, scale rawScale: String?) -> String {
+        let scoreText = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !scoreText.isEmpty,
+              let score = Double(scoreText.replacingOccurrences(of: ",", with: ".")) else { return scoreText }
+        let providedScale = rawScale?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let scaleText = providedScale.isEmpty ? "20" : providedScale
+        guard let scale = Double(scaleText.replacingOccurrences(of: ",", with: ".")), scale > 0 else {
+            return numberText(score)
+        }
+
+        let source = "\(numberText(score))/\(numberText(scale))"
+        let atMaximum = abs(score - scale) < 1e-9
+        if atMaximum || abs(scale - 20) < 1e-9 { return source }
+
+        let converted = score / scale * 20
+        let rounded = (converted * 100).rounded() / 100
+        let exact = abs(converted - rounded) < 1e-9
+        return "\(source) · \(exact ? "=" : "≈") \(numberText(rounded, maximumFractionDigits: 2))/20"
+    }
+
+    private static func numberText(_ value: Double, maximumFractionDigits: Int = 8) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = maximumFractionDigits
+        return formatter.string(from: NSNumber(value: value)) ?? String(value)
+    }
+}
+
 /// Builds the widget snapshot AND the Shortcuts JSON payloads from live
 /// workspace + ÉcoleDirecte data, then pushes everything to the App Group.
 /// Called after `WorkspaceStore.loadAll()` — throttled so frequent mutations
@@ -419,10 +451,7 @@ enum WidgetSync {
     }
 
     private static func gradeValue20(_ n: [String: Any]) -> String {
-        let v = J.str(n, "note").replacingOccurrences(of: ",", with: ".")
-        let s = (J.optStr(n, "noteSur") ?? "20").replacingOccurrences(of: ",", with: ".")
-        guard let vn = Double(v), let sn = Double(s), sn > 0 else { return "" }
-        return String(format: "%.1f/20", vn / sn * 20)
+        GradeDisplayFormatter.format(raw: J.str(n, "note"), scale: J.optStr(n, "noteSur"))
     }
 
     private static func isCancelled(_ c: [String: Any]) -> Bool {

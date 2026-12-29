@@ -31,6 +31,40 @@ private struct SettingsSubpart: Identifiable {
     let title: String
 }
 
+private struct EDBreakFolderChoice: Identifiable {
+    let path: String
+    let name: String
+    var id: String { path }
+}
+
+private struct TranslationLanguageChoice: Identifiable {
+    let code: String
+    let name: String
+    var id: String { code }
+}
+
+private struct SettingsPartOffsetsKey: PreferenceKey {
+    static var defaultValue: [String: CGFloat] = [:]
+    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+private extension View {
+    /// Reports each settings section's position so the menu reflects the
+    /// section currently visible after the user scrolls by hand.
+    func settingsPart(_ id: String) -> some View {
+        background {
+            GeometryReader { geometry in
+                Color.clear.preference(
+                    key: SettingsPartOffsetsKey.self,
+                    value: [id: geometry.frame(in: .named("lumaris-settings-page")).minY]
+                )
+            }
+        }
+    }
+}
+
 /// Chaque grande rubrique garde son propre Form et son propre défilement.
 /// Le menu en haut permet de retrouver une sous-partie sans quitter la rubrique.
 private struct SettingsCategoryPage<Content: View>: View {
@@ -58,6 +92,14 @@ private struct SettingsCategoryPage<Content: View>: View {
             Form { content }
                 .scrollContentBackground(.hidden)
                 .softTopScrollEdge()
+                .coordinateSpace(name: "lumaris-settings-page")
+                .onPreferenceChange(SettingsPartOffsetsKey.self) { offsets in
+                    guard !offsets.isEmpty else { return }
+                    let aboveTop = offsets.filter { $0.value <= 120 }
+                    let active = aboveTop.max { $0.value < $1.value }
+                        ?? offsets.min { $0.value < $1.value }
+                    if let active, currentPartID != active.key { currentPartID = active.key }
+                }
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -75,7 +117,10 @@ private struct SettingsCategoryPage<Content: View>: View {
                                     }
                                 }
                             } label: {
-                                Image(systemName: "list.bullet.rectangle")
+                                Label(currentPartTitle, systemImage: "list.bullet.rectangle")
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
                             }
                             .accessibilityLabel("Sous-partie actuelle : \(currentPartTitle)")
                         }
@@ -132,12 +177,32 @@ struct SettingsView: View {
     @AppStorage("lumaris.notes.layout") private var notesLayout = "list"
     @AppStorage("lumaris.notes.sort") private var notesSort = "noteDate"
     @AppStorage("lumaris.homework.grouping") private var homeworkGrouping = "day"
+    @AppStorage("taskGroupBy") private var taskGroupBy = "due"
+    @AppStorage("taskSortBy") private var taskSortBy = "date"
+    @AppStorage("taskSortDir") private var taskSortDir = 1
     @State private var displayPreferencesLoaded = false
     @AppStorage(LumarisHaptics.enabledKey) private var hapticsEnabled = true
     @AppStorage(LumarisHaptics.activityCompletedKey) private var hapticsActivityCompleted = true
     @AppStorage(LumarisHaptics.correctAnswerKey) private var hapticsCorrectAnswer = true
     @AppStorage(LumarisHaptics.incorrectAnswerKey) private var hapticsIncorrectAnswer = true
     @AppStorage(LumarisHaptics.flashcardsCompletedKey) private var hapticsFlashcardsCompleted = true
+    @AppStorage("luma.palette", store: UserDefaults(suiteName: WidgetSnapshotStore.suiteName))
+    private var lumaPaletteRaw = LumaPalette.aurora.rawValue
+    @AppStorage("luma.voice.muted") private var lumaVoiceMuted = false
+
+    @State private var edBreaksEnabled = false
+    @State private var edBreakTaskIds = Set<String>()
+    @State private var edBreakFolderPaths = Set<String>()
+    @State private var edBreakExcludedIds = Set<String>()
+    @State private var edBreakSearch = ""
+    @State private var edBreakSaving = false
+    @State private var edBreakStatus: String?
+    @State private var translationProvider = "browser"
+    @State private var translationModel = ""
+    @State private var translationTarget = "en"
+    @State private var translationModels: [AIChatModel] = []
+    @State private var translationSaving = false
+    @State private var translationStatus: String?
 
     @State private var saving = false
     @State private var savedFlash = false
@@ -153,13 +218,245 @@ struct SettingsView: View {
             Button { showAIPrefs = true } label: {
                 Label("Priorités des fournisseurs IA", systemImage: "brain")
             }
-            Button { showExamTemplate = true } label: {
-                Label("Template d'évaluation", systemImage: "calendar.badge.clock")
-            }
         } header: {
             Text("Préférences IA")
         } footer: {
-            Text("Ordre des modèles et AI Search par contexte, dont Luma et son contrôle indépendant des modifications — synchronisé avec le site. La galaxie et ses cinq palettes se règlent depuis Luma.")
+            Text("Ordre des modèles et AI Search par contexte, dont Luma et son contrôle indépendant des modifications — synchronisé avec le site.")
+        }
+    }
+
+    private var examTemplateSection: some View {
+        Section {
+            Button { showExamTemplate = true } label: {
+                Label("Choisir le template d’évaluation", systemImage: "calendar.badge.clock")
+            }
+        } header: {
+            Text("Évaluations")
+        } footer: {
+            Text("Définit le format de planning utilisé par la génération et l’organisation des évaluations.")
+        }
+    }
+
+    private var lumaSettingsSection: some View {
+        Section {
+            ForEach(LumaPalette.allCases) { option in
+                Button {
+                    lumaPaletteRaw = option.rawValue
+                    Task { try? await store.api.workspacePrefPut(setting: "luma.appearance", value: option.rawValue) }
+                } label: {
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(LinearGradient(colors: option.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 32, height: 32)
+                            .overlay { Image(systemName: "sparkle").font(.caption2.weight(.bold)).foregroundStyle(.white) }
+                        Text(option.title).foregroundStyle(.primary)
+                        Spacer(minLength: 8)
+                        if lumaPaletteRaw == option.rawValue {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(option.colors[0])
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Toggle("Couper la voix de Luma", isOn: $lumaVoiceMuted)
+        } header: {
+            Text("Luma")
+        } footer: {
+            Text("La palette s’applique au site, à l’app et à l’Îlot dynamique. La coupure de voix est synchronisée avec les autres appareils.")
+        }
+        .onChange(of: lumaVoiceMuted) { _, value in
+            Task { try? await store.api.workspacePrefPut(setting: "luma.voice.muted", value: value) }
+        }
+    }
+
+    private var edBreakTasks: [[String: Any]] {
+        (store.tables["repeat_tasks"] ?? [])
+            .filter { J.int($0, "task_id") > 0 }
+            .sorted { J.str($0, "title").localizedCaseInsensitiveCompare(J.str($1, "title")) == .orderedAscending }
+    }
+
+    private var edBreakFolders: [EDBreakFolderChoice] {
+        let folders = store.meta["folders"] ?? []
+        var names: [String: String] = [:]
+        for folder in folders {
+            let path = J.str(folder, "path")
+            guard !path.isEmpty, path != "/" else { continue }
+            names[path] = J.str(folder, "name").isEmpty ? path : J.str(folder, "name")
+        }
+        let taskPaths = Set(edBreakTasks.map { J.str($0, "path") }.filter { !$0.isEmpty && $0 != "/" })
+        for path in taskPaths where names[path] == nil { names[path] = path }
+        let paths = Set(names.keys)
+        return paths.filter { path in
+            edBreakTasks.contains { task in
+                let taskPath = J.str(task, "path")
+                return taskPath == path || taskPath.hasPrefix(path.hasSuffix("/") ? path : path + "/")
+            }
+        }.map { EDBreakFolderChoice(path: $0, name: names[$0] ?? $0) }.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+    }
+
+    private var filteredEDBreakTasks: [[String: Any]] {
+        let query = edBreakSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return edBreakTasks }
+        return edBreakTasks.filter {
+            J.str($0, "title").localizedCaseInsensitiveContains(query) ||
+            J.str($0, "path").localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private var edBreakSettingsSection: some View {
+        Section {
+            Toggle("Ignorer certaines tâches récurrentes pendant les congés ED", isOn: $edBreaksEnabled)
+            if edBreakTasks.isEmpty {
+                ContentUnavailableView("Aucune tâche récurrente", systemImage: "repeat", description: Text("Crée d’abord une tâche récurrente dans l’espace de travail."))
+                    .frame(maxWidth: .infinity)
+            } else {
+                TextField("Rechercher une tâche ou un dossier", text: $edBreakSearch)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                DisclosureGroup("Tâches récurrentes · \(edBreakTaskIds.count) choisie(s)") {
+                    ForEach(Array(filteredEDBreakTasks.enumerated()), id: \.offset) { item in
+                        edBreakChoice(task: item.element, set: .tasks)
+                    }
+                    if filteredEDBreakTasks.isEmpty {
+                        Text("Aucun résultat.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                DisclosureGroup("Dossiers · \(edBreakFolderPaths.count) choisi(s)") {
+                    if edBreakFolders.isEmpty {
+                        Text("Aucun dossier ne contient de tâche récurrente.").font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(edBreakFolders) { folder in
+                            edBreakFolderChoice(folder)
+                        }
+                    }
+                }
+                DisclosureGroup("Exceptions · \(edBreakExcludedIds.count)") {
+                    Text("Ces tâches restent actives même si elles appartiennent à un dossier choisi.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    ForEach(Array(filteredEDBreakTasks.enumerated()), id: \.offset) { item in
+                        edBreakChoice(task: item.element, set: .excluded)
+                    }
+                }
+            }
+            Button {
+                Task { await saveEDBreakSettings() }
+            } label: {
+                if edBreakSaving { ProgressView().frame(maxWidth: .infinity) }
+                else { Label("Enregistrer la règle des congés", systemImage: "checkmark.circle") }
+            }
+            .disabled(edBreakSaving || edBreakTasks.isEmpty)
+            if let edBreakStatus {
+                Text(edBreakStatus).font(.footnote).foregroundStyle(edBreakStatus.hasPrefix("Enregistré") ? Color.secondary : AppTheme.uiDanger)
+            }
+        } header: {
+            Text("Tâches pendant les congés")
+        } footer: {
+            Text("Les occurrences sélectionnées sont sautées pendant les dates de congés enregistrées par ÉcoleDirecte. Les tâches exclues dans la liste Exceptions restent planifiées.")
+        }
+    }
+
+    private enum EDBreakSelection: Equatable { case tasks, excluded }
+
+    private func edBreakChoice(task: [String: Any], set selection: EDBreakSelection) -> some View {
+        let id = String(J.int(task, "task_id"))
+        let selected = selection == .tasks ? edBreakTaskIds.contains(id) : edBreakExcludedIds.contains(id)
+        return Button {
+            switch selection {
+            case .tasks:
+                if !edBreakTaskIds.insert(id).inserted { edBreakTaskIds.remove(id) }
+            case .excluded:
+                if !edBreakExcludedIds.insert(id).inserted { edBreakExcludedIds.remove(id) }
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? store.theme.accent : Color.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(J.str(task, "title").isEmpty ? "Tâche récurrente" : J.str(task, "title"))
+                        .foregroundStyle(.primary).lineLimit(2)
+                    if !J.str(task, "path").isEmpty {
+                        Text(J.str(task, "path")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 2)
+    }
+
+    private func edBreakFolderChoice(_ folder: EDBreakFolderChoice) -> some View {
+        let selected = edBreakFolderPaths.contains(folder.path)
+        return Button {
+            if !edBreakFolderPaths.insert(folder.path).inserted { edBreakFolderPaths.remove(folder.path) }
+        } label: {
+            Label(folder.name, systemImage: selected ? "checkmark.circle.fill" : "folder")
+                .foregroundStyle(selected ? store.theme.accent : Color.primary)
+                .lineLimit(2)
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 3)
+    }
+
+    private var translationLanguages: [TranslationLanguageChoice] {
+        [("en", "Anglais"), ("fr", "Français"), ("es", "Espagnol"), ("de", "Allemand"),
+         ("it", "Italien"), ("pt", "Portugais"), ("nl", "Néerlandais"), ("pl", "Polonais"),
+         ("ru", "Russe"), ("uk", "Ukrainien"), ("ar", "Arabe"), ("zh", "Chinois"),
+         ("ja", "Japonais"), ("ko", "Coréen"), ("hi", "Hindi"), ("tr", "Turc"),
+         ("el", "Grec"), ("la", "Latin"), ("he", "Hébreu"), ("sv", "Suédois"),
+         ("da", "Danois"), ("no", "Norvégien"), ("fi", "Finnois"), ("cs", "Tchèque"),
+         ("sk", "Slovaque"), ("ro", "Roumain"), ("hu", "Hongrois"), ("bg", "Bulgare"),
+         ("hr", "Croate"), ("sr", "Serbe"), ("id", "Indonésien"), ("ms", "Malais"),
+         ("th", "Thaï"), ("vi", "Vietnamien"), ("ca", "Catalan"), ("eu", "Basque"),
+         ("gl", "Galicien"), ("fa", "Persan"), ("ur", "Ourdou"), ("bn", "Bengali"),
+         ("ta", "Tamoul"), ("te", "Télougou"), ("sw", "Swahili"), ("et", "Estonien"),
+         ("lv", "Letton"), ("lt", "Lituanien")]
+            .map { TranslationLanguageChoice(code: $0.0, name: $0.1) }
+    }
+
+    private var translationSettingsSection: some View {
+        Section {
+            Picker("Moteur", selection: $translationProvider) {
+                Text("Navigateur · local").tag("browser")
+                Text("Gemini · modèle configuré").tag("gemini")
+            }
+            if translationProvider == "gemini" {
+                Picker("Modèle Gemini", selection: $translationModel) {
+                    Text("Sélectionner un modèle").tag("")
+                    ForEach(translationModels, id: \.nativeId) { model in
+                        Text(model.name.isEmpty ? model.nativeId : model.name).tag(model.nativeId)
+                    }
+                }
+                if translationModels.isEmpty {
+                    Text("Aucun modèle Gemini n’est disponible. Vérifie le fournisseur IA dans les réglages du site.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            Picker("Langue cible par défaut", selection: $translationTarget) {
+                ForEach(translationLanguages) { language in
+                    Text(language.name).tag(language.code)
+                }
+            }
+            Button {
+                Task { await saveTranslationSettings() }
+            } label: {
+                if translationSaving { ProgressView().frame(maxWidth: .infinity) }
+                else { Label("Enregistrer le traducteur", systemImage: "checkmark.circle") }
+            }
+            .disabled(translationSaving || (translationProvider == "gemini" && translationModel.isEmpty))
+            if let translationStatus {
+                Text(translationStatus).font(.footnote).foregroundStyle(translationStatus.hasPrefix("Enregistré") ? Color.secondary : AppTheme.uiDanger)
+            }
+        } header: {
+            Text("Traducteur des chapitres")
+        } footer: {
+            Text(translationProvider == "gemini"
+                 ? "Le texte envoyé à traduire passe par le modèle Gemini choisi."
+                 : "Le navigateur tente une traduction locale selon ses fonctions et les langues disponibles.")
         }
     }
 
@@ -216,6 +513,21 @@ struct SettingsView: View {
                 Toggle("Réduire les animations", isOn: $reduceMotion)
             }
             .id("interface")
+            .settingsPart("interface")
+
+            Section {
+                Toggle("Vibrations de Lumaris", isOn: $hapticsEnabled)
+                Toggle("Réponse correcte", isOn: $hapticsCorrectAnswer).disabled(!hapticsEnabled)
+                Toggle("Réponse à retravailler", isOn: $hapticsIncorrectAnswer).disabled(!hapticsEnabled)
+                Toggle("Fin d’un test ou d’une activité", isOn: $hapticsActivityCompleted).disabled(!hapticsEnabled)
+                Toggle("Fin d’une révision flashcards", isOn: $hapticsFlashcardsCompleted).disabled(!hapticsEnabled)
+            } header: {
+                Text("Vibrations")
+            } footer: {
+                Text("Réglages propres à cet iPhone. Les vibrations suivent aussi les réglages système de l’appareil.")
+            }
+            .id("haptics")
+            .settingsPart("haptics")
 
             Section("Notes") {
                 Picker("Présentation", selection: $notesLayout) {
@@ -228,6 +540,7 @@ struct SettingsView: View {
                 }
             }
             .id("notes")
+            .settingsPart("notes")
 
             Section("Devoirs") {
                 Picker("Regrouper par défaut", selection: $homeworkGrouping) {
@@ -237,27 +550,46 @@ struct SettingsView: View {
                 }
             }
             .id("homework")
+            .settingsPart("homework")
 
             Section {
-                Toggle("Vibrations de Lumaris", isOn: $hapticsEnabled)
-                Toggle("Réponse correcte", isOn: $hapticsCorrectAnswer)
-                    .disabled(!hapticsEnabled)
-                Toggle("Réponse à retravailler", isOn: $hapticsIncorrectAnswer)
-                    .disabled(!hapticsEnabled)
-                Toggle("Fin d’un test ou d’une activité", isOn: $hapticsActivityCompleted)
-                    .disabled(!hapticsEnabled)
-                Toggle("Fin d’une révision flashcards", isOn: $hapticsFlashcardsCompleted)
-                    .disabled(!hapticsEnabled)
+                Picker("Regrouper par défaut", selection: $taskGroupBy) {
+                    Text("Échéance").tag("due")
+                    Text("Matière").tag("subject")
+                    Text("Priorité").tag("priority")
+                    Text("Étiquette").tag("label")
+                    Text("Type").tag("type")
+                    Text("Dossier").tag("path")
+                    Text("Aucun regroupement").tag("none")
+                }
+                Picker("Trier par", selection: $taskSortBy) {
+                    Text("Date").tag("date")
+                    Text("Priorité").tag("priority")
+                    Text("Titre").tag("title")
+                    Text("Récemment créé").tag("recent")
+                }
+                Picker("Ordre", selection: $taskSortDir) {
+                    Text("Croissant").tag(1)
+                    Text("Décroissant").tag(-1)
+                }
             } header: {
-                Text("Vibrations")
+                Text("Tâches")
             } footer: {
-                Text("Réglages propres à cet iPhone. Les vibrations suivent aussi les réglages système de l’appareil.")
+                Text("Ces choix s’appliquent à l’onglet Tâches de cet iPhone.")
             }
-            .id("haptics")
+            .id("tasks")
+            .settingsPart("tasks")
+
+            lumaSettingsSection
+                .id("luma")
+                .settingsPart("luma")
 
             if let error {
                 Section("Synchronisation") { Text(error).foregroundStyle(AppTheme.uiDanger).font(.footnote) }
             }
+        }
+        .onChange(of: taskSortBy) { _, value in
+            taskSortDir = ["priority": -1, "recent": -1][value] ?? 1
         }
     }
 
@@ -280,6 +612,90 @@ struct SettingsView: View {
             return
         }
         displayPreferencesLoaded = true
+    }
+
+    private func loadWorkspaceExtras(loadModels: Bool) async {
+        if let prefs = try? await store.api.workspacePrefs() {
+            if let raw = J.dict(prefs["luma.appearance"])?["value"] as? String,
+                      LumaPalette(rawValue: raw) != nil {
+                lumaPaletteRaw = raw
+            }
+            if let muted = J.dict(prefs["luma.voice.muted"])?["value"] as? Bool {
+                lumaVoiceMuted = muted
+            }
+            if let config = J.dict(J.dict(prefs["translation.config"])?["value"]) {
+                translationProvider = J.str(config, "provider") == "gemini" ? "gemini" : "browser"
+                translationModel = J.str(config, "model")
+                let target = J.str(config, "target")
+                if translationLanguages.contains(where: { $0.code == target }) { translationTarget = target }
+            }
+        }
+
+        guard loadModels, translationModels.isEmpty,
+              let catalog = try? await store.api.aiCategories() else { return }
+        let grouped = J.dict(catalog["categorizedModels"]) ?? [:]
+        var seen = Set<String>()
+        translationModels = grouped.keys.sorted().flatMap { category in
+            J.array(grouped[category]).compactMap { row -> AIChatModel? in
+                let id = J.str(row, "id")
+                let nativeId = J.optStr(row, "nativeId") ?? id
+                let provider = (J.optStr(row, "provider") ?? "").lowercased()
+                let brand = J.str(row, "brand")
+                guard !nativeId.isEmpty,
+                      provider.contains("gemini") || brand.localizedCaseInsensitiveContains("Gemini"),
+                      seen.insert(nativeId).inserted else { return nil }
+                return AIChatModel(id: id, name: J.str(row, "name"), brand: brand,
+                                   provider: provider, nativeId: nativeId,
+                                   limits: J.str(row, "limitSummary"))
+            }
+        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private func loadEDBreakSettings() async {
+        do {
+            let prefs = try await store.api.workspacePrefs()
+            guard let value = J.dict(J.dict(prefs["ed.breaks.recurrence"])?["value"]) else { return }
+            edBreaksEnabled = (value["enabled"] as? Bool) ?? false
+            edBreakTaskIds = Set(value["taskIds"] as? [String] ?? [])
+            edBreakFolderPaths = Set(value["folderPaths"] as? [String] ?? [])
+            edBreakExcludedIds = Set(value["excludedTaskIds"] as? [String] ?? [])
+        } catch {
+            edBreakStatus = "Chargement impossible : \(error.localizedDescription)"
+        }
+    }
+
+    private func saveEDBreakSettings() async {
+        edBreakSaving = true
+        edBreakStatus = nil
+        defer { edBreakSaving = false }
+        let value: [String: Any] = [
+            "enabled": edBreaksEnabled,
+            "taskIds": edBreakTaskIds.sorted(),
+            "folderPaths": edBreakFolderPaths.sorted(),
+            "excludedTaskIds": edBreakExcludedIds.sorted(),
+        ]
+        do {
+            try await store.api.workspacePrefPut(setting: "ed.breaks.recurrence", value: value)
+            edBreakStatus = "Enregistré. La règle s’appliquera aux prochaines occurrences calculées."
+        } catch {
+            edBreakStatus = "Enregistrement impossible : \(error.localizedDescription)"
+        }
+    }
+
+    private func saveTranslationSettings() async {
+        translationSaving = true
+        translationStatus = nil
+        defer { translationSaving = false }
+        do {
+            try await store.api.workspacePrefPut(setting: "translation.config", value: [
+                "provider": translationProvider,
+                "model": translationModel,
+                "target": translationTarget,
+            ])
+            translationStatus = "Enregistré. Le traducteur des chapitres utilisera ce choix."
+        } catch {
+            translationStatus = "Enregistrement impossible : \(error.localizedDescription)"
+        }
     }
 
     private func saveDisplayPreferences() {
@@ -356,6 +772,7 @@ struct SettingsView: View {
                 Text("Un style remplit les champs ci-dessous. Vous pouvez ensuite les modifier librement ; seul le résultat est synchronisé.")
             }
             .id("appearance-presets")
+            .settingsPart("appearance-presets")
 
             Section("Arrière-plan") {
                 Picker("Type", selection: $backgroundType) {
@@ -400,6 +817,7 @@ struct SettingsView: View {
                 }
             }
             .id("appearance-background")
+            .settingsPart("appearance-background")
 
             Section("Typographie") {
                 Picker("Police", selection: $fontFamily) {
@@ -427,6 +845,7 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             .id("appearance-typography")
+            .settingsPart("appearance-typography")
 
             widgetAppearanceSection
 
@@ -463,6 +882,7 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             .id("appearance-widgets")
+            .settingsPart("appearance-widgets")
 
             Section("Fond des widgets") {
                 Picker("Style", selection: $widgetBackgroundStyle) {
@@ -506,6 +926,7 @@ struct SettingsView: View {
                 }
             }
             .id("appearance-widgets-background")
+            .settingsPart("appearance-widgets-background")
 
             Section("Écriture des widgets") {
                 Picker("Police", selection: $widgetFontFamily) {
@@ -530,6 +951,7 @@ struct SettingsView: View {
                 if widgetFontColorMode == "custom" { colorRow("Couleur du texte", $widgetFontColor) }
             }
             .id("appearance-widgets-typography")
+            .settingsPart("appearance-widgets-typography")
         }
     }
 
@@ -552,6 +974,8 @@ struct SettingsView: View {
                             SettingsSubpart(id: "appearance-background", title: "Arrière-plan"),
                             SettingsSubpart(id: "appearance-typography", title: "Typographie"),
                             SettingsSubpart(id: "appearance-widgets", title: "Widgets"),
+                            SettingsSubpart(id: "appearance-widgets-background", title: "Fond des widgets"),
+                            SettingsSubpart(id: "appearance-widgets-typography", title: "Écriture des widgets"),
                         ]) { personalizationSection }
                     } label: {
                         SettingsIndexLabel(
@@ -567,10 +991,13 @@ struct SettingsView: View {
                             SettingsSubpart(id: "haptics", title: "Vibrations"),
                             SettingsSubpart(id: "notes", title: "Notes"),
                             SettingsSubpart(id: "homework", title: "Devoirs"),
+                            SettingsSubpart(id: "tasks", title: "Tâches"),
+                            SettingsSubpart(id: "luma", title: "Luma"),
                         ]) {
                             sharedDisplayPreferences
                         }
                         .task { await loadDisplayPreferences() }
+                        .task { await loadWorkspaceExtras(loadModels: false) }
                         .onChange(of: displayDensity) { _, _ in saveDisplayPreferences() }
                         .onChange(of: reduceMotion) { _, _ in saveDisplayPreferences() }
                         .onChange(of: notesLayout) { _, _ in saveDisplayPreferences() }
@@ -579,7 +1006,7 @@ struct SettingsView: View {
                     } label: {
                         SettingsIndexLabel(
                             title: "Préférences",
-                            detail: "Interface, vibrations, notes et devoirs",
+                            detail: "Interface, tâches, notes, Luma et vibrations",
                             systemImage: "slider.horizontal.3",
                             tint: store.theme.accent
                         )
@@ -591,10 +1018,10 @@ struct SettingsView: View {
                             SettingsSubpart(id: "database", title: "Bases de données"),
                             SettingsSubpart(id: "worker-requests", title: "Requêtes Workers"),
                         ]) {
-                            storageSection.id("storage")
-                            aiSection.id("ai")
-                            databaseSection.id("database")
-                            workerUsageSection.id("worker-requests")
+                            storageSection.id("storage").settingsPart("storage")
+                            aiSection.id("ai").settingsPart("ai")
+                            databaseSection.id("database").settingsPart("database")
+                            workerUsageSection.id("worker-requests").settingsPart("worker-requests")
                         }
                     } label: {
                         SettingsIndexLabel(
@@ -608,19 +1035,29 @@ struct SettingsView: View {
                         settingsPage("Espace de travail", parts: [
                             SettingsSubpart(id: "workspace", title: "Gestion de l’espace"),
                             SettingsSubpart(id: "ai-preferences", title: "Préférences IA"),
+                            SettingsSubpart(id: "translation", title: "Traducteur"),
+                            SettingsSubpart(id: "exam-template", title: "Évaluations"),
                         ]) {
                             Section("Gestion") {
                                 Button { showWorkspaceAdmin = true } label: {
                                     Label("Tasks & lookups", systemImage: "square.grid.2x2")
                                 }
-                            }.id("workspace")
+                            }.id("workspace").settingsPart("workspace")
                             aiPrefsSection
                                 .id("ai-preferences")
+                                .settingsPart("ai-preferences")
+                            translationSettingsSection
+                                .id("translation")
+                                .settingsPart("translation")
+                            examTemplateSection
+                                .id("exam-template")
+                                .settingsPart("exam-template")
                         }
+                        .task { await loadWorkspaceExtras(loadModels: true) }
                     } label: {
                         SettingsIndexLabel(
                             title: "Espace de travail",
-                            detail: "Données et préférences IA",
+                            detail: "Données, IA et traducteur",
                             systemImage: "square.grid.2x2",
                             tint: store.theme.accent
                         )
@@ -634,16 +1071,19 @@ struct SettingsView: View {
                             SettingsSubpart(id: "screen-time", title: "Temps d’écran"),
                             SettingsSubpart(id: "calendar", title: "Calendrier"),
                             SettingsSubpart(id: "ed", title: "ÉcoleDirecte"),
+                            SettingsSubpart(id: "ed-breaks", title: "Tâches pendant les congés"),
                         ]) {
-                            lockedScreenSection.id("locked-screen")
-                            screenTimeSection.id("screen-time")
-                            calendarSection.id("calendar")
-                            edSection.id("ed")
+                            lockedScreenSection.id("locked-screen").settingsPart("locked-screen")
+                            screenTimeSection.id("screen-time").settingsPart("screen-time")
+                            calendarSection.id("calendar").settingsPart("calendar")
+                            edSection.id("ed").settingsPart("ed")
+                            edBreakSettingsSection.id("ed-breaks").settingsPart("ed-breaks")
                         }
+                        .task { await loadEDBreakSettings() }
                     } label: {
                         SettingsIndexLabel(
                             title: "Services et automatisations",
-                            detail: "Écran verrouillé, calendrier et ÉcoleDirecte",
+                            detail: "Widgets, calendrier et ÉcoleDirecte",
                             systemImage: "arrow.triangle.2.circlepath",
                             tint: store.theme.accent
                         )
@@ -654,7 +1094,7 @@ struct SettingsView: View {
                     NavigationLink {
                         settingsPage("Compte et sécurité", parts: [
                             SettingsSubpart(id: "session", title: "Session et compte"),
-                        ]) { securitySection.id("session") }
+                    ]) { securitySection.id("session").settingsPart("session") }
                     } label: {
                         SettingsIndexLabel(
                             title: "Compte et sécurité",
@@ -902,7 +1342,7 @@ struct SettingsView: View {
                     LabeledContent("Tokens enregistrés aujourd’hui", value: String(J.int(daily, "used")))
                     let total = Double(J.int(daily, "used"))
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))], spacing: 12) {
-                        ForEach(AIPrefsModel.providerOrder, id: \.self) { key in
+                        ForEach(AIPrefsModel.fallbackProviderOrder, id: \.self) { key in
                             providerRing(providers: providers, key: key == "workers" ? "workers_ai" : key,
                                          total: total, title: AIPrefsModel.providerLabels[key] ?? key, color: AppTheme.uiAccent)
                         }

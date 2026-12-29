@@ -67,7 +67,9 @@ struct MacRootView: View {
         .sheet(item: $lumaQuizInvite) { invite in
             LumaQuizInviteView(invite: invite)
         }
-        .environment(\.accessibilityReduceMotion, systemReduceMotion || reduceMotion)
+        .transaction { transaction in
+            if systemReduceMotion || reduceMotion { transaction.disablesAnimations = true }
+        }
         .environment(\.controlSize, displayDensity == "compact" ? .small : .regular)
     }
 }

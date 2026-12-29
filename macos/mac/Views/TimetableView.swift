@@ -10,31 +10,112 @@ struct TimetableView: View {
     @State private var loading = false
     @State private var error: String?
     @State private var qcm: (question: String, propositions: [String])?
-    @State private var week = 0 // 0 = cette semaine, 1 = semaine suivante
+    @AppStorage("lumaris.planning.displayMode") private var displayMode = 0 // 0 = 2 semaines, 1 = semaine, 2 = jour
+    @State private var week = 0 // offset from the current week, within the 3-month mirror
     @State private var dayIndex = -1 // -1 = aujourd'hui si possible
 
-    private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"]
-    private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam"]
-    private let weekKeys = ["semaineA", "semaineB"]
-
-    private var weekData: [String: Any]? {
-        J.dict(data?[weekKeys[week]])
-    }
+    private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+    private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
 
     private var selectedDay: Int {
-        if dayIndex >= 0 && dayIndex < days.count { return dayIndex }
-        // default: today for the current week, Monday otherwise
+        let available = availableDayIndices
+        if available.contains(dayIndex) { return dayIndex }
+        // default: today in the current week, Monday otherwise
         if week == 0 {
             let wd = Calendar.current.component(.weekday, from: Date()) // 1 = dimanche
-            return [2: 0, 3: 1, 4: 2, 5: 3, 6: 4, 7: 5][wd] ?? 0
+            let today = [1: 6, 2: 0, 3: 1, 4: 2, 5: 3, 6: 4, 7: 5][wd] ?? 0
+            if available.contains(today) { return today }
         }
-        return 0
+        return available.first ?? 0
     }
 
-    private var courses: [[String: Any]] {
-        guard let wd = weekData else { return [] }
-        return J.array(wd[days[selectedDay]])
+    private var currentWeekStart: Date {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let weekday = calendar.component(.weekday, from: today)
+        return calendar.date(byAdding: .day, value: -(weekday == 1 ? 6 : weekday - 2), to: today) ?? today
+    }
+
+    private var selectedWeekStart: Date {
+        Calendar.current.date(byAdding: .day, value: week * 7, to: currentWeekStart) ?? currentWeekStart
+    }
+
+    private var selectedDate: Date {
+        displayMode == 2
+            ? Calendar.current.date(byAdding: .day, value: selectedDay, to: selectedWeekStart) ?? selectedWeekStart
+            : selectedWeekStart
+    }
+
+    private var visibleDates: [Date] {
+        let count = displayMode == 0 ? 14 : displayMode == 1 ? 7 : 1
+        return (0..<count).compactMap {
+            Calendar.current.date(byAdding: .day, value: displayMode == 2 ? selectedDay : $0, to: selectedWeekStart)
+        }
+    }
+
+    private func courses(on date: Date) -> [[String: Any]] {
+        let key = Self.dayKey(date)
+        let rangeRows = J.array(data?["coursesNext3Months"]).filter { String(J.str($0, "date").prefix(10)) == key }
+        if !rangeRows.isEmpty {
+            return rangeRows.map { source in
+                var course = source
+                if J.str(course, "matiereEnseignee").isEmpty {
+                    course["matiereEnseignee"] = J.str(source, "subject").isEmpty ? J.str(source, "libelle") : J.str(source, "subject")
+                }
+                return course
+            }.sorted { J.str($0, "horaireDebut") < J.str($1, "horaireDebut") }
+        }
+
+        let dayDelta = Calendar.current.dateComponents([.day], from: currentWeekStart, to: date).day ?? -1
+        guard (0..<14).contains(dayDelta) else { return [] }
+        let weekKey = dayDelta < 7 ? "semaineA" : "semaineB"
+        let dayName = days[dayDelta % 7]
+        return J.array(J.dict(data?[weekKey])?[dayName])
             .sorted { J.str($0, "horaireDebut") < J.str($1, "horaireDebut") }
+    }
+
+    private var horizonEnd: Date {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        return calendar.date(byAdding: .month, value: 3, to: today) ?? today
+    }
+
+    /// Limit selectable periods to the exact three-month mirror horizon.
+    private var maxWeekOffset: Int {
+        let periodDays = displayMode == 0 ? 14 : displayMode == 1 ? 7 : 1
+        let lastStart = Calendar.current.date(byAdding: .day, value: -(periodDays - 1), to: horizonEnd) ?? horizonEnd
+        let days = Calendar.current.dateComponents([.day], from: currentWeekStart, to: lastStart).day ?? 0
+        return max(0, days / 7)
+    }
+
+    private var availableDayIndices: [Int] {
+        (0..<days.count).filter { index in
+            guard let date = Calendar.current.date(byAdding: .day, value: index, to: selectedWeekStart) else { return false }
+            return date <= horizonEnd
+        }
+    }
+
+    private func weekLabel(_ offset: Int) -> String {
+        let start = Calendar.current.date(byAdding: .day, value: offset * 7, to: currentWeekStart) ?? currentWeekStart
+        let end = Calendar.current.date(byAdding: .day, value: 13, to: start) ?? start
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateFormat = "d MMM"
+        if displayMode == 0 { return "\(formatter.string(from: start)) – \(formatter.string(from: end))" }
+        formatter.dateFormat = "d MMM yyyy"
+        return "Semaine du \(formatter.string(from: start))"
+    }
+
+    private func dayLabel(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateFormat = "EEEE d MMMM"
+        return formatter.string(from: date).capitalized
+    }
+
+    private static func dayKey(_ date: Date) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
     private var cancelledCourses: [[String: Any]] {
@@ -48,26 +129,44 @@ struct TimetableView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                PillPicker(options: ["Cette semaine", "Semaine prochaine"], selection: $week, accent: store.theme.accent)
+                PillPicker(options: ["2 semaines", "1 semaine", "1 jour"], selection: $displayMode, accent: store.theme.accent)
                     .padding(.horizontal).padding(.top, 10)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(days.indices, id: \.self) { i in
-                            Button {
-                                dayIndex = i
-                            } label: {
-                                Text(dayLabels[i])
-                                    .font(.subheadline.weight(.semibold))
-                                    .padding(.horizontal, 16).padding(.vertical, 8)
-                                    .background(i == selectedDay ? store.theme.accent : Color.white.opacity(0.14))
-                                    .foregroundStyle(i == selectedDay ? Color.white : Color.primary)
-                                    .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
+                Menu {
+                    ForEach(0...maxWeekOffset, id: \.self) { offset in
+                        Button(weekLabel(offset)) { week = offset }
                     }
-                    .padding(.horizontal).padding(.vertical, 10)
+                } label: {
+                    Label(weekLabel(week), systemImage: "calendar")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(store.theme.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .padding(.horizontal).padding(.top, 8)
+                .onChange(of: displayMode) { _, mode in week = min(week, mode == 0 ? 11 : 12) }
+
+                if displayMode == 2 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                ForEach(availableDayIndices, id: \.self) { i in
+                                Button {
+                                    dayIndex = i
+                                } label: {
+                                    let date = Calendar.current.date(byAdding: .day, value: i, to: selectedWeekStart) ?? selectedWeekStart
+                                    Text("\(dayLabels[i]) \(date.formatted(.dateTime.day()))")
+                                        .font(.subheadline.weight(.semibold))
+                                        .padding(.horizontal, 13).padding(.vertical, 8)
+                                        .background(i == selectedDay ? store.theme.accent : Color.white.opacity(0.14))
+                                        .foregroundStyle(i == selectedDay ? Color.white : Color.primary)
+                                        .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal).padding(.vertical, 10)
+                    }
                 }
 
                 if loading {
@@ -78,13 +177,20 @@ struct TimetableView: View {
                                            description: Text(error))
                 } else {
                     List {
-                        if !courses.isEmpty {
-                            Section("Cours du jour") {
-                                ForEach(courses, id: \.self.courseId) { c in
-                                    CourseCard(course: c, accent: store.theme.accent)
-                                        .listRowBackground(Color.clear)
-                                        .listRowSeparator(.hidden)
-                                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                        ForEach(visibleDates, id: \.self) { date in
+                            let dayCourses = courses(on: date)
+                            Section(dayLabel(date)) {
+                                if dayCourses.isEmpty {
+                                    Text("Aucun cours ce jour-là.")
+                                        .font(.subheadline).foregroundStyle(.tertiary)
+                                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                                } else {
+                                    ForEach(Array(dayCourses.enumerated()), id: \.offset) { _, course in
+                                        CourseCard(course: course, accent: store.theme.accent)
+                                            .listRowBackground(Color.clear)
+                                            .listRowSeparator(.hidden)
+                                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                                    }
                                 }
                             }
                         }
@@ -112,7 +218,7 @@ struct TimetableView: View {
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .overlay {
-                        if courses.isEmpty && cancelledCourses.isEmpty && modifiedCourses.isEmpty {
+                        if visibleDates.allSatisfy({ courses(on: $0).isEmpty }) && cancelledCourses.isEmpty && modifiedCourses.isEmpty && displayMode == 2 {
                             ContentUnavailableView("Aucun cours", systemImage: "calendar",
                                                    description: Text("Pas de cours ce jour-là."))
                         }

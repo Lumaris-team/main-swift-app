@@ -10,7 +10,8 @@ struct TimetableView: View {
     @State private var data: [String: Any]?
     @State private var loading = false
     @State private var error: String?
-    @State private var week = 0 // 0 = cette semaine, 1 = semaine suivante
+    @AppStorage("lumaris.planning.displayMode") private var displayMode = 0 // 0 = 2 semaines, 1 = semaine, 2 = jour
+    @State private var week = 0 // offset from the current week, within the 3-month mirror
     @State private var dayIndex = -1 // -1 = aujourd'hui si possible
     @State private var reconnect: EDReconnectModel?
     @State private var staleAt: String?
@@ -18,6 +19,7 @@ struct TimetableView: View {
     @State private var notice: String?
     @State private var userItems: [String: [[String: Any]]] = [:]
     @State private var showSlotEditor = false
+    @State private var editingDate = Date()
     @State private var showWakeUps = false
     /// Après une reconnexion réussie, ne pas ouvrir une seconde sheet si
     /// un chargement a démarré avant la fin de l'import.
@@ -25,29 +27,63 @@ struct TimetableView: View {
     /// true quand un login ED silencieux a été lancé depuis cette vue —
     /// la sheet de reconnexion ne s'ouvrira que si ce login échoue.
     @State private var expectingSilentLogin = false
-    /// Pull-to-refresh en cours : overlay pendant le login et l'import local.
-    @State private var edRefreshing = false
     private let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
     private let dayLabels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
-    private let weekKeys = ["semaineA", "semaineB"]
-
-    private var weekData: [String: Any]? {
-        J.dict(data?[weekKeys[week]])
-    }
-
     private var selectedDay: Int {
-        if dayIndex >= 0 && dayIndex < days.count { return dayIndex }
-        // default: today for the current week, Monday otherwise
+        let available = availableDayIndices
+        if available.contains(dayIndex) { return dayIndex }
+        // default to today in the current week and Monday in another week
         if week == 0 {
             let wd = Calendar.current.component(.weekday, from: Date()) // 1 = dimanche
-            return [1: 6, 2: 0, 3: 1, 4: 2, 5: 3, 6: 4, 7: 5][wd] ?? 0
+            let today = [1: 6, 2: 0, 3: 1, 4: 2, 5: 3, 6: 4, 7: 5][wd] ?? 0
+            if available.contains(today) { return today }
         }
-        return 0
+        return available.first ?? 0
     }
 
-    private var courses: [[String: Any]] {
-        guard let wd = weekData else { return [] }
-        return J.array(wd[days[selectedDay]])
+    private var currentWeekStart: Date {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let weekday = calendar.component(.weekday, from: today)
+        return calendar.date(byAdding: .day, value: -(weekday == 1 ? 6 : weekday - 2), to: today) ?? today
+    }
+
+    private var selectedWeekStart: Date {
+        Calendar.current.date(byAdding: .day, value: week * 7, to: currentWeekStart) ?? currentWeekStart
+    }
+
+    private var selectedDate: Date {
+        if displayMode == 2 {
+            return Calendar.current.date(byAdding: .day, value: selectedDay, to: selectedWeekStart) ?? selectedWeekStart
+        }
+        return selectedWeekStart
+    }
+
+    private var visibleDates: [Date] {
+        let count = displayMode == 0 ? 14 : displayMode == 1 ? 7 : 1
+        return (0..<count).compactMap { Calendar.current.date(byAdding: .day, value: displayMode == 2 ? selectedDay : $0, to: selectedWeekStart) }
+    }
+
+    private func courses(on date: Date) -> [[String: Any]] {
+        let key = Self.dayKey(date)
+        let rangeRows = J.array(data?["coursesNext3Months"]).filter { String(J.str($0, "date").prefix(10)) == key }
+        if !rangeRows.isEmpty {
+            return rangeRows.map { source in
+                var course = source
+                if J.str(course, "matiereEnseignee").isEmpty {
+                    course["matiereEnseignee"] = J.str(source, "subject").isEmpty ? J.str(source, "libelle") : J.str(source, "subject")
+                }
+                return course
+            }.sorted { J.str($0, "horaireDebut") < J.str($1, "horaireDebut") }
+        }
+
+        // Older mirrors may contain only the two-week grid. Preserve those
+        // rows for dates in that window while the 3-month course summary is absent.
+        let dayDelta = Calendar.current.dateComponents([.day], from: currentWeekStart, to: date).day ?? -1
+        guard (0..<14).contains(dayDelta) else { return [] }
+        let weekKey = dayDelta < 7 ? "semaineA" : "semaineB"
+        let dayName = days[dayDelta % 7]
+        return J.array(J.dict(data?[weekKey])?[dayName])
             .sorted { J.str($0, "horaireDebut") < J.str($1, "horaireDebut") }
     }
 
@@ -57,15 +93,6 @@ struct TimetableView: View {
 
     private var modifiedCourses: [[String: Any]] {
         J.array(data?["modifiedNext3Months"])
-    }
-
-    /// Date réelle du jour affiché (semaine courante ou suivante).
-    private var selectedDate: Date {
-        let cal = Calendar.current
-        let now = Date()
-        let weekday = cal.component(.weekday, from: now) // 1 = dimanche
-        let monday = cal.date(byAdding: .day, value: -(weekday == 1 ? 6 : weekday - 2), to: cal.startOfDay(for: now))!
-        return cal.date(byAdding: .day, value: week * 7 + selectedDay, to: monday)!
     }
 
     // MARK: - Items utilisateur (tâches/événements) sur la grille
@@ -81,8 +108,9 @@ struct TimetableView: View {
         let sortMin: Int
     }
 
-    private var dayEntries: [TTEntry] {
-        let dayKey = Self.dayKey(selectedDate)
+    private func dayEntries(on date: Date) -> [TTEntry] {
+        let dayKey = Self.dayKey(date)
+        let dayCourses = courses(on: date)
         var timed: [TTEntry] = []
         var untimed: [TTEntry] = []
         for it in itemsOn(dayKey) {
@@ -90,8 +118,9 @@ struct TimetableView: View {
                                 sortMin: Self.slotParts(J.str(it.row, "slot")).startMin ?? 9999)
             if Self.slotParts(J.str(it.row, "slot")).startMin != nil { timed.append(entry) } else { untimed.append(entry) }
         }
-        var entries: [TTEntry] = courses.map { c in
-            TTEntry(id: "c-\(J.int(c, "id"))", kind: .course(c), sortMin: Self.hmToMin(J.str(c, "horaireDebut")) ?? 9999)
+        var entries: [TTEntry] = dayCourses.enumerated().map { index, course in
+            let courseKey = J.optStr(course, "key") ?? "\(J.int(course, "id"))-\(J.str(course, "horaireDebut"))-\(index)"
+            return TTEntry(id: "c-\(dayKey)-\(courseKey)", kind: .course(course), sortMin: Self.hmToMin(J.str(course, "horaireDebut")) ?? 9999)
         }
         entries += timed
         entries += untimed
@@ -107,10 +136,11 @@ struct TimetableView: View {
         let entries: [TTEntry]
     }
 
-    private var daySections: [TTSection] {
+    private func daySections(on date: Date) -> [TTSection] {
+        let dayCourses = courses(on: date)
         var timed: [TTEntry] = []
         var unscheduled: [TTEntry] = []
-        for entry in dayEntries {
+        for entry in dayEntries(on: date) {
             var isUnscheduledItem = false
             if case .item(_, let row, _, _) = entry.kind {
                 isUnscheduledItem = Self.slotParts(J.str(row, "slot")).startMin == nil
@@ -121,7 +151,7 @@ struct TimetableView: View {
         if !timed.isEmpty { sections.append(TTSection(id: "timed", title: nil, entries: timed)) }
         if !unscheduled.isEmpty {
             sections.append(TTSection(id: "unscheduled",
-                                      title: courses.isEmpty ? "Non planifié" : "Après les cours",
+                                      title: dayCourses.isEmpty ? "Non planifié" : "Après les cours",
                                       entries: unscheduled))
         }
         return sections
@@ -161,35 +191,100 @@ struct TimetableView: View {
         }
     }
 
-    /// Barres supérieures (semaine + jours + bandeau données périmées).
+    private var horizonEnd: Date {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        return calendar.date(byAdding: .month, value: 3, to: today) ?? today
+    }
+
+    /// Limit selectable periods to the exact three-month mirror horizon.
+    private var maxWeekOffset: Int {
+        let periodDays = displayMode == 0 ? 14 : displayMode == 1 ? 7 : 1
+        let lastStart = Calendar.current.date(byAdding: .day, value: -(periodDays - 1), to: horizonEnd) ?? horizonEnd
+        let days = Calendar.current.dateComponents([.day], from: currentWeekStart, to: lastStart).day ?? 0
+        return max(0, days / 7)
+    }
+
+    private var availableDayIndices: [Int] {
+        (0..<days.count).filter { index in
+            guard let date = Calendar.current.date(byAdding: .day, value: index, to: selectedWeekStart) else { return false }
+            return date <= horizonEnd
+        }
+    }
+
+    private func weekLabel(_ offset: Int) -> String {
+        let start = Calendar.current.date(byAdding: .day, value: offset * 7, to: currentWeekStart) ?? currentWeekStart
+        let end = Calendar.current.date(byAdding: .day, value: 13, to: start) ?? start
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateFormat = "d MMM"
+        if displayMode == 0 { return "\(formatter.string(from: start)) – \(formatter.string(from: end))" }
+        formatter.dateFormat = "d MMM yyyy"
+        return "Semaine du \(formatter.string(from: start))"
+    }
+
+    private func dayLabel(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateFormat = "EEEE d MMMM"
+        return formatter.string(from: date).capitalized
+    }
+
+    /// Barres supérieures (mode, semaine choisie, jour choisi et état ÉD).
     private var topBars: some View {
         VStack(spacing: 0) {
             GlassPicker(items: [
-                (icon: "calendar", title: "Cette semaine"),
-                (icon: "calendar.badge.plus", title: "Semaine prochaine"),
-            ], selection: $week, accent: store.theme.accent)
+                (icon: "rectangle.split.2x1", title: "2 semaines"),
+                (icon: "calendar", title: "1 semaine"),
+                (icon: "calendar.day.timeline.left", title: "1 jour"),
+            ], selection: $displayMode, accent: store.theme.accent)
             .padding(.horizontal).padding(.top, -4)
 
-            HStack(spacing: 4) {
-                ForEach(days.indices, id: \.self) { i in
+            Menu {
+                ForEach(0...maxWeekOffset, id: \.self) { offset in
                     Button {
-                        dayIndex = i
+                        week = offset
                     } label: {
-                        Text(dayLabels[i])
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 8)
-                            .foregroundStyle(i == selectedDay ? store.theme.accent : .secondary)
-                            .frame(maxWidth: .infinity)
+                        if offset == 0 { Label(weekLabel(offset), systemImage: "calendar") }
+                        else { Text(weekLabel(offset)) }
                     }
-                    .buttonStyle(.plain)
                 }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "calendar")
+                    Text(weekLabel(week)).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(store.theme.accent)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .liquidGlass()
             }
-            .padding(4)
-            .liquidGlass()
-            .padding(.horizontal).padding(.top, 6).padding(.bottom, 4)
+            .padding(.horizontal).padding(.top, 6)
+
+            if displayMode == 2 {
+                HStack(spacing: 4) {
+                            ForEach(availableDayIndices, id: \.self) { i in
+                        Button {
+                            dayIndex = i
+                        } label: {
+                            Text("\(dayLabels[i]) \(Calendar.current.date(byAdding: .day, value: i, to: selectedWeekStart)?.formatted(.dateTime.day()) ?? "")")
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 8)
+                                .foregroundStyle(i == selectedDay ? store.theme.accent : .secondary)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(4)
+                .liquidGlass()
+                .padding(.horizontal).padding(.top, 6).padding(.bottom, 4)
+            }
 
             if let staleAt {
                 Label("Données ÉcoleDirecte du \(staleAt) — session expirée, reconnecte-toi pour actualiser.",
@@ -211,40 +306,90 @@ struct TimetableView: View {
                     .padding(.horizontal)
                     .padding(.top, 6)
             }
+            if data != nil, edSession.lastError == nil, let error {
+                Label("Actualisation impossible · \(error)", systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal)
+                    .padding(.top, 6)
+            }
         }
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if loading || error != nil { topBars }
-                if loading {
-                    ProgressView("Connexion à ÉcoleDirecte…")
+                if data == nil {
+                    topBars
+                    if loading || error == nil {
+                        ProgressView(loading ? "Connexion à ÉcoleDirecte…" : "Chargement du planning…")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let error {
+                        ContentUnavailableView {
+                            Label("ÉcoleDirecte indisponible", systemImage: "exclamationmark.triangle")
+                        } description: {
+                            Text(error)
+                        } actions: {
+                            Button("Reconnecter ÉcoleDirecte") { openReconnect() }
+                                .buttonStyle(.borderedProminent)
+                        }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let error {
-                    ContentUnavailableView {
-                        Label("ÉcoleDirecte indisponible", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(error)
-                    } actions: {
-                        Button("Reconnecter ÉcoleDirecte") { openReconnect() }
-                            .buttonStyle(.borderedProminent)
                     }
                 } else {
                     List {
-                        ForEach(daySections) { section in
-                            Section {
-                                ForEach(section.entries) { entry in
-                                    ttRow(entry)
-                                        .listRowBackground(Color.clear)
-                                        .listRowSeparator(.hidden)
-                                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        if displayMode == 2 {
+                            ForEach(daySections(on: selectedDate)) { section in
+                                Section {
+                                    ForEach(section.entries) { entry in
+                                        ttRow(entry)
+                                            .listRowBackground(Color.clear)
+                                            .listRowSeparator(.hidden)
+                                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                                    }
+                                } header: {
+                                    if let title = section.title {
+                                        SectionChip(title: title, count: section.entries.count,
+                                                    accent: store.theme.accent)
+                                            .padding(.top, 4)
+                                    }
                                 }
-                            } header: {
-                                if let title = section.title {
-                                    SectionChip(title: title, count: section.entries.count,
-                                                accent: store.theme.accent)
-                                        .padding(.top, 4)
+                            }
+                        } else {
+                            ForEach(visibleDates, id: \.self) { date in
+                                let entries = dayEntries(on: date)
+                                Section {
+                                    if entries.isEmpty {
+                                        Text("Aucun cours ni tâche")
+                                            .font(.subheadline)
+                                            .foregroundStyle(.tertiary)
+                                            .listRowBackground(Color.clear)
+                                            .listRowSeparator(.hidden)
+                                    } else {
+                                        ForEach(entries) { entry in
+                                            ttRow(entry)
+                                                .listRowBackground(Color.clear)
+                                                .listRowSeparator(.hidden)
+                                                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                                        }
+                                    }
+                                } header: {
+                                    HStack {
+                                        Text(dayLabel(date))
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(date == Calendar.current.startOfDay(for: Date()) ? store.theme.accent : .primary)
+                                        Spacer()
+                                        Button {
+                                            editingDate = date
+                                            showSlotEditor = true
+                                        } label: {
+                                            Image(systemName: "plus.circle.fill")
+                                                .font(.body)
+                                                .foregroundStyle(store.theme.accent)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Ajouter au \(dayLabel(date))")
+                                    }
+                                    .padding(.top, 8)
                                 }
                             }
                         }
@@ -285,7 +430,7 @@ struct TimetableView: View {
                         topBars
                     }
                     .overlay {
-                        if daySections.isEmpty && cancelledCourses.isEmpty && modifiedCourses.isEmpty {
+                        if visibleDates.allSatisfy({ dayEntries(on: $0).isEmpty }) && cancelledCourses.isEmpty && modifiedCourses.isEmpty && displayMode == 2 {
                             ContentUnavailableView("Journée libre", systemImage: "calendar",
                                                    description: Text("Aucun cours ni tâche — ajoute quelque chose avec ＋."))
                         }
@@ -305,6 +450,7 @@ struct TimetableView: View {
                     .contentShape(Rectangle())
                     .accessibilityLabel("Réveils")
                     Button {
+                        editingDate = selectedDate
                         showSlotEditor = true
                     } label: {
                         NavActionLabel(icon: "plus", accent: store.theme.accent)
@@ -316,14 +462,16 @@ struct TimetableView: View {
                 }
             }
             .refreshable { await refreshAll() }
-            .aiLoading(edRefreshing, title: "ÉcoleDirecte",
-                       status: "Connexion et récupération des données…")
             .onChange(of: widgetRequest, initial: true) { _, date in
                 guard let date else { return }
                 let calendar = Calendar.current
-                let today = (calendar.component(.weekday, from: Date()) + 5) % 7
                 dayIndex = (calendar.component(.weekday, from: date) + 5) % 7
-                week = dayIndex < today ? 1 : 0
+                let target = calendar.startOfDay(for: date)
+                let dayDelta = calendar.dateComponents([.day], from: currentWeekStart, to: target).day ?? 0
+                week = min(max(0, dayDelta / 7), maxWeekOffset)
+            }
+            .onChange(of: displayMode) { _, mode in
+                week = min(week, mode == 0 ? 11 : 12)
             }
             .task { if data == nil { await load() }; await loadItems() }
             // Login ED silencieux réussi au lancement → recharger le miroir.
@@ -340,7 +488,7 @@ struct TimetableView: View {
                 }
             }
             .sheet(isPresented: $showSlotEditor) {
-                SlotEditorView(store: store, day: selectedDate, preset: nil) {
+                SlotEditorView(store: store, day: editingDate, preset: nil) {
                     Task { await loadItems() }
                 }
             }
@@ -361,11 +509,9 @@ struct TimetableView: View {
     }
 
     /// Pull-to-refresh : l'appareil récupère directement les flux ED,
-    /// importe les données filtrées puis recharge le miroir.
+    /// importe les données filtrées puis recharge le miroir. La liste reste
+    /// montée pendant cette opération ; le contrôle natif indique l'activité.
     private func refreshAll() async {
-        edRefreshing = true
-        notice = nil
-        defer { edRefreshing = false }
         let keeper = EDSessionKeeper.shared
         let outcome = await keeper.refreshNow(api: store.api)
         // Après l'import, le load() qui suit ne doit pas rouvrir la sheet.
@@ -377,8 +523,10 @@ struct TimetableView: View {
             // Identifiants validés, QCM en attente — RootView présente la
             // sheet via .edQCMNeeded ; le load() ci-dessous attendra le
             // résultat via les notifications du keeper.
+            notice = nil
             suppressReconnectPrompt = true
         case .skipped, .failed:
+            notice = nil
             if !keeper.credentialsSaved {
                 // Sans identifiants enregistrés le refresh silencieux est un
                 // no-op — la reconnexion manuelle est la seule voie (et elle
@@ -404,7 +552,7 @@ struct TimetableView: View {
         // doublerait la requête /api/ed/timetable.
         guard !loading else { return }
         loading = true
-        error = nil
+        if data == nil { error = nil }
         defer { loading = false }
         // One-shot : ne concerne que CE load() — pas de fuite vers un cold
         // session rencontré plus tard.
@@ -417,6 +565,7 @@ struct TimetableView: View {
             }
             guard resp["semaineA"] != nil, resp["semaineB"] != nil else { throw APIClient.APIError.badResponse }
             data = resp
+            error = nil
             staleAt = J.bool(resp,"_mirror") ? Self.fmtDate(J.str(resp,"timetable_at")) : nil
             // Sonde ED en échec sans snapshot : grille vide, mais à signaler.
             if J.bool(resp, "ed_unreachable") { error = J.str(resp, "error") }

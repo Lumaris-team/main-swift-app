@@ -529,14 +529,15 @@ struct FilesView: View {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            guard !isDir, let data = try? Data(contentsOf:url,options:.mappedIfSafe) else { self.error = "Lecture du fichier impossible."; return }
+            guard !isDir else { self.error = "Lecture du fichier impossible."; return }
             let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
             downloading = url.lastPathComponent
             do {
                 defer { downloading = nil }
                 if mega {
-                    try await store.api.fileUpload(data:data,filename:url.lastPathComponent,mimeType:mime,relativePath:(folder+[url.lastPathComponent]).joined(separator:"/"))
+                    try await store.api.fileUpload(fileURL:url,filename:url.lastPathComponent,mimeType:mime,relativePath:(folder+[url.lastPathComponent]).joined(separator:"/"))
                 } else {
+                    guard let data = try? Data(contentsOf:url,options:.mappedIfSafe) else { self.error = "Lecture du fichier impossible."; return }
                     try await store.api.edFileUpload(data:data,filename:url.lastPathComponent,mimeType:mime,parent:parent)
                 }
             } catch {

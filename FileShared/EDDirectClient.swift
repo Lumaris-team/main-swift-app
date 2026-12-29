@@ -89,6 +89,16 @@ enum EDDirectClient {
 
     private static func data(_ result:[String:Any]) -> Any { result["data"] ?? result }
 
+    static func setHomeworkDone(id:String,done:Bool,domain:String) async throws {
+        guard id.range(of:"^[1-9]\\d{0,14}$",options:.regularExpression) != nil,
+              let homeworkID = Int(id), homeworkID > 0 else { throw EDDirectClientError.invalidPath }
+        let session = try localSession(domain:domain)
+        _ = try await json("Eleves/\(session.studentID)/cahierdetexte.awp",verb:"put",data:[
+            "idDevoirsEffectues":done ? [homeworkID] : [],
+            "idDevoirsNonEffectues":done ? [] : [homeworkID],
+        ],domain:domain)
+    }
+
     private static func validPath(_ value:String, domain:String, scope:String, allowRoot:Bool = true) throws {
         let session = try localSession(domain:domain)
         if value.unicodeScalars.contains(where:{$0.value < 32}) || value.contains("/") { throw EDDirectClientError.invalidPath }

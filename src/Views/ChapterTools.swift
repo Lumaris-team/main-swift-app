@@ -104,6 +104,8 @@ enum ReviewCatalog {
             ReviewMethod(key: "prerequisites", label: "Révision des prérequis", desc: "Les connaissances antérieures nécessaires au nouveau cours"),
         ]),
         ReviewCategory(title: "10 · Fonctionnalités intelligentes", methods: [
+            ReviewMethod(key: "error_journal", label: "Journal des erreurs", desc: "Consulte et complète les erreurs d'une matière, avec leur correction et leur gravité", builtIn: true),
+            ReviewMethod(key: "weekly_errors", label: "Erreurs de la semaine", desc: "Revois les erreurs rencontrées cette semaine, toutes matières confondues", builtIn: true),
             ReviewMethod(key: "error_analysis", label: "Analyse des erreurs", desc: "Détecte tes erreurs récurrentes et leurs causes"),
             ReviewMethod(key: "gap_prediction", label: "Prédiction des lacunes", desc: "Les notions futures qui te poseront problème"),
         ]),
@@ -998,18 +1000,19 @@ struct ImportLessonSheet: View {
             // 1. Upload every pending attachment to MEGA first — the chapter
             //    is only touched once all uploads succeeded.
             for item in pending {
-                let data: Data
+                let safe = item.name.replacingOccurrences(of: "[^\\w.\\-]+", with: "_", options: .regularExpression)
+                let rel = "attachments/chapters/\(Int(Date().timeIntervalSince1970 * 1000))-\(safe.suffix(80))"
+                let resp: [String: Any]
                 switch item.source {
-                case .data(let d): data = d
+                case .data(let data):
+                    resp = try await store.api.fileUpload(
+                        data: data, filename: item.name, mimeType: item.mime, relativePath: rel)
                 case .url(let url):
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    data = try Data(contentsOf: url)
+                    resp = try await store.api.fileUpload(
+                        fileURL: url, filename: item.name, mimeType: item.mime, relativePath: rel)
                 }
-                let safe = item.name.replacingOccurrences(of: "[^\\w.\\-]+", with: "_", options: .regularExpression)
-                let rel = "attachments/chapters/\(Int(Date().timeIntervalSince1970 * 1000))-\(safe.suffix(80))"
-                let resp = try await store.api.fileUpload(
-                    data: data, filename: item.name, mimeType: item.mime, relativePath: rel)
                 guard let nodeId = J.optStr(resp, "nodeId"), !nodeId.isEmpty else {
                     throw APIClient.APIError.workerError("Réponse d'upload invalide pour \(item.name)")
                 }

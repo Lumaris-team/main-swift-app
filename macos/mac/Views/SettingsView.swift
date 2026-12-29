@@ -60,7 +60,7 @@ struct SettingsView: View {
     private let weights = [("400", "Normal"), ("500", "Moyen"), ("600", "Semibold"), ("700", "Gras"), ("800", "Très gras")]
 
     private var presetsSection: some View {
-        Section("Styles Lumaris") {
+        Section {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(AppAppearancePreset.all) { preset in
@@ -108,6 +108,8 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 4)
             }
+        } header: {
+            Text("Styles Lumaris")
         } footer: {
             Text("Un style remplit les champs ci-dessous. Vous pouvez les modifier librement ; seul le résultat est synchronisé.")
         }

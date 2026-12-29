@@ -23,6 +23,9 @@ struct WatchLoginView: View {
                 }
                 Section {
                     Button {
+                        // busy synchrone : empêche un second appui pendant la requête.
+                        guard !busy, !username.isEmpty, !password.isEmpty else { return }
+                        busy = true
                         Task { await submit() }
                     } label: {
                         if busy { ProgressView() } else { Text("Se connecter") }
@@ -45,7 +48,6 @@ struct WatchLoginView: View {
     }
 
     private func submit() async {
-        busy = true
         error = nil
         defer { busy = false }
         do {

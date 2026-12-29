@@ -96,6 +96,10 @@ struct TaskDetailView: View {
             if let rec = recurrenceLabel(currentRow) {
                 facts.append(TaskDetailFact(label: "Récurrence", value: rec))
             }
+            let included = periodRangeLines(currentRow["periods"])
+            if !included.isEmpty {
+                facts.append(TaskDetailFact(label: "Périodes incluses", value: included))
+            }
             let excluded = excludedPeriodLines(currentRow)
             if !excluded.isEmpty {
                 facts.append(TaskDetailFact(label: "Périodes exclues", value: excluded))
@@ -256,13 +260,35 @@ struct TaskDetailView: View {
     }
 
     private func excludedPeriodLines(_ r: [String: Any]) -> String {
-        let raw = J.str(r, "excludes_periods")
-        guard !raw.isEmpty else { return "" }
-        if let data = raw.data(using: .utf8),
-           let arr = try? JSONSerialization.jsonObject(with: data) as? [String] {
-            return arr.joined(separator: " · ")
+        periodRangeLines(r["excludes_periods"])
+    }
+
+    private func periodRangeLines(_ value: Any?) -> String {
+        guard let value, !(value is NSNull) else { return "" }
+        var entries: [Any] = []
+        if let raw = value as? String {
+            if let data = raw.data(using: .utf8), let array = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+                entries = array
+            } else if !raw.isEmpty {
+                entries = raw.components(separatedBy: .newlines).filter { !$0.isEmpty }
+            }
+        } else if let array = value as? [Any] {
+            entries = array
         }
-        return raw
+        let output = entries.compactMap { entry -> String? in
+            let start: String
+            let end: String
+            if let item = entry as? [String: Any] {
+                start = J.str(item, "start").isEmpty ? J.str(item, "from") : J.str(item, "start")
+                end = J.str(item, "end").isEmpty ? J.str(item, "to") : J.str(item, "end")
+            } else if let line = entry as? String {
+                let parts = line.components(separatedBy: "→")
+                if parts.count == 2 { start = parts[0].trimmingCharacters(in: .whitespaces); end = parts[1].trimmingCharacters(in: .whitespaces) }
+                else { return line }
+            } else { return nil }
+            return start.isEmpty || end.isEmpty ? nil : "\(start) → \(end)"
+        }
+        return output.joined(separator: " · ")
     }
 
     private func folderLabel(_ p: String) -> String {
@@ -827,8 +853,10 @@ struct TaskEditorView: View {
     @State private var edHomeworkItems: [[String: Any]] = []
     @State private var edHwLoading = false
     @State private var urlsText = ""
-    @State private var periodsText = ""
-    @State private var excludesText = ""
+    @State private var includedPeriods: [TaskPeriodRange] = []
+    @State private var excludedPeriods: [TaskPeriodRange] = []
+    @State private var legacyIncludedPeriods: [String] = []
+    @State private var legacyExcludedPeriods: [String] = []
     @State private var steps: [TaskStep] = []
     @State private var durHours = 0
     @State private var durMinutes = 0
@@ -838,6 +866,7 @@ struct TaskEditorView: View {
     @State private var recDoms: Set<Int> = []
     @State private var recMonth = 1
     @State private var recDay = 1
+    @State private var recAnnualOverride = false
     // Exclusions de récurrence (recurrence.skip) — week-end / fériés /
     // jours de cours (weekdays « JS » résolus depuis l'emploi du temps ED).
     @State private var skipWeekend = false
@@ -859,6 +888,17 @@ struct TaskEditorView: View {
         let id = UUID()
         var text = ""
         var minutes = 0
+    }
+
+    struct TaskPeriodRange: Identifiable {
+        let id = UUID()
+        var start: Date
+        var end: Date
+
+        init(start: Date = Date(), end: Date = Date()) {
+            self.start = start
+            self.end = max(start, end)
+        }
     }
 
     private let freqOptions: [(String, String)] = [
@@ -899,6 +939,87 @@ struct TaskEditorView: View {
     /// school-scoped fields hide when the scope is "extra" (web fscope rule)
     /// and school columns don't exist on event tables anyway.
     private var showSchoolFields: Bool { isSchoolTask && scope != "extra" }
+
+    private var selectedLearningMethodTitle: String {
+        guard !learnMethod.isEmpty else { return "—" }
+        return ReviewCatalog.method(learnMethod)?.label ?? learnMethod
+    }
+
+    private var learningMethodMenu: some View {
+        Menu {
+            Button {
+                learnMethod = ""
+            } label: {
+                Label("Aucune méthode", systemImage: learnMethod.isEmpty ? "checkmark" : "minus.circle")
+            }
+            ForEach(ReviewCatalog.categories) { category in
+                Section(category.title) {
+                    ForEach(category.methods) { method in
+                        let selected = learnMethod == method.key
+                        Button {
+                            learnMethod = selected ? "" : method.key
+                        } label: {
+                            if selected {
+                                Label("\(method.label) · retirer", systemImage: "checkmark")
+                            } else {
+                                Text(method.label)
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text("Méthode d’apprentissage").foregroundStyle(.primary)
+                Spacer(minLength: 4)
+                Text(selectedLearningMethodTitle)
+                    .foregroundStyle(learnMethod.isEmpty ? Color.secondary : store.theme.accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Méthode d’apprentissage : \(selectedLearningMethodTitle). Choisir ou retirer")
+    }
+
+    private var workMethodMenu: some View {
+        Menu {
+            Button {
+                methodId = 0
+            } label: {
+                Label("Aucune méthode", systemImage: methodId == 0 ? "checkmark" : "minus.circle")
+            }
+            ForEach(store.methodOptions(), id: \.id) { method in
+                let selected = methodId == method.id
+                Button {
+                    methodId = selected ? 0 : method.id
+                } label: {
+                    if selected {
+                        Label("\(method.name) · retirer", systemImage: "checkmark")
+                    } else {
+                        Text(method.name)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text("Méthode").foregroundStyle(.primary)
+                Spacer(minLength: 4)
+                Text(store.methodOptions().first { $0.id == methodId }?.name ?? "—")
+                    .foregroundStyle(methodId == 0 ? Color.secondary : store.theme.accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Méthode : \(store.methodOptions().first { $0.id == methodId }?.name ?? "aucune"). Choisir ou retirer")
+    }
 
     private var folderPaths: [String] {
         var paths = ["/"]
@@ -942,9 +1063,13 @@ struct TaskEditorView: View {
                 }
 
                 Section("Planification") {
-                    Toggle("Date d'échéance", isOn: $hasDate)
+                    Toggle(isRepeat ? "Date de première échéance" : "Date d’échéance", isOn: $hasDate)
                     if hasDate {
-                        DatePicker("Échéance", selection: $remindDate, displayedComponents: [.date, .hourAndMinute])
+                        DatePicker(isRepeat ? "Première occurrence" : "Échéance", selection: $remindDate, displayedComponents: [.date, .hourAndMinute])
+                    }
+                    if isRepeat {
+                        Text("Cette échéance sert aussi de date de départ à la récurrence.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Picker("Rappel", selection: $reminderMode) {
                         ForEach(reminderOptions, id: \.0) { Text($1).tag($0) }
@@ -977,7 +1102,8 @@ struct TaskEditorView: View {
                                     }.buttonStyle(.plain)
                                 }
                             }
-                            Text("Un ou plusieurs jours — tous cochés = chaque jour.").font(.caption).foregroundStyle(.secondary)
+                            Text("Choisissez les jours voulus. Sans sélection, la tâche reprend le jour de semaine de sa première échéance.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         if frequency == "monthly" {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 6) {
@@ -992,30 +1118,43 @@ struct TaskEditorView: View {
                                     }.buttonStyle(.plain)
                                 }
                             }
-                            Text("Jours du mois — plusieurs sélectionnables.").font(.caption).foregroundStyle(.secondary)
+                            Text("Choisissez les jours voulus. Sans sélection, la tâche reprend le jour de sa première échéance.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         if frequency == "yearly" {
-                            Picker("Mois", selection: $recMonth) {
-                                ForEach(1...12, id: \.self) { Text(months[$0 - 1]).tag($0) }
+                            Toggle("Date annuelle différente de l’échéance", isOn: $recAnnualOverride)
+                                .onChange(of: recAnnualOverride) { _, enabled in
+                                    guard enabled else { return }
+                                    let components = Calendar.current.dateComponents([.month, .day], from: remindDate)
+                                    recMonth = components.month ?? 1
+                                    recDay = components.day ?? 1
+                                }
+                            if recAnnualOverride {
+                                Picker("Mois", selection: $recMonth) {
+                                    ForEach(1...12, id: \.self) { Text(months[$0 - 1]).tag($0) }
+                                }
+                                Stepper("Jour : \(recDay)", value: $recDay, in: 1...31)
                             }
-                            Stepper("Jour : \(recDay)", value: $recDay, in: 1...31)
+                            Text("Sans exception, le mois et le jour viennent de la première échéance.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         if frequency == "daily" || frequency == "weekly" || frequency == "monthly" || frequency == "yearly" {
                             Divider()
-                            Toggle("Exclure le week-end", isOn: $skipWeekend)
-                            Toggle("Exclure les jours fériés", isOn: $skipHolidays)
-                            Toggle("Exclure les jours de cours", isOn: $skipCourseDays)
-                                .onChange(of: skipCourseDays) { _, on in
-                                    if on { Task { await resolveCourseDays() } }
+                            Text("À exclure").font(.subheadline.weight(.semibold))
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 8)], alignment: .leading, spacing: 8) {
+                                recurrenceExclusionChip("Week-end", selected: skipWeekend) { skipWeekend.toggle() }
+                                recurrenceExclusionChip("Jours fériés", selected: skipHolidays) { skipHolidays.toggle() }
+                                recurrenceExclusionChip("Jours de cours", selected: skipCourseDays) {
+                                    skipCourseDays.toggle()
+                                    if skipCourseDays { Task { await resolveCourseDays() } }
                                 }
+                            }
                             if skipCourseDays {
                                 Text(courseDaysCaption).font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        TextField("Périodes (une par ligne — ex. 2026-01-05 → 2026-01-16)", text: $periodsText, axis: .vertical)
-                            .lineLimit(2...5)
-                        TextField("Périodes exclues (vacances…)", text: $excludesText, axis: .vertical)
-                            .lineLimit(2...5)
+                        periodRangeEditor("Périodes à inclure", ranges: $includedPeriods)
+                        periodRangeEditor("Périodes à exclure", ranges: $excludedPeriods)
                     }
                 }
 
@@ -1045,20 +1184,10 @@ struct TaskEditorView: View {
                         Picker("Action liée", selection: $linkedAction) {
                             ForEach(actions, id: \.0) { Text($1).tag($0) }
                         }
-                        Picker("Méthode d’apprentissage", selection: $learnMethod) {
-                            Text("—").tag("")
-                            ForEach(ReviewCatalog.categories) { cat in
-                                Section(cat.title) {
-                                    ForEach(cat.methods) { m in Text(m.label).tag(m.key) }
-                                }
-                            }
-                        }
+                        learningMethodMenu
                     }
                     if isSchoolTask {
-                        Picker("Méthode", selection: $methodId) {
-                            Text("—").tag(0)
-                            ForEach(store.methodOptions(), id: \.id) { Text($0.name).tag($0.id) }
-                        }
+                        workMethodMenu
                         Picker("Type", selection: $typeId) {
                             Text("—").tag(0)
                             ForEach(store.lookupOptions("types", idKey: "type_id"), id: \.id) { o in
@@ -1195,6 +1324,13 @@ struct TaskEditorView: View {
     private var stepsEditor: some View {
         ForEach($steps) { $step in
             HStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 24, height: 36)
+                    .contentShape(Rectangle())
+                    .draggable(step.id.uuidString)
+                    .accessibilityLabel("Déplacer l’étape")
                 TextField("Étape…", text: $step.text)
                 TextField("min", value: $step.minutes, format: .number)
                     .keyboardType(.numberPad)
@@ -1206,8 +1342,22 @@ struct TaskEditorView: View {
                 }
                 .buttonStyle(.plain)
             }
+            .dropDestination(for: String.self) { draggedIDs, _ in
+                guard let draggedID = draggedIDs.first else { return false }
+                return moveStep(draggedID, over: step.id)
+            }
         }
         Button("+ Ajouter une étape") { steps.append(TaskStep()) }
+    }
+
+    private func moveStep(_ draggedID: String, over targetID: UUID) -> Bool {
+        guard let source = steps.firstIndex(where: { $0.id.uuidString == draggedID }),
+              let target = steps.firstIndex(where: { $0.id == targetID }), source != target else { return false }
+        withAnimation(.snappy) {
+            let item = steps.remove(at: source)
+            steps.insert(item, at: min(target, steps.count))
+        }
+        return true
     }
 
     private func load() {
@@ -1238,8 +1388,8 @@ struct TaskEditorView: View {
         daypart = J.str(row, "daypart")
         path = J.str(row, "path").isEmpty ? "/" : J.str(row, "path")
         urlsText = linesText(row["urls"])
-        periodsText = linesText(row["periods"])
-        excludesText = linesText(row["excludes_periods"])
+        (includedPeriods, legacyIncludedPeriods) = parsePeriodRanges(row["periods"])
+        (excludedPeriods, legacyExcludedPeriods) = parsePeriodRanges(row["excludes_periods"])
         steps = parseSteps(row["steps"])
         if let d = J.date(row, "remind_date") {
             hasDate = true
@@ -1257,8 +1407,10 @@ struct TaskEditorView: View {
         recDays = Set((rec["days"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue })
         let doms = (rec["doms"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
         recDoms = Set(doms + [J.int(rec, "dom")].filter { $0 > 0 })
-        recMonth = J.int(rec, "month") > 0 ? J.int(rec, "month") : 1
-        recDay = J.int(rec, "day") > 0 ? J.int(rec, "day") : 1
+        recAnnualOverride = J.int(rec, "month") > 0 || J.int(rec, "day") > 0
+        let anchorComponents = Calendar.current.dateComponents([.month, .day], from: remindDate)
+        recMonth = J.int(rec, "month") > 0 ? J.int(rec, "month") : (anchorComponents.month ?? 1)
+        recDay = J.int(rec, "day") > 0 ? J.int(rec, "day") : (anchorComponents.day ?? 1)
         if let t = parseHM(J.str(rec, "time")) { recTime = t }
         let skip = J.dict(rec["skip"]) ?? [:]
         skipWeekend = J.bool(skip, "weekend")
@@ -1297,7 +1449,9 @@ struct TaskEditorView: View {
         if J.bool(p, "after_class") { afterClass = true }
         if J.bool(p, "push_tasks") { pushTasks = true }
         if J.int(p, "duration") > 0 { durHours = J.int(p, "duration") / 60; durMinutes = J.int(p, "duration") % 60 }
-        urlsText = linesText(p["urls"]); periodsText = linesText(p["periods"]); excludesText = linesText(p["excludes_periods"])
+        urlsText = linesText(p["urls"])
+        (includedPeriods, legacyIncludedPeriods) = parsePeriodRanges(p["periods"])
+        (excludedPeriods, legacyExcludedPeriods) = parsePeriodRanges(p["excludes_periods"])
         steps = parseSteps(p["steps"])
     }
 
@@ -1392,6 +1546,78 @@ struct TaskEditorView: View {
         return s
     }
 
+    private func parsePeriodRanges(_ value: Any?) -> ([TaskPeriodRange], [String]) {
+        guard let value, !(value is NSNull) else { return ([], []) }
+        let entries: [Any]
+        if let string = value as? String {
+            if let data = string.data(using: .utf8), let array = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+                entries = array
+            } else {
+                entries = string.components(separatedBy: .newlines).filter { !$0.isEmpty }
+            }
+        } else if let array = value as? [Any] { entries = array }
+        else { return ([], []) }
+
+        var ranges: [TaskPeriodRange] = []
+        var legacy: [String] = []
+        for entry in entries {
+            var start: String?
+            var end: String?
+            if let object = entry as? [String: Any] {
+                start = object["start"] as? String ?? object["from"] as? String ?? object["start_date"] as? String
+                end = object["end"] as? String ?? object["to"] as? String ?? object["end_date"] as? String
+            } else if let pair = entry as? [String], pair.count == 2 {
+                start = pair[0]; end = pair[1]
+            } else if let line = entry as? String,
+                      let regex = try? NSRegularExpression(pattern: #"(\d{4}-\d{2}-\d{2})\s*(?:→|->|–|—|\.\.)\s*(\d{4}-\d{2}-\d{2})"#),
+                      let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+                      let startRange = Range(match.range(at: 1), in: line),
+                      let endRange = Range(match.range(at: 2), in: line) {
+                start = String(line[startRange]); end = String(line[endRange])
+            } else if let line = entry as? String {
+                legacy.append(line)
+                continue
+            }
+            guard let start, let end,
+                  let from = dateFromOnlyString(start), let to = dateFromOnlyString(end) else {
+                if let data = try? JSONSerialization.data(withJSONObject: entry), let raw = String(data: data, encoding: .utf8) { legacy.append(raw) }
+                continue
+            }
+            ranges.append(TaskPeriodRange(start: min(from, to), end: max(from, to)))
+        }
+        return (ranges, legacy)
+    }
+
+    private func dateFromOnlyString(_ value: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: value), formatter.string(from: date) == value else { return nil }
+        return date
+    }
+
+    private func dateOnlyString(_ value: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: value)
+    }
+
+    private func periodRangesJSON(_ ranges: [TaskPeriodRange], legacy: [String]) -> String {
+        var values: [Any] = legacy
+        for range in ranges {
+            values.append(["start": dateOnlyString(range.start), "end": dateOnlyString(range.end)])
+        }
+        guard !values.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: values),
+              let string = String(data: data, encoding: .utf8) else { return "" }
+        return string
+    }
+
     private func parseSteps(_ v: Any?) -> [TaskStep] {
         guard let v, !(v is NSNull) else { return [] }
         var items: [Any] = []
@@ -1450,8 +1676,10 @@ struct TaskEditorView: View {
             if doms.count == 1 { rec["dom"] = doms[0] }
             else if !doms.isEmpty { rec["doms"] = doms }
         case "yearly":
-            rec["month"] = recMonth
-            rec["day"] = recDay
+            if recAnnualOverride {
+                rec["month"] = recMonth
+                rec["day"] = recDay
+            }
         default: break
         }
         var skip: [String: Any] = [:]
@@ -1470,6 +1698,67 @@ struct TaskEditorView: View {
         if skipCourseDaySet.isEmpty { return "Aucun jour de cours trouvé — l'exclusion est inactive." }
         let labels = ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"]
         return "Exclus : " + skipCourseDaySet.sorted().map { labels[$0] }.joined(separator: ", ")
+    }
+
+    private func recurrenceExclusionChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                Text(title).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(selected ? store.theme.accent.opacity(0.18) : Color(.secondarySystemBackground), in: Capsule())
+            .overlay(Capsule().stroke(selected ? store.theme.accent.opacity(0.5) : Color.primary.opacity(0.08), lineWidth: 1))
+            .foregroundStyle(selected ? store.theme.accent : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(selected ? "Activé" : "Désactivé")
+    }
+
+    private func periodRangeEditor(_ title: String, ranges: Binding<[TaskPeriodRange]>) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text(title).font(.subheadline.weight(.semibold))
+                Spacer()
+                Button {
+                    ranges.wrappedValue.append(TaskPeriodRange())
+                } label: {
+                    Label("Ajouter", systemImage: "plus")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .tint(store.theme.accent)
+            }
+            ForEach(ranges) { $range in
+                VStack(spacing: 4) {
+                    HStack {
+                        Text("Période").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(role: .destructive) {
+                            let id = range.wrappedValue.id
+                            ranges.wrappedValue.removeAll { $0.id == id }
+                        } label: {
+                            Image(systemName: "trash").font(.caption)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Retirer cette période")
+                    }
+                    DatePicker("Du", selection: $range.start, displayedComponents: .date)
+                        .onChange(of: range.start) { _, newStart in
+                            if range.end < newStart { range.end = newStart }
+                        }
+                    DatePicker("Au", selection: $range.end, displayedComponents: .date)
+                        .onChange(of: range.end) { _, newEnd in
+                            if range.start > newEnd { range.start = newEnd }
+                        }
+                }
+                .padding(11)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(0.07), lineWidth: 1))
+            }
+        }
     }
 
     /// Résout les weekdays « JS » (0=dim…6=sam) ayant au moins un cours dans
@@ -1569,8 +1858,8 @@ struct TaskEditorView: View {
             "additional_data": mergedAdditionalData(),
         ]
         if isRepeat {
-            f["periods"] = linesJSON(periodsText)
-            f["excludes_periods"] = linesJSON(excludesText)
+            f["periods"] = periodRangesJSON(includedPeriods, legacy: legacyIncludedPeriods)
+            f["excludes_periods"] = periodRangesJSON(excludedPeriods, legacy: legacyExcludedPeriods)
         }
         if isSchoolTask {
             f["homeworks_id"] = homeworksId

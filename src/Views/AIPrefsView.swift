@@ -123,8 +123,8 @@ final class AIPrefsModel {
     private(set) var savedKeys: Set<String> = []
     /// provider → modèles du catalogue live.
     private(set) var catalogs: [String: [AIModelOption]] = [:]
-    private(set) var providerOrder: [String] = Self.fallbackProviderOrder
-    private var providerNames: [String: String] = Self.providerLabels
+    private(set) var providerOrder: [String] = AIPrefsModel.fallbackProviderOrder
+    private var providerNames: [String: String] = AIPrefsModel.providerLabels
     private(set) var isLoading = true
     private(set) var isSaving = false
     var loadError: String?

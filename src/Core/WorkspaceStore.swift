@@ -220,7 +220,9 @@ final class WorkspaceStore: ObservableObject {
             for t in toggles {
                 var payload: [String: Any] = ["table": t.table, "task_id": t.id, "today": J.todayKey()]
                 if let d = t.date { payload["date"] = d }
-                _ = try? await api.tasks("toggle", payload)
+                if let result = try? await api.tasks("toggle", payload) {
+                    await syncLinkedHomeworkIfAvailable(result)
+                }
             }
             if !toggles.isEmpty { await loadAll(); return }
         }
@@ -482,12 +484,32 @@ final class WorkspaceStore: ObservableObject {
     func toggleDone(table: String, taskId: Int, date: String?) async {
         var payload: [String: Any] = ["table": table, "task_id": taskId, "today": J.todayKey()]
         if let date, !date.isEmpty { payload["date"] = date }
-        _ = try? await api.tasks("toggle", payload)
+        if let result = try? await api.tasks("toggle", payload) {
+            await syncLinkedHomeworkIfAvailable(result)
+        }
         await loadAll()
     }
 
+    private func syncLinkedHomeworkIfAvailable(_ result: [String: Any]) async {
+        guard let sync = result["ed_homework_sync"] as? [String: Any],
+              let id = sync["id"] as? String,
+              let done = sync["done"] as? Bool,
+              let base = api.auth.workerBase else { return }
+        if await EDSessionKeeper.shared.edRequestPauseMessage(api: api) == nil {
+            do {
+                try await EDDirectClient.setHomeworkDone(id: id, done: done, domain: DriveAccess.domain(for: base))
+                if (try? await api.edPost("homeworks/done", ["id": id, "done": done])) == nil {
+                    _ = try? await api.edPost("homeworks/queue-done", ["id": id, "done": done])
+                }
+                return
+            } catch { /* Fall through and persist the desired state below. */ }
+        }
+        _ = try? await api.edPost("homeworks/queue-done", ["id": id, "done": done])
+    }
+
     func updateTask(table: String, taskId: Int, fields: [String: Any]) async throws {
-        _ = try await api.tasks("update", ["table": table, "task_id": taskId, "fields": fields])
+        let result = try await api.tasks("update", ["table": table, "task_id": taskId, "fields": fields])
+        await syncLinkedHomeworkIfAvailable(result)
         await loadAll()
     }
 

@@ -8,6 +8,8 @@ struct HubView: View {
     @State private var school: WidgetDestination?
     @State private var guide = false
     private let sections: [(icon: String, title: String, subtitle: String, key: String, tint: Color)] = [
+        ("gamecontroller.fill", "Rejoindre un LumaQuiz", "Entrer un code ou ouvrir une invitation", "lumaquiz", .pink),
+        ("sparkles", "Guide des fonctionnalités", "Découvrir les outils de Lumaris", "guide", AppTheme.uiAccent),
         ("chart.bar.fill", "Notes", "Résultats et moyennes", "grades", .mint),
         ("book.closed.fill", "Devoirs", "Contenu, matière et échéance", "homework", .orange),
         ("waveform", "Luma", "Ton assistante vocale Lumaris", "luma", Color(red: 0.53, green: 0.52, blue: 1)),
@@ -22,7 +24,7 @@ struct HubView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 12)], spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 235), spacing: 12)], spacing: 12) {
                         ForEach(sections, id: \.key) { section in
                             if section.key == "grades" {
                                 Button { school = .grades } label: {
@@ -32,6 +34,17 @@ struct HubView: View {
                                 .buttonStyle(.plain)
                             } else if section.key == "homework" {
                                 Button { school = .homework } label: {
+                                    hubCard(icon: section.icon, title: section.title,
+                                            subtitle: section.subtitle, tint: section.tint)
+                                }
+                                .buttonStyle(.plain)
+                            } else if section.key == "lumaquiz" {
+                                LumaQuizJoinButton {
+                                    hubCard(icon: section.icon, title: section.title,
+                                            subtitle: section.subtitle, tint: section.tint)
+                                }
+                            } else if section.key == "guide" {
+                                Button { guide = true } label: {
                                     hubCard(icon: section.icon, title: section.title,
                                             subtitle: section.subtitle, tint: section.tint)
                                 }
@@ -48,24 +61,6 @@ struct HubView: View {
                         }
                     }
                     .padding(.horizontal)
-
-                    VStack(spacing: 0) {
-                        Button { guide = true } label: {
-                            hubRow(icon: "sparkles", title: "Guide des fonctionnalités", tint: AppTheme.uiAccent)
-                        }
-                        .buttonStyle(.plain)
-                        Divider().overlay(AppTheme.uiLine).padding(.leading, 56)
-                        LumaQuizJoinButton {
-                            hubRow(icon: "gamecontroller.fill", title: "Rejoindre un LumaQuiz", tint: .pink)
-                        }
-                    }
-                    .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(AppTheme.uiLine, lineWidth: 1)
-                    }
-                    .padding(.horizontal)
-                    .padding(.bottom, 24)
                 }
             }
             .navigationTitle("Autres espaces")
@@ -116,27 +111,6 @@ struct HubView: View {
                     .strokeBorder(LinearGradient(colors: [tint.opacity(0.32), AppTheme.uiLine],
                                                  startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
             }
-    }
-
-    /// Ligne d'action dans la carte basse (guide, LumaQuiz).
-    private func hubRow(icon: String, title: String, tint: Color) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 34, height: 34)
-                .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.primary)
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .contentShape(Rectangle())
     }
 
     @ViewBuilder

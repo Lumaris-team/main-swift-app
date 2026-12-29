@@ -216,8 +216,25 @@ private struct SubjectIcon: View {
 /// Rendu d'un SVG distant via WKWebView — AsyncImage ne sait pas afficher
 /// le format SVG. Le glyph est blanc sur fond transparent : il hérite du
 /// fond teinte de la carte (sombre) comme sur le site.
+///
+/// Les données sont hydratées depuis le miroir puis rafraîplies par
+/// loadAll() ; les icônes suivent le même schéma : le cache WKWebView les
+/// affiche instantanément, puis une revalidation discrète les retélécharge
+/// quand l'app revient au premier plan (et juste après le lancement).
 private struct SVGRemoteIcon: UIViewRepresentable {
     let url: URL
+    @Environment(\.scenePhase) private var scenePhase
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        /// Dernière URL réellement chargée — uiView.url n'est pas fiable
+        /// après loadHTMLString (baseURL ≠ document.url).
+        var loadedURL: URL?
+        /// Démarre à .background pour que la transition vers .active
+        /// déclenche la revalidation discrète après le 1er affichage.
+        var lastPhase: ScenePhase = .background
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let wv = WKWebView()
@@ -227,21 +244,35 @@ private struct SVGRemoteIcon: UIViewRepresentable {
         wv.scrollView.backgroundColor = .clear
         wv.scrollView.isScrollEnabled = false
         wv.isUserInteractionEnabled = false
-        load(into: wv)
+        context.coordinator.loadedURL = url
+        load(into: wv, bust: false)
         return wv
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        if uiView.url?.absoluteString != url.absoluteString { load(into: uiView) }
+        let coordinator = context.coordinator
+        let urlChanged = coordinator.loadedURL != url
+        // .active après .background (ou le pseudo-état initial) = l'app
+        // revient au premier plan → revalidation silencieuse du SVG.
+        let revalidate = !urlChanged && coordinator.lastPhase != .active && scenePhase == .active
+        coordinator.lastPhase = scenePhase
+        guard urlChanged || revalidate else { return }
+        coordinator.loadedURL = url
+        load(into: uiView, bust: revalidate)
     }
 
-    private func load(into wv: WKWebView) {
+    private func load(into wv: WKWebView, bust: Bool) {
         // <img> en object-fit:contain → le SVG remplit le cadre sans être
         // rogné, comme le <img class="ws-subject-icon-img"> du site.
+        // bust ajoute un nonce à l'URL de l'image : nouvelle clé de cache
+        // → retéléchargement garanti, invisible pour l'utilisateur.
+        let imgURL = bust
+            ? "\(url.absoluteString)\(url.absoluteString.contains("?") ? "&" : "?")v=\(Int(Date().timeIntervalSince1970 * 1000))"
+            : url.absoluteString
         let html = """
         <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>html,body{margin:0;padding:0;background:transparent}img{width:100%;height:100%;object-fit:contain;display:block}</style>
-        </head><body><img src="\(url.absoluteString)"></body></html>
+        </head><body><img src="\(imgURL)"></body></html>
         """
         wv.loadHTMLString(html, baseURL: url)
     }
@@ -305,6 +336,7 @@ struct SubjectDetailView: View {
     @State private var showEvaluation = false
     @State private var showExamTemplates = false
     @State private var showQuiz = false
+    @State private var showSubjectErrors = false
     @State private var selectedTask: TaskSheetItem? = nil
     @State private var query = ""
     /// Onglet matière : content / readings / calculator / converter —
@@ -318,6 +350,15 @@ struct SubjectDetailView: View {
 
     private var chapters: [[String: Any]] {
         store.chaptersOf(J.int(subject, "subject_id"))
+    }
+
+    private var subjectErrors: [SubjectErrorEntry] {
+        SubjectErrorJournal.entries(subjects: [subject], chapters: chapters,
+                                    subjectId: J.int(subject, "subject_id"))
+    }
+    private var weeklySubjectErrorCount: Int {
+        SubjectErrorJournal.entries(subjects: [subject], chapters: chapters,
+                                    subjectId: J.int(subject, "subject_id"), weekOnly: true).count
     }
 
     /// Chapitres filtrés par la recherche de la barre du haut — les livres
@@ -495,6 +536,26 @@ struct SubjectDetailView: View {
                 .padding(14)
                 .background(AppTheme.uiAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.uiAccent.opacity(0.35), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            Button { showSubjectErrors = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.bubble")
+                        .font(.title3).foregroundStyle(AppTheme.uiAccent)
+                        .frame(width: 30, height: 30)
+                        .background(AppTheme.uiAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Journal des erreurs · \(subjectErrors.count)").font(.subheadline.weight(.semibold))
+                        Text("\(weeklySubjectErrorCount) cette semaine · erreurs de la matière et des chapitres")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                }
+                .padding(14)
+                .background(AppTheme.uiPanel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.uiLine, lineWidth: 1))
             }
             .buttonStyle(.plain)
 
@@ -680,6 +741,9 @@ struct SubjectDetailView: View {
                 GlobalSynthesisView(store: store, subjectId: J.int(subject, "subject_id"),
                                     subjectName: J.str(subject, "subject_name"))
             }
+            .sheet(isPresented: $showSubjectErrors) {
+                SubjectErrorsSheet(store: store, subjectId: J.int(subject, "subject_id"))
+            }
             .sheet(isPresented: $showEvaluation) {
                 EvaluationSheet(store: store, presetSubject: subject)
             }
@@ -843,6 +907,9 @@ struct ChapterDetailView: View {
     @State private var visualsTab: Int? = nil
     @State private var lexiconOpen = false
     @State private var errorsOpen = false
+    @State private var subjectErrorsOpen = false
+    @State private var subjectErrorsWeekOnly = false
+    @State private var subjectErrorsAllSubjects = false
     @State private var exportOpen = false
     @State private var sessionCount = 0
     @State private var pointsTotal = 0
@@ -1182,6 +1249,14 @@ struct ChapterDetailView: View {
             spacedReview = true
         case "global_synthesis":
             globalSynthesis = true
+        case "error_journal":
+            subjectErrorsWeekOnly = false
+            subjectErrorsAllSubjects = false
+            subjectErrorsOpen = true
+        case "weekly_errors":
+            subjectErrorsWeekOnly = true
+            subjectErrorsAllSubjects = true
+            subjectErrorsOpen = true
         default:
             if m.gen {
                 learnMaterialKey = m.key
@@ -1406,6 +1481,11 @@ struct ChapterDetailView: View {
             }
             .sheet(isPresented: $errorsOpen) {
                 ChapterErrorsSheet(store: store, chapter: chapter)
+            }
+            .sheet(isPresented: $subjectErrorsOpen) {
+                SubjectErrorsSheet(store: store,
+                                   subjectId: subjectErrorsAllSubjects ? nil : J.int(chapter, "subject_id"),
+                                   initialWeekOnly: subjectErrorsWeekOnly)
             }
             .sheet(isPresented: $exportOpen) {
                 ChapterExportSheet(store: store, chapter: chapter)
@@ -3057,11 +3137,16 @@ struct GlobalSynthesisView: View {
     @State private var error: String?
     @State private var synthProgress: Double?
     @State private var synthLabel = ""
+    @State private var showErrorJournal = false
 
     private var exercises: [[String: Any]] { J.array(session?["exercises"]) }
     private var cards: [[String: Any]] { J.array(session?["cards"]) }
     private var isFlashcardMode: Bool { J.str(session ?? [:], "mode") == "flashcards" }
     private var currentItems: [[String: Any]] { isFlashcardMode ? cards : exercises }
+    private var weekErrors: [SubjectErrorEntry] {
+        SubjectErrorJournal.entries(subjects: store.subjects, chapters: store.chapters,
+                                    subjectId: subjectId, weekOnly: true)
+    }
 
     var body: some View {
         NavigationStack {
@@ -3106,6 +3191,17 @@ struct GlobalSynthesisView: View {
                     Text("Flashcards").tag("flashcards")
                 }
             }
+            Section("Erreurs de la semaine · \(weekErrors.count)") {
+                if weekErrors.isEmpty {
+                    Text("Aucune erreur enregistrée cette semaine.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    ForEach(weekErrors) { entry in SubjectErrorCard(entry: entry) }
+                }
+                Button("Ouvrir le journal complet", systemImage: "list.bullet.rectangle") {
+                    showErrorJournal = true
+                }
+            }
             if !subjectName.isEmpty {
                 Section("Matière") { Text(subjectName) }
             }
@@ -3135,6 +3231,9 @@ struct GlobalSynthesisView: View {
             if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
         }
         .frostedScrollSurface()
+        .sheet(isPresented: $showErrorJournal) {
+            SubjectErrorsSheet(store: store, subjectId: subjectId, initialWeekOnly: true)
+        }
     }
 
     private func sessionContent(_ value: [String: Any]) -> some View {

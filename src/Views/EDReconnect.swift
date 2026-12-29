@@ -261,6 +261,31 @@ final class EDReconnectModel: ObservableObject, Identifiable {
         return json
     }
 
+    /// Écrit les cochages demandés depuis Lumaris directement chez ED avant
+    /// de télécharger le prochain miroir. Si ED refuse ou si l'accusé de
+    /// réception échoue, la ligne reste dans la file et sera retentée.
+    private func flushPendingHomeworkWrites(ED: String, V: String, studentID: Int, token: String) async {
+        guard let response = try? await api.ed("homeworks/pending"),
+              let pending = response["homeworks"] as? [[String: Any]], !pending.isEmpty else { return }
+        for item in pending {
+            let id = String(describing: item["id"] ?? "")
+            guard id.range(of: "^[1-9]\\d{0,14}$", options: .regularExpression) != nil,
+                  let homeworkID = Int(id), homeworkID > 0,
+                  let done = item["done"] as? Bool else { continue }
+            status = "Mise à jour des devoirs ÉcoleDirecte…"
+            let data: [String: Any] = [
+                "idDevoirsEffectues": done ? [homeworkID] : [],
+                "idDevoirsNonEffectues": done ? [] : [homeworkID],
+            ]
+            guard let result = await edPayload("\(ED)/Eleves/\(studentID)/cahierdetexte.awp?verbe=put&v=\(V)",
+                token: latestEdToken ?? token, fields: [("data", edDataJSON(data))]),
+                  J.int(result, "code") == 200,
+                  result["error"] == nil,
+                  J.bool(result, "success") != false else { continue }
+            _ = try? await api.edPost("homeworks/done", ["id": id, "done": done])
+        }
+    }
+
     private func parisDateKey(_ date: Date) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Europe/Paris") ?? .current
@@ -768,6 +793,7 @@ final class EDReconnectModel: ObservableObject, Identifiable {
                     "Session ED incomplète (code 200 mais token=\(token.isEmpty ? "absent" : "ok"), eleveId=\(eleveId), clés data: \(keys.isEmpty ? "aucune" : keys))")
             }
 
+            await flushPendingHomeworkWrites(ED: ED, V: V, studentID: eleveId, token: token)
             status = "Récupération des données…"
             let now = Date()
             let timetableRange = nextThreeMonthRange(from: now)
