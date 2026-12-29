@@ -22,6 +22,8 @@ struct LumaAssistantView: View {
     @AppStorage("luma.palette", store: UserDefaults(suiteName: WidgetSnapshotStore.suiteName)) private var paletteRaw = LumaPalette.aurora.rawValue
     @AppStorage("luma.voice.muted") private var speechMuted = false
     @State private var messages: [LumaMessage] = []
+    @State private var liveReply: String?
+    @State private var liveReplyVisible = false
     @State private var draft = ""
     @State private var phase: LumaActivityPhase?
     @State private var voiceMode = true
@@ -197,6 +199,18 @@ struct LumaAssistantView: View {
                 Text(phaseLabel)
                     .font(.caption.weight(.semibold)).tracking(1.4).textCase(.uppercase)
                     .foregroundStyle(palette.colors[0]).contentTransition(.opacity)
+                if liveReplyVisible, let liveReply {
+                    Text(liveReply)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16).padding(.vertical, 11)
+                        .frame(maxWidth: min(geometry.size.width - 30, 560))
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 1))
+                        .shadow(color: palette.colors[0].opacity(0.12), radius: 18, y: 7)
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                }
                 if voice.isListening {
                     Text(listenOnlyMode ? "Aucune réponse avant le déverrouillage" : "Envoi après 3 secondes de silence")
                         .font(.caption2).foregroundStyle(.tertiary)
@@ -323,12 +337,15 @@ struct LumaAssistantView: View {
     private func messageBubble(_ message: LumaMessage) -> some View {
         HStack {
             if message.role == "assistant" { Spacer(minLength: 26) }
+            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
             Text(message.text)
                 .font(.body).textSelection(.enabled)
                 .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(message.role == "assistant" ? AppTheme.uiPanel : palette.colors[0].opacity(0.20),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(AppTheme.uiLine, lineWidth: 1))
+                .background {
+                    if message.role == "assistant" { shape.fill(.ultraThinMaterial) }
+                    else { shape.fill(palette.colors[0].opacity(0.20)) }
+                }
+                .overlay(shape.strokeBorder(message.role == "assistant" ? .white.opacity(0.14) : AppTheme.uiLine, lineWidth: 1))
             if message.role != "assistant" { Spacer(minLength: 26) }
         }
     }
@@ -474,7 +491,8 @@ struct LumaAssistantView: View {
         do {
             let rows = try await store.api.lumaHistory()
             messages = rows.compactMap { row in
-                guard let role = row["role"] as? String, let text = row["text"] as? String else { return nil }
+                guard row["show"] as? Bool != false,
+                      let role = row["role"] as? String, let text = row["text"] as? String else { return nil }
                 return LumaMessage(id: row["id"] as? String ?? UUID().uuidString, role: role, text: text)
             }
         } catch { self.error = error.localizedDescription }
@@ -502,6 +520,7 @@ struct LumaAssistantView: View {
         stoppedByUser = false
         sessionEpoch += 1
         voice.stopAll()
+        hideLiveReply()
         await voice.startListening()
         if voice.isListening {
             let next: LumaActivityPhase = voice.isVoiceActive ? .hearing : .listening
@@ -513,6 +532,7 @@ struct LumaAssistantView: View {
 
     private func startListeningForCurrentMode() async {
         guard voiceMode, !stoppedByUser, !isLoading else { return }
+        hideLiveReply()
         if voice.isSpeaking { voice.stopSpeaking() }
         if !voice.isListening { await voice.startListening() }
         guard voice.isListening else {
@@ -582,6 +602,7 @@ struct LumaAssistantView: View {
         if !voiceMode {
             if !heard.isEmpty { draft = heard }
             listenOnlyMode = false; lockedTranscript = ""
+            hideLiveReply()
             voice.stopAll(); activity.stop(); phase = nil
         }
     }
@@ -633,7 +654,16 @@ struct LumaAssistantView: View {
             }
             let reply = result["text"] as? String ?? "Je n’ai pas pu répondre pour le moment."
             statusText = nil
-            messages.append(LumaMessage(role: "assistant", text: reply))
+            let showReply = result["show"] as? Bool != false
+            if showReply {
+                messages.append(LumaMessage(role: "assistant", text: reply))
+                if voiceMode {
+                    liveReply = reply
+                    withAnimation(.easeOut(duration: 0.2)) { liveReplyVisible = true }
+                }
+            } else {
+                hideLiveReply()
+            }
             if let raw = result["pending"] as? [String: Any], let id = raw["id"] as? String {
                 pending = LumaPending(id: id, summary: raw["summary"] as? String ?? "Confirmer la modification",
                                       changes: raw["changes"] as? [String: Any] ?? [:], before: raw["before"] as? [String: Any] ?? [:])
@@ -665,15 +695,23 @@ struct LumaAssistantView: View {
         do {
             let result = try await store.api.lumaConfirm(item.id, confirm: yes)
             let line = yes && result["confirmed"] as? Bool == true ? "C’est fait." : "D’accord, je n’ai rien changé."
-            messages.append(LumaMessage(role: "assistant", text: line))
+            if result["show"] as? Bool != false {
+                messages.append(LumaMessage(role: "assistant", text: line))
+                if voiceMode { liveReply = line; withAnimation(.easeOut(duration: 0.2)) { liveReplyVisible = true } }
+            } else { hideLiveReply() }
             if voiceMode && !listenOnlyMode && !speechMuted { voice.speak(line) }
             pending = nil; pendingDetailsExpanded = false
         } catch { self.error = error.localizedDescription }
     }
 
     private func resetConversation() async {
-        voice.stopAll(); activity.stop(); pending = nil
+        voice.stopAll(); activity.stop(); pending = nil; hideLiveReply()
         do { try await store.api.lumaReset(); messages.removeAll(); error = nil }
         catch { self.error = error.localizedDescription }
+    }
+
+    private func hideLiveReply() {
+        guard liveReplyVisible else { return }
+        withAnimation(.easeOut(duration: 0.34)) { liveReplyVisible = false }
     }
 }
