@@ -82,30 +82,30 @@ struct TaskDetailView: View {
 
     private var scheduleFacts: [TaskDetailFact] {
         var facts: [TaskDetailFact] = []
-        if let date = J.rowDate(currentRow, table) {
+        if store.taskFieldIsVisible("remind_date"), let date = J.rowDate(currentRow, table) {
             facts.append(TaskDetailFact(label: "Échéance", value: J.fmtDateTime(date)))
         }
-        let frequency = J.str(currentRow, "frequency")
+        let frequency = store.taskFieldIsVisible("frequency") ? J.str(currentRow, "frequency") : ""
         if !frequency.isEmpty {
             facts.append(TaskDetailFact(label: "Fréquence", value: freqLabel(frequency)))
         }
         if table.hasPrefix("repeat") {
-            if let next = J.date(currentRow, "next_date") {
+            if store.taskFieldIsVisible("remind_date"), let next = J.date(currentRow, "next_date") {
                 facts.append(TaskDetailFact(label: "Prochaine occurrence", value: J.fmtDate(next)))
             }
-            if let rec = recurrenceLabel(currentRow) {
+            if store.taskFieldIsVisible("frequency"), let rec = recurrenceLabel(currentRow) {
                 facts.append(TaskDetailFact(label: "Récurrence", value: rec))
             }
-            let included = periodRangeLines(currentRow["periods"])
+            let included = store.taskFieldIsVisible("periods") ? periodRangeLines(currentRow["periods"]) : ""
             if !included.isEmpty {
                 facts.append(TaskDetailFact(label: "Périodes incluses", value: included))
             }
-            let excluded = excludedPeriodLines(currentRow)
+            let excluded = store.taskFieldIsVisible("excludes_periods") ? excludedPeriodLines(currentRow) : ""
             if !excluded.isEmpty {
                 facts.append(TaskDetailFact(label: "Périodes exclues", value: excluded))
             }
         }
-        let duration = J.fmtDuration(J.int(currentRow, "duration"))
+        let duration = store.taskFieldIsVisible("duration") ? J.fmtDuration(J.int(currentRow, "duration")) : ""
         if !duration.isEmpty {
             facts.append(TaskDetailFact(label: "Durée estimée", value: duration))
         }
@@ -115,10 +115,10 @@ struct TaskDetailView: View {
             : mode == "same_day" ? "Le jour même"
             : mode == "custom" ? "Personnalisé à \(J.str(ad, "reminder_time"))"
             : J.bool(currentRow, "remind") ? "Actif" : ""
-        if !reminderLabel.isEmpty {
+        if store.taskFieldIsVisible("reminder"), !reminderLabel.isEmpty {
             facts.append(TaskDetailFact(label: "Rappel", value: reminderLabel))
         }
-        if J.bool(currentRow, "push_tasks") {
+        if store.taskFieldIsVisible("push_tasks"), J.bool(currentRow, "push_tasks") {
             facts.append(TaskDetailFact(label: "Notification", value: "Activée"))
         }
         if table.hasPrefix("trash") {
@@ -131,22 +131,22 @@ struct TaskDetailView: View {
     private var organizationFacts: [TaskDetailFact] {
         var facts: [TaskDetailFact] = []
         let scope = J.str(currentRow, "scope").isEmpty ? "school" : J.str(currentRow, "scope")
-        facts.append(TaskDetailFact(label: "Domaine", value: scope == "extra" ? "Extrascolaire" : "Scolaire"))
+        if store.taskFieldIsVisible("scope") { facts.append(TaskDetailFact(label: "Domaine", value: scope == "extra" ? "Extrascolaire" : "Scolaire")) }
         let subjectId = J.int(currentRow, "subject_id")
         let subject = store.subjectName(subjectId)
-        if subjectId > 0 && !subject.isEmpty {
+        if store.taskFieldIsVisible("subject_id"), subjectId > 0 && !subject.isEmpty {
             facts.append(TaskDetailFact(label: "Matière", value: subject))
         }
         let chapterId = J.int(currentRow, "chapter_id")
         let chapter = store.chapterName(chapterId)
-        if chapterId > 0 && !chapter.isEmpty {
+        if store.taskFieldIsVisible("chapter_id"), chapterId > 0 && !chapter.isEmpty {
             var value = chapter
             let part = J.int(currentRow, "chapter_part_id")
-            if part > 0 { value += " · partie \(part)" }
+            if store.taskFieldIsVisible("chapter_part_id"), part > 0 { value += " · partie \(part)" }
             facts.append(TaskDetailFact(label: "Chapitre", value: value))
         }
         let methodId = J.int(currentRow, "methods_id")
-        if methodId > 0, let method = store.methodOptions().first(where: { $0.id == methodId }) {
+        if store.taskFieldIsVisible("methods_id"), methodId > 0, let method = store.methodOptions().first(where: { $0.id == methodId }) {
             facts.append(TaskDetailFact(label: "Méthode", value: method.name))
         }
         for (label, key, idKey, rowKey) in [
@@ -156,6 +156,8 @@ struct TaskDetailView: View {
             ("Drapeau", "flags", "flag_id", "flags_id"),
             ("Étiquette", "labels", "label_id", "labels_id"),
         ] {
+            let prefKey = ["type_id": "type_id", "priority_id": "priority_id", "attention_level_id": "attention_level_id", "flags_id": "flags_id", "labels_id": "labels_id"][rowKey] ?? rowKey
+            guard store.taskFieldIsVisible(prefKey) else { continue }
             let id = J.int(currentRow, rowKey)
             if id > 0,
                let option = store.lookupOptions(key, idKey: idKey).first(where: { $0.id == id }),
@@ -164,22 +166,22 @@ struct TaskDetailView: View {
             }
         }
         let action = J.str(currentRow, "linked_action")
-        if !action.isEmpty {
+        if store.taskFieldIsVisible("linked_action"), !action.isEmpty {
             facts.append(TaskDetailFact(label: "Action", value: actionLabel(action)))
         }
         let learnKey = J.str(currentRow, "learn_method")
-        if !learnKey.isEmpty, let m = ReviewCatalog.method(learnKey) {
+        if store.taskFieldIsVisible("learn_method"), !learnKey.isEmpty, let m = ReviewCatalog.method(learnKey) {
             facts.append(TaskDetailFact(label: "Méthode d’apprentissage", value: m.label))
         }
         let path = J.str(currentRow, "path")
-        if !path.isEmpty && path != "/" {
+        if store.taskFieldIsVisible("path"), !path.isEmpty && path != "/" {
             facts.append(TaskDetailFact(label: "Dossier", value: folderLabel(path)))
         }
-        if J.bool(currentRow, "after_class") {
+        if store.taskFieldIsVisible("after_class"), J.bool(currentRow, "after_class") {
             facts.append(TaskDetailFact(label: "Après le cours", value: "Oui"))
         }
         let hw = J.str(currentRow, "homeworks_id")
-        if !hw.isEmpty {
+        if store.taskFieldIsVisible("homeworks_id"), !hw.isEmpty {
             facts.append(TaskDetailFact(label: "Réf. devoir", value: hw))
         }
         if let st = J.dict(additionalData(currentRow)["screen_time"]), J.bool(st, "enabled") {
@@ -311,7 +313,7 @@ struct TaskDetailView: View {
                                     .foregroundStyle(.green)
                                     .font(.subheadline.weight(.medium))
                             }
-                            if J.bool(currentRow, "is_homework") {
+                            if store.taskFieldIsVisible("is_homework"), J.bool(currentRow, "is_homework") {
                                 Label("Devoir", systemImage: "book.closed")
                                     .foregroundStyle(.secondary)
                                     .font(.subheadline)
@@ -328,19 +330,19 @@ struct TaskDetailView: View {
                         factCard("Organisation", facts: organizationFacts)
                     }
                     if !table.hasPrefix("trash") { learningLinkCard }
-                    let details = J.str(currentRow, "text_body").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let details = store.taskFieldIsVisible("text_body") ? J.str(currentRow, "text_body").trimmingCharacters(in: .whitespacesAndNewlines) : ""
                     if !details.isEmpty {
                         textCard("Détails", text: details)
                     }
-                    let comments = J.str(currentRow, "comments").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let comments = store.taskFieldIsVisible("comments") ? J.str(currentRow, "comments").trimmingCharacters(in: .whitespacesAndNewlines) : ""
                     if !comments.isEmpty {
                         textCard("Commentaires", text: comments)
                     }
-                    let aiComments = J.str(currentRow, "ai_comments").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let aiComments = store.taskFieldIsVisible("ai_comments") ? J.str(currentRow, "ai_comments").trimmingCharacters(in: .whitespacesAndNewlines) : ""
                     if !aiComments.isEmpty {
                         textCard("Commentaire IA", text: aiComments)
                     }
-                    let steps = stepItems
+                    let steps = store.taskFieldIsVisible("steps") ? stepItems : []
                     if !steps.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Étapes")
@@ -674,13 +676,15 @@ struct TaskDetailView: View {
         let ch = linkedChapter
         let subj = linkedSubject
         let lm = ReviewCatalog.method(learnMethodKey)
-        let act = J.str(currentRow, "linked_action")
-        let hasLink = ch != nil || subj != nil || lm != nil || !act.isEmpty
+        let act = store.taskFieldIsVisible("linked_action") ? J.str(currentRow, "linked_action") : ""
+        let hasLink = (store.taskFieldIsVisible("chapter_id") && ch != nil) ||
+            (store.taskFieldIsVisible("subject_id") && subj != nil) ||
+            (store.taskFieldIsVisible("learn_method") && lm != nil) || !act.isEmpty
         return Group {
             if hasLink {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Lien d’apprentissage").font(.headline)
-                    if let ch, let lm {
+                    if store.taskFieldIsVisible("learn_method"), let ch, let lm {
                         Button { launchLearning(chapter: ch, key: lm.key) } label: {
                             Label("Lancer — \(lm.label)", systemImage: "play.fill")
                                 .font(.subheadline.weight(.semibold))
@@ -689,14 +693,14 @@ struct TaskDetailView: View {
                         .buttonStyle(.borderedProminent)
                         .tint(AppTheme.uiAccent)
                     }
-                    if let ch {
+                    if store.taskFieldIsVisible("chapter_id"), let ch {
                         Button { path.append(.chapter(J.int(ch, "lesson_id"))) } label: {
                             Label("Ouvrir le chapitre — \(J.str(ch, "lesson_name"))", systemImage: "book")
                                 .font(.subheadline)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .buttonStyle(.bordered)
-                    } else if let subj {
+                    } else if store.taskFieldIsVisible("subject_id"), let subj {
                         Button { path.append(.subject(J.int(subj, "subject_id"))) } label: {
                             Label("Ouvrir la matière — \(J.str(subj, "subject_name"))", systemImage: "books.vertical")
                                 .font(.subheadline)
@@ -1049,47 +1053,50 @@ struct TaskEditorView: View {
 
                 Section("Tâche") {
                     TextField("Titre", text: $title)
-                    TextField("Détails", text: $bodyText, axis: .vertical)
-                        .lineLimit(3...6)
-                    stepsEditor
+                    if store.taskFieldIsVisible("text_body") {
+                        TextField("Détails", text: $bodyText, axis: .vertical).lineLimit(3...6)
+                    }
+                    if store.taskFieldIsVisible("steps") { stepsEditor }
                     if !isRepeat {
                         Toggle("Terminée", isOn: $isDone)
                     }
                     if isSchoolTask {
-                        Toggle("Devoir", isOn: $isHomework)
-                        Toggle("Après le cours", isOn: $afterClass)
+                        if store.taskFieldIsVisible("is_homework") { Toggle("Devoir", isOn: $isHomework) }
+                        if store.taskFieldIsVisible("after_class") { Toggle("Après le cours", isOn: $afterClass) }
                     }
-                    Toggle("Notifications push", isOn: $pushTasks)
+                    if store.taskFieldIsVisible("push_tasks") { Toggle("Notifications push", isOn: $pushTasks) }
                 }
 
                 Section("Planification") {
-                    Toggle(isRepeat ? "Date de première échéance" : "Date d’échéance", isOn: $hasDate)
-                    if hasDate {
+                    if store.taskFieldIsVisible("remind_date") { Toggle(isRepeat ? "Date de première échéance" : "Date d’échéance", isOn: $hasDate) }
+                    if store.taskFieldIsVisible("remind_date"), hasDate {
                         DatePicker(isRepeat ? "Première occurrence" : "Échéance", selection: $remindDate, displayedComponents: [.date, .hourAndMinute])
                     }
                     if isRepeat {
                         Text("Cette échéance sert aussi de date de départ à la récurrence.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Picker("Rappel", selection: $reminderMode) {
+                    if store.taskFieldIsVisible("reminder") { Picker("Rappel", selection: $reminderMode) {
                         ForEach(reminderOptions, id: \.0) { Text($1).tag($0) }
-                    }
-                    if reminderMode == "custom" {
+                    } }
+                    if store.taskFieldIsVisible("reminder"), reminderMode == "custom" {
                         DatePicker("Heure du rappel", selection: $reminderTime, displayedComponents: .hourAndMinute)
                     }
-                    Stepper("Durée : \(durHours) h", value: $durHours, in: 0...99)
-                    Stepper("Durée : \(durMinutes) min", value: $durMinutes, in: 0...59)
+                    if store.taskFieldIsVisible("duration") {
+                        Stepper("Durée : \(durHours) h", value: $durHours, in: 0...99)
+                        Stepper("Durée : \(durMinutes) min", value: $durMinutes, in: 0...59)
+                    }
                 }
 
                 if isRepeat {
                     Section("Récurrence") {
-                        Picker("Fréquence", selection: $frequency) {
+                        if store.taskFieldIsVisible("frequency") { Picker("Fréquence", selection: $frequency) {
                             ForEach(freqOptions, id: \.0) { Text($1).tag($0) }
-                        }
-                        if frequency == "daily" || frequency == "weekly" || frequency == "monthly" || frequency == "yearly" {
+                        } }
+                        if store.taskFieldIsVisible("frequency"), frequency == "daily" || frequency == "weekly" || frequency == "monthly" || frequency == "yearly" {
                             DatePicker("Heure", selection: $recTime, displayedComponents: .hourAndMinute)
                         }
-                        if frequency == "weekly" {
+                        if store.taskFieldIsVisible("frequency"), frequency == "weekly" {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 6) {
                                 ForEach(weekdays, id: \.0) { d, l in
                                     Button {
@@ -1105,7 +1112,7 @@ struct TaskEditorView: View {
                             Text("Choisissez les jours voulus. Sans sélection, la tâche reprend le jour de semaine de sa première échéance.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        if frequency == "monthly" {
+                        if store.taskFieldIsVisible("frequency"), frequency == "monthly" {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 6) {
                                 ForEach(1...31, id: \.self) { n in
                                     Button {
@@ -1121,7 +1128,7 @@ struct TaskEditorView: View {
                             Text("Choisissez les jours voulus. Sans sélection, la tâche reprend le jour de sa première échéance.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        if frequency == "yearly" {
+                        if store.taskFieldIsVisible("frequency"), frequency == "yearly" {
                             Toggle("Date annuelle différente de l’échéance", isOn: $recAnnualOverride)
                                 .onChange(of: recAnnualOverride) { _, enabled in
                                     guard enabled else { return }
@@ -1138,7 +1145,7 @@ struct TaskEditorView: View {
                             Text("Sans exception, le mois et le jour viennent de la première échéance.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        if frequency == "daily" || frequency == "weekly" || frequency == "monthly" || frequency == "yearly" {
+                        if store.taskFieldIsVisible("frequency"), frequency == "daily" || frequency == "weekly" || frequency == "monthly" || frequency == "yearly" {
                             Divider()
                             Text("À exclure").font(.subheadline.weight(.semibold))
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 8)], alignment: .leading, spacing: 8) {
@@ -1153,90 +1160,91 @@ struct TaskEditorView: View {
                                 Text(courseDaysCaption).font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        periodRangeEditor("Périodes à inclure", ranges: $includedPeriods)
-                        periodRangeEditor("Périodes à exclure", ranges: $excludedPeriods)
+                        if store.taskFieldIsVisible("periods") { periodRangeEditor("Périodes à inclure", ranges: $includedPeriods) }
+                        if store.taskFieldIsVisible("excludes_periods") { periodRangeEditor("Périodes à exclure", ranges: $excludedPeriods) }
                     }
                 }
 
                 Section("Organisation") {
-                    Picker("Domaine", selection: $scope) {
+                    if store.taskFieldIsVisible("scope") { Picker("Domaine", selection: $scope) {
                         ForEach(scopeOptions, id: \.0) { Text($1).tag($0) }
-                    }
-                    Picker("Moment de la journée", selection: $daypart) {
+                    } }
+                    if store.taskFieldIsVisible("daypart") { Picker("Moment de la journée", selection: $daypart) {
                         ForEach(daypartOptions, id: \.0) { Text($1).tag($0) }
-                    }
+                    } }
                     if showSchoolFields {
-                        Picker("Matière", selection: $subjectId) {
+                        if store.taskFieldIsVisible("subject_id") { Picker("Matière", selection: $subjectId) {
                             Text("—").tag(0)
                             ForEach(store.subjects, id: \.self.subjectId) { s in
                                 Text(J.str(s, "subject_name")).tag(J.int(s, "subject_id"))
                             }
-                        }
-                        Picker("Chapitre", selection: $chapterId) {
+                        } }
+                        if store.taskFieldIsVisible("chapter_id") { Picker("Chapitre", selection: $chapterId) {
                             Text("—").tag(0)
                             ForEach(store.chapters.filter { subjectId == 0 || J.int($0, "subject_id") == subjectId }, id: \.self.lessonId) { c in
                                 Text(J.str(c, "lesson_name")).tag(J.int(c, "lesson_id"))
                             }
-                        }
-                        if chapterId > 0 {
+                        } }
+                        if store.taskFieldIsVisible("chapter_part_id"), chapterId > 0 {
                             Stepper("Partie du chapitre : \(chapterPartId)", value: $chapterPartId, in: 0...50)
                         }
-                        Picker("Action liée", selection: $linkedAction) {
+                        if store.taskFieldIsVisible("linked_action") { Picker("Action liée", selection: $linkedAction) {
                             ForEach(actions, id: \.0) { Text($1).tag($0) }
-                        }
-                        learningMethodMenu
+                        } }
+                        if store.taskFieldIsVisible("learn_method") { learningMethodMenu }
                     }
                     if isSchoolTask {
-                        workMethodMenu
-                        Picker("Type", selection: $typeId) {
+                        if store.taskFieldIsVisible("methods_id") { workMethodMenu }
+                        if store.taskFieldIsVisible("type_id") { Picker("Type", selection: $typeId) {
                             Text("—").tag(0)
                             ForEach(store.lookupOptions("types", idKey: "type_id"), id: \.id) { o in
                                 Text(o.name.isEmpty ? "Type \(o.id)" : o.name).tag(o.id)
                             }
-                        }
+                        } }
                     }
-                    Picker("Priorité", selection: $priorityId) {
+                    if store.taskFieldIsVisible("priority_id") { Picker("Priorité", selection: $priorityId) {
                         Text("—").tag(0)
                         ForEach(store.lookupOptions("priorities", idKey: "priority_id"), id: \.id) { o in
                             Text(o.name.isEmpty ? "Priorité \(o.id)" : o.name).tag(o.id)
                         }
-                    }
+                    } }
                     if isSchoolTask {
-                        Picker("Attention", selection: $attentionId) {
+                        if store.taskFieldIsVisible("attention_level_id") { Picker("Attention", selection: $attentionId) {
                             Text("—").tag(0)
                             ForEach(store.lookupOptions("attention", idKey: "attention_level_id"), id: \.id) { o in
                                 Text(o.name.isEmpty ? "Attention \(o.id)" : o.name).tag(o.id)
                             }
-                        }
+                        } }
                     }
-                    Picker("Drapeau", selection: $flagId) {
+                    if store.taskFieldIsVisible("flags_id") { Picker("Drapeau", selection: $flagId) {
                         Text("—").tag(0)
                         ForEach(store.lookupOptions("flags", idKey: "flag_id"), id: \.id) { o in
                             Text(o.name.isEmpty ? "Drapeau \(o.id)" : o.name).tag(o.id)
                         }
-                    }
-                    Picker("Étiquette", selection: $labelId) {
+                    } }
+                    if store.taskFieldIsVisible("labels_id") { Picker("Étiquette", selection: $labelId) {
                         Text("—").tag(0)
                         ForEach(store.lookupOptions("labels", idKey: "label_id"), id: \.id) { o in
                             Text(o.name.isEmpty ? "Étiquette \(o.id)" : o.name).tag(o.id)
                         }
-                    }
-                    Picker("Dossier", selection: $path) {
+                    } }
+                    if store.taskFieldIsVisible("path") { Picker("Dossier", selection: $path) {
                         ForEach(folderPaths, id: \.self) { p in
                             Text(folderLabel(p)).tag(p)
                         }
-                    }
+                    } }
                 }
 
                 Section("Liens & références") {
-                    TextField("URLs (une par ligne)", text: $urlsText, axis: .vertical)
-                        .lineLimit(2...6)
+                    if store.taskFieldIsVisible("urls") {
+                        TextField("URLs (une par ligne)", text: $urlsText, axis: .vertical).lineLimit(2...6)
+                    }
                     if isSchoolTask {
-                        if edHomeworkItems.isEmpty && !edHwLoading {
+                        if store.taskFieldIsVisible("homeworks_id"), edHomeworkItems.isEmpty && !edHwLoading {
                             TextField("Réf. devoir ÉcoleDirecte", text: $homeworksId)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
-                        } else {
+                        } else if store.taskFieldIsVisible("homeworks_id") {
                             Picker("Devoir ÉcoleDirecte", selection: $homeworksId) {
                                 Text("— Aucun devoir —").tag("")
                                 ForEach(Array(edHomeworkItems.enumerated()), id: \.offset) { _, item in
@@ -1244,7 +1252,7 @@ struct TaskEditorView: View {
                                 }
                             }
                         }
-                        if !homeworksId.isEmpty {
+                        if store.taskFieldIsVisible("homeworks_id"), !homeworksId.isEmpty {
                             Toggle("Synchroniser sur ÉcoleDirecte", isOn: $edSync)
                         }
                     }
@@ -1271,17 +1279,18 @@ struct TaskEditorView: View {
                 }
 
                 Section("Notes") {
-                    TextField("Commentaires", text: $comments, axis: .vertical)
-                        .lineLimit(2...5)
-                    HStack {
+                    if store.taskFieldIsVisible("comments") {
+                        TextField("Commentaires", text: $comments, axis: .vertical).lineLimit(2...5)
+                    }
+                    if store.taskFieldIsVisible("ai_comments") { HStack {
                         Text("Commentaire IA").foregroundStyle(.secondary)
                         Spacer()
                         Button(aiBusy ? "…" : (aiComments.isEmpty ? "Générer" : "Régénérer")) {
                             Task { await generateAiComment() }
                         }
                         .disabled(aiBusy)
-                    }
-                    if !aiComments.isEmpty {
+                    } }
+                    if store.taskFieldIsVisible("ai_comments"), !aiComments.isEmpty {
                         Text(aiComments).font(.callout).foregroundStyle(.secondary)
                     }
                 }
@@ -1873,6 +1882,12 @@ struct TaskEditorView: View {
         }
         if isNew, let parentTaskId {
             f["parenttasks_id"] = parentTaskId
+        }
+        // A hidden preference is presentation-only: omit that column from the
+        // patch so editing another field can never clear stored task data.
+        for (preferenceKey, _) in WorkspaceStore.taskFieldOptions
+        where !store.taskFieldIsVisible(preferenceKey) {
+            f.removeValue(forKey: preferenceKey == "reminder" ? "remind" : preferenceKey)
         }
         return f
     }

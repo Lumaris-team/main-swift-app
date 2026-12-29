@@ -831,8 +831,8 @@ struct TomorrowWidget: Widget {
                 .widgetURL(WidgetDestination.tomorrow.url)
         }
         .configurationDisplayName("Demain")
-        .description("Le premier cours, les devoirs et les échéances de demain.")
-        .supportedFamilies([.systemMedium, .systemLarge])
+        .description("Les horaires, le nombre de cours et leur durée totale demain.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
@@ -850,25 +850,53 @@ struct TomorrowWidgetView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: family == .systemSmall ? 5 : 8) {
             HStack {
                 Label("Demain", systemImage: "sunrise.fill").font(.caption2.weight(.bold)).foregroundStyle(accent)
-                Spacer(); Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
+                Spacer()
+                if family != .systemSmall {
+                    Text(freshnessText(entry.snapshot)).font(.caption2).foregroundStyle(.tertiary)
+                }
             }
-            if let next = courses.first {
-                Text(next.subject).font(.title3.bold()).lineLimit(1)
-                Text("\(next.start.formatted(date: .omitted, time: .shortened)) · \(next.room.isEmpty ? "salle à confirmer" : next.room)")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else { EmptyHint(text: "Pas de cours prévu") }
-            ForEach(Array(deadlines.prefix(family == .systemLarge ? 4 : 2).enumerated()), id: \.offset) { _, item in
-                HStack(spacing: 6) {
-                    Image(systemName: item.kind == "devoir" ? "book.closed" : "checkmark.circle").foregroundStyle(item.kind == "devoir" ? .orange : accent)
-                    Text(item.subject.isEmpty ? item.title : "\(item.subject) · \(item.title)").lineLimit(1)
-                }.font(.caption2)
+            if let first = courses.first, let last = courses.last {
+                HStack(alignment: .center, spacing: 5) {
+                    tomorrowTime("sunrise.fill", first.start, small: family == .systemSmall)
+                    Spacer(minLength: family == .systemSmall ? 3 : 12)
+                    Image(systemName: "arrow.right").font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
+                    Spacer(minLength: family == .systemSmall ? 3 : 12)
+                    tomorrowTime("sunset.fill", last.end, trailing: true, small: family == .systemSmall)
+                }
+                HStack(spacing: 5) {
+                    Label("\(courses.count) cours", systemImage: "book.closed.fill")
+                    Spacer(minLength: 3)
+                    Label(entry.snapshot?.teachingDurationLabel(on: tomorrow) ?? "0 min", systemImage: "clock")
+                }
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+                if family == .systemLarge {
+                    Divider()
+                    ForEach(Array(deadlines.prefix(4).enumerated()), id: \.offset) { _, item in
+                        HStack(spacing: 6) {
+                            Image(systemName: item.kind == "devoir" ? "book.closed" : "checkmark.circle").foregroundStyle(item.kind == "devoir" ? .orange : accent)
+                            Text(item.subject.isEmpty ? item.title : "\(item.subject) · \(item.title)").lineLimit(1)
+                        }.font(.caption2)
+                    }
+                }
+            } else {
+                EmptyHint(text: (entry.snapshot?.scheduleUntil ?? .distantPast) > tomorrow ? "Pas de cours prévu" : "Ouvre Lumaris pour synchroniser")
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
+        .padding(family == .systemSmall ? 10 : 14)
+    }
+
+    private func tomorrowTime(_ symbol: String, _ date: Date, trailing: Bool = false, small: Bool) -> some View {
+        VStack(alignment: trailing ? .trailing : .leading, spacing: 2) {
+            Image(systemName: symbol).font(.caption2.weight(.semibold)).foregroundStyle(accent)
+            Text(date.formatted(date: .omitted, time: .shortened))
+                .font(.system(size: small ? 16 : 24, weight: .bold, design: .rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+        }
     }
 }
 

@@ -554,17 +554,17 @@ struct SettingsView: View {
 
             Section {
                 Picker("Regrouper par défaut", selection: $taskGroupBy) {
-                    Text("Échéance").tag("due")
-                    Text("Matière").tag("subject")
-                    Text("Priorité").tag("priority")
-                    Text("Étiquette").tag("label")
-                    Text("Type").tag("type")
-                    Text("Dossier").tag("path")
+                    if store.taskFieldIsVisible("remind_date") { Text("Échéance").tag("due") }
+                    if store.taskFieldIsVisible("subject_id") { Text("Matière").tag("subject") }
+                    if store.taskFieldIsVisible("priority_id") { Text("Priorité").tag("priority") }
+                    if store.taskFieldIsVisible("labels_id") { Text("Étiquette").tag("label") }
+                    if store.taskFieldIsVisible("type_id") { Text("Type").tag("type") }
+                    if store.taskFieldIsVisible("path") { Text("Dossier").tag("path") }
                     Text("Aucun regroupement").tag("none")
                 }
                 Picker("Trier par", selection: $taskSortBy) {
-                    Text("Date").tag("date")
-                    Text("Priorité").tag("priority")
+                    if store.taskFieldIsVisible("remind_date") { Text("Date").tag("date") }
+                    if store.taskFieldIsVisible("priority_id") { Text("Priorité").tag("priority") }
                     Text("Titre").tag("title")
                     Text("Récemment créé").tag("recent")
                 }
@@ -580,6 +580,19 @@ struct SettingsView: View {
             .id("tasks")
             .settingsPart("tasks")
 
+            Section("Champs des tâches") {
+                ForEach(WorkspaceStore.taskFieldOptions, id: \.0) { key, label in
+                    Toggle(label, isOn: Binding(
+                        get: { store.taskFieldIsVisible(key) },
+                        set: { visible in Task { await store.setTaskFieldVisibility(key, visible: visible) } }
+                    ))
+                }
+            } footer: {
+                Text("Un champ masqué n’est plus affiché ni modifiable. Ses données restent enregistrées et reviennent si vous le réactivez.")
+            }
+            .id("task-fields")
+            .settingsPart("task-fields")
+
             lumaSettingsSection
                 .id("luma")
                 .settingsPart("luma")
@@ -591,11 +604,20 @@ struct SettingsView: View {
         .onChange(of: taskSortBy) { _, value in
             taskSortDir = ["priority": -1, "recent": -1][value] ?? 1
         }
+        .onChange(of: store.taskFieldVisibility) { _, fields in
+            let groupField = ["due": "remind_date", "subject": "subject_id", "priority": "priority_id", "label": "labels_id", "type": "type_id", "path": "path"][taskGroupBy]
+            if let groupField, fields[groupField] == false { taskGroupBy = "none" }
+            if (taskSortBy == "priority" && fields["priority_id"] == false) || (taskSortBy == "date" && fields["remind_date"] == false) { taskSortBy = "title" }
+        }
     }
 
     private func loadDisplayPreferences() async {
         do {
             let prefs = try await store.api.workspacePrefs()
+            if let entry = J.dict(prefs[WorkspaceStore.taskFieldsSetting]),
+               let value = J.dict(entry["value"]) {
+                store.applyTaskFieldVisibility(value)
+            }
             guard let entry = J.dict(prefs["app.settings.display"]),
                   let value = J.dict(entry["value"]) else {
                 displayPreferencesLoaded = true
@@ -996,6 +1018,7 @@ struct SettingsView: View {
                             SettingsSubpart(id: "notes", title: "Notes"),
                             SettingsSubpart(id: "homework", title: "Devoirs"),
                             SettingsSubpart(id: "tasks", title: "Tâches"),
+                            SettingsSubpart(id: "task-fields", title: "Champs des tâches"),
                             SettingsSubpart(id: "luma", title: "Luma"),
                         ]) {
                             sharedDisplayPreferences
@@ -1238,6 +1261,7 @@ struct SettingsView: View {
         } message: {
             Text("Tous les événements synchronisés seront supprimés du calendrier Apple. Le calendrier lui-même est conservé.")
         }
+        .task { calendarSync.refreshAuthorization() }
     }
 
     private var edSection: some View {

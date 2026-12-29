@@ -255,6 +255,22 @@ struct WidgetSnapshot: Codable {
         (courses ?? []).filter { !$0.cancelled && calendar.isDate($0.start, inSameDayAs: day) }
     }
 
+    func teachingMinutes(on day: Date, calendar: Calendar = .current) -> Int {
+        classes(on: day, calendar: calendar).reduce(0) { total, course in
+            let seconds = course.end.timeIntervalSince(course.start)
+            guard seconds > 0 else { return total }
+            return total + Int((seconds / 60).rounded())
+        }
+    }
+
+    func teachingDurationLabel(on day: Date, calendar: Calendar = .current) -> String {
+        let minutes = teachingMinutes(on: day, calendar: calendar)
+        let hours = minutes / 60
+        let remainder = minutes % 60
+        if hours == 0 { return "\(minutes) min" }
+        return remainder == 0 ? "\(hours) h" : "\(hours) h \(remainder)"
+    }
+
     func upcoming(at date: Date) -> Course? {
         courses?.first { !$0.cancelled && $0.end > date }
     }

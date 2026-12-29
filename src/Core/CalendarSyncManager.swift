@@ -12,6 +12,12 @@ struct CalendarEntry {
     var alarm: Bool = false       // ajoute une alarme EventKit à l'heure de début
 }
 
+private struct CalendarBuildResult {
+    let entries: [CalendarEntry]
+    let timetableAvailable: Bool
+    let timetableError: String?
+}
+
 /// Synchronisation Calendrier Apple — miroir des 14 prochains jours
 /// (semaineA = cette semaine, semaineB = la suivante, données ED) :
 /// cours ED + tâches/événements planifiés (slot → horaire précis,
@@ -91,16 +97,27 @@ final class CalendarSyncManager: ObservableObject {
 
     /// Construit les entrées des 14 prochains jours et les applique.
     func syncFromStore(_ store: WorkspaceStore) async {
-        guard authorized, !syncing else { return }
+        guard enabled else { return }
+        guard !syncing else { return }
+        refreshAuthorization()
+        guard authorized else {
+            status = "Autorise l’accès au calendrier Apple dans Réglages pour lancer la synchronisation."
+            return
+        }
         syncing = true
         defer { syncing = false }
         status = "Synchronisation…"
 
-        let entries = await buildEntries(store)
+        let built = await buildEntries(store)
         do {
-            try await apply(entries)
+            try await apply(built.entries, preserveSchoolEvents: !built.timetableAvailable)
             lastSync = Date()
-            status = "\(entries.count) élément(s) synchronisé(s)"
+            if built.timetableAvailable {
+                status = "\(built.entries.count) élément(s) synchronisé(s)"
+            } else {
+                let detail = built.timetableError.map { " · \($0)" } ?? ""
+                status = "Tâches synchronisées; planning ÉcoleDirecte indisponible, cours existants conservés\(detail)"
+            }
         } catch {
             status = "Erreur calendrier : \(error.localizedDescription)"
         }
@@ -135,7 +152,7 @@ final class CalendarSyncManager: ObservableObject {
         }
     }
 
-    private func apply(_ entries: [CalendarEntry]) async throws {
+    private func apply(_ entries: [CalendarEntry], preserveSchoolEvents: Bool) async throws {
         guard let cal = lumarisCalendar() else { throw NSError(domain: "Lumaris", code: 1,
             userInfo: [NSLocalizedDescriptionKey: "Calendrier « Lumaris » introuvable"]) }
         let map = loadMap()
@@ -164,7 +181,7 @@ final class CalendarSyncManager: ObservableObject {
                     ev.isAllDay = entry.isAllDay
                     ev.notes = entry.notes
                     ev.alarms = entry.alarm ? [EKAlarm(relativeOffset: 0)] : []
-                    try? eventStore.save(ev, span: .thisEvent, commit: false)
+                    try eventStore.save(ev, span: .thisEvent, commit: false)
                     dirty = true
                 }
                 newMap[entry.key] = id
@@ -183,13 +200,26 @@ final class CalendarSyncManager: ObservableObject {
             dirty = true
         }
 
+        // Si le miroir ED est momentanément indisponible, conserver les clés
+        // déjà présentes : un import raté ne doit pas vider les cours du
+        // calendrier Apple. La prochaine synchro ED valide fera le ménage.
+        if preserveSchoolEvents {
+            let courseWakePrefixes = Set(WakeUpManager.shared.wakeUps
+                .filter { $0.enabled && $0.mode == "courseDays" }
+                .map { "wake-\($0.id.uuidString)-" })
+            for (key, id) in map where
+                (key.hasPrefix("ed-") || courseWakePrefixes.contains(where: { key.hasPrefix($0) })) && newMap[key] == nil {
+                newMap[key] = id
+            }
+        }
+
         // Événements devenus obsolètes (tâche supprimée, semaine écoulée…).
         for (key, id) in map where newMap[key] == nil {
             if let ev = byId[id] {
-                try? eventStore.remove(ev, span: .thisEvent, commit: false)
+                try eventStore.remove(ev, span: .thisEvent, commit: false)
                 dirty = true
-            } else if let ev = eventStore.event(withIdentifier: id) {
-                try? eventStore.remove(ev, span: .thisEvent, commit: false)
+            } else if let ev = eventStore.calendarItem(withIdentifier: id) as? EKEvent {
+                try eventStore.remove(ev, span: .thisEvent, commit: false)
                 dirty = true
             }
         }
@@ -202,7 +232,7 @@ final class CalendarSyncManager: ObservableObject {
 
     // MARK: - Construction des entrées (14 jours)
 
-    private func buildEntries(_ store: WorkspaceStore) async -> [CalendarEntry] {
+    private func buildEntries(_ store: WorkspaceStore) async -> CalendarBuildResult {
         let cal = Calendar.current
         let now = Date()
         let weekday = cal.component(.weekday, from: now) // 1 = dimanche
@@ -211,9 +241,12 @@ final class CalendarSyncManager: ObservableObject {
         let days = (0..<14).compactMap { cal.date(byAdding: .day, value: $0, to: monday) }
         var entries: [CalendarEntry] = []
         var courseDays = Set<Int>()   // weekdays JS avec ≥1 cours ED (union A/B)
+        var timetableAvailable = false
+        var timetableError: String?
 
         // 1) Cours ED — grille semaineA (j 0-6) / semaineB (j 7-13).
-        if let resp = try? await store.api.ed("timetable", headers: ["filter": "true"]) {
+        do {
+            let resp = try await store.api.ed("timetable", headers: ["filter": "true"])
             var grid: [String: Any]? = nil
             if let direct = J.dict(resp["timetable"]), J.dict(direct["semaineA"]) != nil {
                 grid = direct
@@ -223,6 +256,7 @@ final class CalendarSyncManager: ObservableObject {
                 grid = cached.0
             }
             if let grid {
+                timetableAvailable = true
                 for (i, day) in days.enumerated() {
                     let weekKey = i < 7 ? "semaineA" : "semaineB"
                     let wd = cal.component(.weekday, from: day) // 1 = dim…7 = sam
@@ -242,12 +276,22 @@ final class CalendarSyncManager: ObservableObject {
                         var notes = "ÉcoleDirecte"
                         let prof = J.str(c, "enseignant")
                         if !prof.isEmpty { notes += " — \(prof)" }
+                        let courseID = ["id", "idCours", "id_cours", "idSeance", "id_seance",
+                                        "idEvenement", "id_evenement"]
+                            .compactMap { J.optStr(c, $0) }.first
+                        let identity = courseID ?? [title, J.str(c, "horaireDebut"),
+                                                    J.str(c, "horaireFin"), salle]
+                            .joined(separator: "|")
                         entries.append(CalendarEntry(
-                            key: "ed-\(J.int(c, "id"))-\(TimetableView.dayKey(day))",
+                            key: "ed-\(identity)-\(TimetableView.dayKey(day))",
                             title: title, start: s, end: e, isAllDay: false, notes: notes))
                     }
                 }
+            } else {
+                timetableError = J.optStr(resp, "error") ?? "aucun planning exploitable reçu"
             }
+        } catch {
+            timetableError = error.localizedDescription
         }
 
         // 2) Tâches / événements / récurrentes — occurrences des 14 jours.
@@ -298,20 +342,25 @@ final class CalendarSyncManager: ObservableObject {
                     isAllDay: false, notes: "Réveil Lumaris", alarm: true))
             }
         }
-        return entries
+        return CalendarBuildResult(entries: entries, timetableAvailable: timetableAvailable,
+                                   timetableError: timetableError)
     }
 
     /// Horaire d'un cours ED : "HH:MM[:SS]" ou datetime ISO dans
     /// horaireDebut/horaireFin (ou start/end pour le format brut).
     private static func courseTimes(_ c: [String: Any], day: Date, cal: Calendar) -> (Date, Date)? {
-        func hm(_ key: String) -> Int? {
-            var raw = J.str(c, key)
-            if let t = raw.firstIndex(of: "T") { raw = String(raw[raw.index(after: t)...]) }
-            let s = String(raw.prefix(5))
-            return TimetableView.hmToMin(s)
+        func hm(_ keys: [String]) -> Int? {
+            for key in keys {
+                let raw = J.str(c, key).replacingOccurrences(of: "T", with: " ")
+                for token in raw.split(whereSeparator: \.isWhitespace).reversed() {
+                    let value = String(token.prefix(5))
+                    if let minutes = TimetableView.hmToMin(value) { return minutes }
+                }
+            }
+            return nil
         }
-        guard let sMin = hm(J.str(c, "horaireDebut").isEmpty ? "start" : "horaireDebut") else { return nil }
-        let eMin = hm(J.str(c, "horaireFin").isEmpty ? "end" : "horaireFin") ?? sMin + 55
+        guard let sMin = hm(["horaireDebut", "start", "debut", "start_date"]) else { return nil }
+        let eMin = hm(["horaireFin", "end", "fin", "end_date"]) ?? sMin + 55
         func at(_ m: Int) -> Date {
             cal.date(bySettingHour: m / 60, minute: m % 60, second: 0, of: day)!
         }

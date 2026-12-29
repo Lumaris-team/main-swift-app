@@ -78,7 +78,7 @@ Pour une installation sur appareil, vérifier la signature et les groupes d’ap
 
 [Aperçu sombre](docs/widgets-sombre.png) · [Aperçu clair](docs/widgets-clair.png) — rendus SwiftUI avec des données d’exemple.
 
-Le planning et le tableau de bord utilisent le grand format. « Demain » résume les échéances et le premier cours. « Ma semaine » montre la répartition des tâches sur sept jours, avec un losange les jours de contrôle. « Accès rapide » ouvre la création de tâche, les jeux de révision, le planning ou l’assistant. Les widgets de cours, contrôle, tâches et révisions proposent aussi des variantes pour l’écran verrouillé.
+Le planning et le tableau de bord utilisent le grand format. « Demain » existe en carré et en rectangle et résume les heures de début et de fin, le nombre de cours et leur durée totale. « Ma semaine » montre la répartition des tâches sur sept jours, avec un losange les jours de contrôle. « Accès rapide » ouvre la création de tâche, les jeux de révision, le planning ou l’assistant. Les widgets de cours, contrôle, tâches et révisions proposent aussi des variantes pour l’écran verrouillé.
 
 Ouvrir l’app et charger les données du compte avant d’ajouter les widgets. Les widgets utilisent la dernière synchronisation de l’app. Les débuts et fins de cours et les changements de jour sont planifiés à partir de ces données. iOS garde la main sur les actualisations. Si un ancien format n’est plus proposé, retirer le widget et choisir un des nouveaux formats.
 

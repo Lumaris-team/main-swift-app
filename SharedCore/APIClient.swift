@@ -258,10 +258,12 @@ final class APIClient {
     /// POST /api/ai/chat — {prompt, model, category, conversationId, ...}
     /// Returns the assistant text and conversation identifiers.
     func aiChat(prompt: String, model: String? = nil, category: String = "basic",
-                conversationId: String? = nil, preferences: [String: Any]? = nil) async throws -> (text: String, conversationId: String?) {
+                conversationId: String? = nil, conversationName: String? = nil,
+                preferences: [String: Any]? = nil) async throws -> (text: String, conversationId: String?) {
         var body: [String: Any] = ["prompt": prompt, "category": category]
         if let model, !model.isEmpty { body["model"] = model }
         if let conversationId { body["conversationId"] = conversationId }
+        if let conversationName { body["conversationName"] = conversationName }
         if let preferences { body["preferences"] = preferences }
         let resp = J.dict(try await call("api/ai/chat", method: "POST", body: body)) ?? [:]
         let result = J.dict(resp["result"]) ?? resp
@@ -270,16 +272,32 @@ final class APIClient {
         return (text, convId)
     }
 
-    /// GET /api/ai/conversations — chat history list.
-    func aiConversations() async throws -> [[String: Any]] {
-        let resp = J.dict(try await call("api/ai/conversations", method: "GET")) ?? [:]
-        return J.array(resp["conversations"]) + J.array(resp["items"]) + J.array(resp["history"])
+    /// GET /api/ai/conversations — paginated chat history list.
+    func aiConversations(offset: Int = 0, limit: Int = 100) async throws -> [[String: Any]] {
+        let safeOffset = max(0, offset), safeLimit = min(100, max(1, limit))
+        let resp = J.dict(try await call("api/ai/conversations?offset=\(safeOffset)&limit=\(safeLimit)", method: "GET")) ?? [:]
+        let conversations = J.array(resp["conversations"])
+        if !conversations.isEmpty { return conversations }
+        let items = J.array(resp["items"])
+        return items.isEmpty ? J.array(resp["history"]) : items
     }
 
-    /// GET /api/ai/conversations/<id> — full transcript.
-    func aiConversation(_ id: String) async throws -> [[String: Any]] {
-        let resp = J.dict(try await call("api/ai/conversations/\(id)", method: "GET")) ?? [:]
-        return J.array(resp["messages"]) + J.array(resp["conversation"])
+    /// GET /api/ai/conversations/<id> — paginated transcript.
+    func aiConversation(_ id: String, offset: Int = 0, limit: Int = 100) async throws -> [[String: Any]] {
+        let safeOffset = max(0, offset), safeLimit = min(100, max(1, limit))
+        let resp = J.dict(try await call("api/ai/conversations/\(id)?offset=\(safeOffset)&limit=\(safeLimit)", method: "GET")) ?? [:]
+        let messages = J.array(resp["messages"])
+        return messages.isEmpty ? J.array(resp["conversation"]) : messages
+    }
+
+    /// GET /api/ai/limits — account usage recorded by the AI gateway.
+    func aiUsage() async throws -> [String: Any] {
+        J.dict(try await call("api/ai/limits", method: "GET")) ?? [:]
+    }
+
+    /// DELETE /api/ai/conversations/<id>.
+    func aiConversationDelete(_ id: String) async throws {
+        _ = try await call("api/ai/conversations/\(id)", method: "DELETE")
     }
 
     /// POST /api/ai/conversations/<id>/truncate — supprime le message ciblé

@@ -5,6 +5,21 @@ import Foundation
 /// tasks tables + subjects/chapters + lookup metadata.
 @MainActor
 final class WorkspaceStore: ObservableObject {
+    static let taskFieldOptions: [(String, String)] = [
+        ("priority_id", "Priorité"), ("attention_level_id", "Attention"),
+        ("subject_id", "Matière"), ("chapter_id", "Chapitre"),
+        ("methods_id", "Méthode"), ("learn_method", "Méthode d’apprentissage"),
+        ("flags_id", "Drapeau"), ("labels_id", "Étiquette"), ("type_id", "Type"),
+        ("path", "Dossier"), ("text_body", "Détails"), ("comments", "Commentaires"),
+        ("linked_action", "Action liée"), ("remind_date", "Échéance"),
+        ("reminder", "Rappel"), ("push_tasks", "Notifications"), ("duration", "Durée estimée"),
+        ("steps", "Étapes"), ("urls", "Liens"), ("attachements_id", "Pièces jointes"),
+        ("is_homework", "Marqueur devoir"), ("after_class", "Après le cours"),
+        ("scope", "Domaine"), ("daypart", "Moment de la journée"), ("chapter_part_id", "Partie du chapitre"),
+        ("ai_comments", "Commentaire IA"), ("homeworks_id", "Devoir ÉcoleDirecte"), ("ed_blocks", "Interactions ÉcoleDirecte"),
+        ("frequency", "Récurrence"), ("periods", "Périodes incluses"), ("excludes_periods", "Périodes exclues"),
+    ]
+    static let taskFieldsSetting = "tasks.field_visibility"
     @Published var tables: [String: [[String: Any]]] = [:]
     @Published var subjects: [[String: Any]] = []
     @Published var chapters: [[String: Any]] = []
@@ -14,6 +29,9 @@ final class WorkspaceStore: ObservableObject {
     @Published var lastError: String?
     @Published var taskLoadError: String?
     @Published var theme = AppTheme()
+    @Published var taskFieldVisibility: [String: Bool] = Dictionary(
+        uniqueKeysWithValues: taskFieldOptions.map { ($0.0, true) }
+    )
 
     let api: APIClient
 
@@ -138,6 +156,7 @@ final class WorkspaceStore: ObservableObject {
         async let metaResp = api.tasks("meta")
         async let templatesResp = api.tasks("templates")
         async let settingsResp = api.call("api/settings/customization", method: "GET")
+        async let workspacePrefsResp = api.workspacePrefs()
 
         do {
             let response = try await api.tasks("list", ["tables": Self.tableOrder, "today": J.todayKey()])
@@ -173,9 +192,17 @@ final class WorkspaceStore: ObservableObject {
         let m = try? await metaResp
         let tpl = try? await templatesResp
         let settingsResponse = try? await settingsResp
+        let workspacePrefs = try? await workspacePrefsResp
         guard version == loadVersion else { return }
         if let m { meta = J.dict(m["meta"])?.mapValues { J.array($0) } ?? [:] }
         if let tpl { templates = J.array(tpl["templates"]) }
+        if let workspacePrefs,
+           let entry = J.dict(workspacePrefs[Self.taskFieldsSetting]),
+           let value = J.dict(entry["value"]) {
+            taskFieldVisibility = Dictionary(uniqueKeysWithValues: Self.taskFieldOptions.map { key, _ in
+                (key, (value[key] as? Bool) ?? true)
+            })
+        }
         if let settings = J.dict(J.dict(settingsResponse)?["settings"]),
            settings["color1"] != nil || settings["color2"] != nil || settings["background_color_1"] != nil {
             theme = AppTheme(settings: settings)
@@ -187,6 +214,24 @@ final class WorkspaceStore: ObservableObject {
         Task { await WidgetSync.refresh(store: self) }
         await applyScreenTime()
         Task { await CalendarSyncManager.shared.syncIfNeeded(self) }
+    }
+
+    func taskFieldIsVisible(_ key: String) -> Bool { taskFieldVisibility[key] != false }
+
+    func applyTaskFieldVisibility(_ value: [String: Any]) {
+        taskFieldVisibility = Dictionary(uniqueKeysWithValues: Self.taskFieldOptions.map { key, _ in
+            (key, (value[key] as? Bool) ?? true)
+        })
+    }
+
+    func setTaskFieldVisibility(_ key: String, visible: Bool) async {
+        guard Self.taskFieldOptions.contains(where: { $0.0 == key }) else { return }
+        taskFieldVisibility[key] = visible
+        do {
+            try await api.workspacePrefPut(setting: Self.taskFieldsSetting, value: taskFieldVisibility)
+        } catch {
+            lastError = "Préférence de champs non synchronisée : \(error.localizedDescription)"
+        }
     }
 
     // MARK: - Temps d'écran (FamilyControls / DeviceActivity)

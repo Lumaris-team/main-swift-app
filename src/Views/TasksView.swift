@@ -24,13 +24,18 @@ struct TasksView: View {
 
     private typealias Entry = (table: String, row: [String: Any])
 
-    private let groupOptions: [(String, String)] = [
-        ("due", "Échéance"), ("subject", "Matière"), ("priority", "Priorité"),
-        ("label", "Étiquette"), ("type", "Type"), ("path", "Dossier"), ("none", "Aucun"),
-    ]
-    private let sortOptions: [(String, String)] = [
-        ("date", "Date"), ("priority", "Priorité"), ("title", "Titre"), ("recent", "Récent"),
-    ]
+    private var groupOptions: [(String, String)] {
+        [("due", "Échéance"), ("subject", "Matière"), ("priority", "Priorité"),
+         ("label", "Étiquette"), ("type", "Type"), ("path", "Dossier"), ("none", "Aucun")]
+            .filter { key, _ in
+                let field = ["due": "remind_date", "subject": "subject_id", "priority": "priority_id", "label": "labels_id", "type": "type_id", "path": "path"][key]
+                return field == nil || store.taskFieldIsVisible(field!)
+            }
+    }
+    private var sortOptions: [(String, String)] {
+        [("date", "Date"), ("priority", "Priorité"), ("title", "Titre"), ("recent", "Récent")]
+            .filter { key, _ in key == "date" ? store.taskFieldIsVisible("remind_date") : key != "priority" || store.taskFieldIsVisible("priority_id") }
+    }
     private let sortDefaultDir: [String: Int] = ["date": 1, "priority": -1, "title": 1, "recent": -1]
 
     private var allEntries: [Entry] { store.allRows() }
@@ -483,6 +488,11 @@ struct TasksView: View {
                            font: .footnote.weight(.semibold))
         }
         .menuIndicator(.hidden)
+        .onChange(of: store.taskFieldVisibility) { _, fields in
+            let groupField = ["due": "remind_date", "subject": "subject_id", "priority": "priority_id", "label": "labels_id", "type": "type_id", "path": "path"][groupBy]
+            if let groupField, fields[groupField] == false { groupBy = "none" }
+            if (sortBy == "priority" && fields["priority_id"] == false) || (sortBy == "date" && fields["remind_date"] == false) { sortBy = "title" }
+        }
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
         .onChange(of: sortBy) { _, new in
@@ -584,25 +594,25 @@ struct TaskRow: View {
                         .strikethrough(isDone)
                         .foregroundStyle(isDone ? .secondary : .primary)
                     HStack(spacing: 8) {
-                        if showDate, let d = J.rowDate(entry.row, entry.table) {
+                        if showDate, store.taskFieldIsVisible("remind_date"), let d = J.rowDate(entry.row, entry.table) {
                             Label(J.fmtDate(d), systemImage: "calendar")
                                 .font(.caption)
                                 .foregroundStyle(dueBucket == "overdue" ? .red : .secondary)
                         }
-                        if J.int(entry.row, "chapter_id") > 0 {
+                        if store.taskFieldIsVisible("chapter_id"), J.int(entry.row, "chapter_id") > 0 {
                             Text(store.chapterName(J.int(entry.row, "chapter_id")))
                                 .font(.caption2)
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(store.theme.accent.opacity(0.15))
                                 .clipShape(Capsule())
                         }
-                        if !J.str(entry.row, "frequency").isEmpty {
+                        if store.taskFieldIsVisible("frequency"), !J.str(entry.row, "frequency").isEmpty {
                             Image(systemName: "repeat")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
                         let dur = J.fmtDuration(J.int(entry.row, "duration"))
-                        if !dur.isEmpty {
+                        if store.taskFieldIsVisible("duration"), !dur.isEmpty {
                             Label(dur, systemImage: "clock")
                                 .font(.caption2)
                                 .foregroundStyle(store.theme.accent)

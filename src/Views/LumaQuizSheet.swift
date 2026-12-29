@@ -32,6 +32,7 @@ struct LumaQuizSheet: View {
     @State private var timePerQuestion = 20
     @State private var formats: Set<String> = ["choice", "multi", "truefalse", "written"]
     @State private var grader = "gemini"
+    @State private var knowledgeReportEnabled = false
     @State private var busy = false
     @State private var error: String? = nil
     @State private var quiz: [String: Any]? = nil
@@ -116,14 +117,21 @@ struct LumaQuizSheet: View {
             }
         }
 
+        Section("Bilan individuel") {
+            Toggle("Préparer un bilan à la fin", isOn: $knowledgeReportEnabled)
+            Text("L’IA repère les notions à revoir à partir des réponses de chaque joueur. Dans l’écran de contrôle, tu pourras choisir qui le reçoit.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+
+        if formats.contains("written") || knowledgeReportEnabled {
         Section {
             Picker("Correcteur IA", selection: $grader) {
                 ForEach(AIPrefsModel.fallbackProviderOrder, id: \.self) { key in
                     Text(AIPrefsModel.providerLabels[key] ?? key).tag(key)
                 }
             }
-            .disabled(!formats.contains("written"))
-            if formats.contains("written") {
+            .disabled(!(formats.contains("written") || knowledgeReportEnabled))
+            if formats.contains("written") || knowledgeReportEnabled {
                 Group {
                     if loadedProvider != grader {
                         ProgressView("Chargement…")
@@ -149,9 +157,10 @@ struct LumaQuizSheet: View {
                 }
             }
         } header: {
-            Text("Réponses rédigées")
+            Text(formats.contains("written") ? "IA de correction et de bilan" : "IA du bilan individuel")
         } footer: {
-            Text("L'IA génère les questions depuis le contenu du cours. Le quiz est conservé pendant 6 h. Les joueurs rejoignent via lumaris.fr.eu.org/lumaquiz avec ton code à 6 chiffres. Garde le lien de l’hôte pour toi.")
+            Text("Le même modèle sert à corriger les réponses rédigées et à préparer le bilan individuel. Le quiz est conservé pendant 6 h.")
+        }
         }
 
         if let error {
@@ -168,7 +177,7 @@ struct LumaQuizSheet: View {
                     Spacer()
                 }
             }
-            .disabled(busy || formats.isEmpty || (formats.contains("written") && (loadedProvider != grader || graderModel.isEmpty)))
+            .disabled(busy || formats.isEmpty || ((formats.contains("written") || knowledgeReportEnabled) && (loadedProvider != grader || graderModel.isEmpty)))
         }
     }
 
@@ -241,6 +250,7 @@ struct LumaQuizSheet: View {
             "difficulty": difficulty,
             "time_per_question": timePerQuestion,
             "formats": formats.sorted(),
+            "knowledge_report": ["enabled": knowledgeReportEnabled],
         ]
         if let chapter {
             payload["scope"] = "chapter"
@@ -253,7 +263,7 @@ struct LumaQuizSheet: View {
             payload["scope"] = "subject"
             payload["subject_id"] = J.int(subject, "subject_id")
         }
-        if formats.contains("written") {
+        if formats.contains("written") || knowledgeReportEnabled {
             payload["grader_provider"] = grader
             payload["grader_model"] = graderModel
         }

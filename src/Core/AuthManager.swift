@@ -10,6 +10,11 @@ final class AuthManager: ObservableObject {
     @Published private(set) var jwt: String?
     @Published private(set) var jwtExp: Date = .distantPast
     @Published private(set) var isAuthenticated = false
+    /// Role carried by the verified JWT. Parent sessions are intentionally
+    /// routed to a read-only workspace with no settings/account controls.
+    @Published private(set) var role: String = "student"
+
+    var isParent: Bool { role == "parent" }
 
     /// Readable for the web-workspace seed script; the page owns renewals.
     private(set) var oneTimeToken: String?
@@ -54,6 +59,7 @@ final class AuthManager: ObservableObject {
         seedId = Keychain.read("seedId")
         sessionId = sid
         jwt = Keychain.read("jwt")
+        role = Self.roleFromJWT(jwt)
         // JWT may be expired — APIClient will renew lazily on first call.
         isAuthenticated = true
     }
@@ -100,6 +106,7 @@ final class AuthManager: ObservableObject {
         self.username = username
         self.jwt = jwt
         self.oneTimeToken = ott
+        self.role = Self.roleFromJWT(jwt)
         self.seedId = UUID().uuidString
         persist(jwt: jwt, oneTimeToken: ott, username: username)
         await ensurePersistentSession() // sessionId → renouvellements indépendants
@@ -248,6 +255,7 @@ final class AuthManager: ObservableObject {
         username = nil
         jwt = nil
         oneTimeToken = nil
+        role = "student"
         seedId = nil
         sessionId = nil
         isAuthenticated = false
@@ -302,6 +310,7 @@ final class AuthManager: ObservableObject {
         self.jwt = jwt
         self.oneTimeToken = oneTimeToken
         self.username = username
+        self.role = Self.roleFromJWT(jwt)
         jwtExp = exp
         Keychain.save("jwt", jwt)
         Keychain.save("oneTimeToken", oneTimeToken)
@@ -313,6 +322,18 @@ final class AuthManager: ObservableObject {
         var t = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         while t.count % 4 != 0 { t += "=" }
         return t
+    }
+
+    private static func roleFromJWT(_ token: String?) -> String {
+        guard let token else { return "student" }
+        let parts = token.split(separator: ".")
+        guard parts.count >= 2 else { return "student" }
+        var value = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while value.count % 4 != 0 { value.append("=") }
+        guard let data = Data(base64Encoded: value),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let role = object["role"] as? String else { return "student" }
+        return role == "parent" ? "parent" : "student"
     }
 
     enum AuthError: LocalizedError {

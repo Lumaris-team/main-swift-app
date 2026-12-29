@@ -26,7 +26,7 @@ enum Tile: String, CaseIterable {
         case .newGrades: ("Nouvelles notes", "sparkles", "Les résultats reçus aujourd’hui.", .grades)
         case .averages: ("Moyennes", "chart.bar.fill", "Compare tes moyennes par période.", .grades)
         case .dashboard: ("Tableau de bord", "square.grid.2x2.fill", "Ta journée, tes priorités et ton prochain contrôle.", .home)
-        case .tomorrow: ("Demain", "sunrise.fill", "Prépare ta journée avec le premier cours et les échéances de demain.", .tomorrow)
+        case .tomorrow: ("Demain", "sunrise.fill", "Les horaires, le nombre de cours et leur durée totale demain.", .tomorrow)
         case .week: ("Ma semaine", "calendar.day.timeline.left", "Repère les jours chargés et les contrôles des sept prochains jours.", .planning)
         case .shortcuts: ("Accès rapide", "bolt.fill", "Ajoute une tâche ou ouvre tes révisions, ton planning ou l’assistant.", .home)
         }
@@ -49,6 +49,7 @@ enum Tile: String, CaseIterable {
         case .homework: [.systemSmall, .systemMedium]
         case .dashboard: [.systemLarge]
         case .schedule: [.systemMedium, .systemLarge]
+        case .tomorrow: [.systemSmall, .systemMedium]
         default: [.systemMedium]
         }
     }

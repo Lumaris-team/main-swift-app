@@ -148,28 +148,48 @@ extension TileContent {
         }
     }
 
-    func tomorrow(_ s: WidgetSnapshot) -> some View {
+    @ViewBuilder func tomorrow(_ s: WidgetSnapshot) -> some View {
         let day = now.addingDays(1)
-        let courses = s.classes(on: day)
-        let tasks = s.deadlines(s.tasks, on: day)
-        let exams = s.deadlines(s.exams, on: day)
-        return VStack(alignment: .leading, spacing: 0) {
-            Spacer(minLength: 3)
-            if let c = courses.first {
-                Link(destination: WidgetDestination.tomorrow.url) { courseRow(c) }
-            } else {
-                Text((s.scheduleUntil ?? .distantPast) > day ? "Pas de cours prévu" : "Planning à synchroniser")
-                    .font(.headline)
+        let courses = s.classes(on: day).sorted { $0.start < $1.start }
+        if let first = courses.first, let last = courses.last {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(alignment: .center, spacing: 5) {
+                    tomorrowTime("sunrise.fill", first.start.clock)
+                    Spacer(minLength: small ? 4 : 12)
+                    Image(systemName: "arrow.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                    Spacer(minLength: small ? 4 : 12)
+                    tomorrowTime("sunset.fill", last.end.clock, trailing: true)
+                }
+                Spacer(minLength: small ? 1 : 4)
+                PairLine(label: "\(courses.count) cours", detail: s.teachingDurationLabel(on: day),
+                         icon: "book.closed.fill", tint: .iris)
             }
-            Spacer(minLength: 3)
-            Link(destination: WidgetDestination.exams.url) {
-                PairLine(label: exams.first?.subject.nonEmpty ?? "Contrôles", detail: exams.isEmpty ? "Aucun" : "\(exams.count) " + (exams.count == 1 ? "prévu" : "prévus"), icon: "graduationcap.fill", tint: .iris)
-            }
-            Spacer(minLength: 3)
-            Link(destination: WidgetDestination.tasks.url) {
-                PairLine(label: tasks.first?.title ?? "Tâches", detail: tasks.isEmpty ? "Aucune" : "\(tasks.count) à faire", icon: "checklist")
-            }
+            .padding(.top, 5)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Demain, début à \(first.start.clock), fin à \(last.end.clock), \(courses.count) cours, durée totale \(s.teachingDurationLabel(on: day))")
+            .widgetURL(WidgetDestination.tomorrow.url)
+        } else if (s.scheduleUntil ?? .distantPast) <= day {
+            refreshHint
+        } else {
+            hint("Pas de cours", "Journée libre.", "sun.horizon.fill")
         }
+    }
+
+    private func tomorrowTime(_ symbol: String, _ value: String, trailing: Bool = false) -> some View {
+        VStack(alignment: trailing ? .trailing : .leading, spacing: 2) {
+            Image(systemName: symbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.lagune)
+                .widgetAccentable()
+                .accessibilityHidden(true)
+            Text(value)
+                .font(small ? .title3.bold().monospacedDigit() : .title2.bold().monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .accessibilityHidden(true)
     }
 
     func week(_ s: WidgetSnapshot) -> some View {

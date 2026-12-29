@@ -478,7 +478,12 @@ struct TimetableView: View {
             .onReceive(NotificationCenter.default.publisher(for: .edSessionRefreshed)) { _ in
                 expectingSilentLogin = false
                 suppressReconnectPrompt = true
-                Task { await load() }
+                Task {
+                    await load()
+                    if CalendarSyncManager.shared.enabled {
+                        await CalendarSyncManager.shared.syncFromStore(store)
+                    }
+                }
             }
             // Échec du login en arrière-plan → proposer une reconnexion.
             .onReceive(NotificationCenter.default.publisher(for: .edAutoLoginFailed)) { _ in
@@ -542,6 +547,9 @@ struct TimetableView: View {
         await loadItems()
         if outcome == .done {
             Task { await WidgetSync.refresh(store: store, force: true) }
+            if CalendarSyncManager.shared.enabled {
+                await CalendarSyncManager.shared.syncFromStore(store)
+            }
         }
     }
 
@@ -596,6 +604,9 @@ struct TimetableView: View {
                 self.reconnect = nil
                 self.suppressReconnectPrompt = true
                 await self.load()
+                if CalendarSyncManager.shared.enabled {
+                    await CalendarSyncManager.shared.syncFromStore(self.store)
+                }
             }
         }
         reconnect = model
