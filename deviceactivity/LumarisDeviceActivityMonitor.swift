@@ -7,7 +7,7 @@ import Foundation
 ///
 /// File format: [{"activity": "lumaris.task.<table>.<id>", "date": "YYYY-MM-DD", "at": "<iso8601>"}]
 final class LumarisDeviceActivityMonitor: DeviceActivityMonitor {
-    private static let groupID = "group.com.danielersen.lumaris"
+    private static let groupID = "group.fr.lumaris.shared"
     private static let hitsFile = "screen_time_hits.json"
 
     override func intervalDidStart(for activity: DeviceActivityName) {}

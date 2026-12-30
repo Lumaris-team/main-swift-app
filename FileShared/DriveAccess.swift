@@ -4,7 +4,7 @@ import CryptoKit
 
 /// Only a scoped, revocable grant crosses the process boundary.
 struct DriveAccess: Codable {
-    static let group = "group.com.danielersen.lumaris"
+    static let group = "group.fr.lumaris.shared"
     let base: URL
     let grant: String
     let expires: Date

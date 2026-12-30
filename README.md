@@ -55,7 +55,7 @@ Les fichiers sont récupérés à la demande. iOS gère les copies téléchargé
 
 ### Installation et vérification
 
-Utiliser des profils Apple couvrant l’app et l’extension `com.danielersen.lumaris.files`, avec le groupe `group.com.danielersen.lumaris` sur les deux cibles. Installer sur la même instance les versions compatibles de `authentication-client-worker`, `mega-client-worker`, `ed-client-worker`, puis `main-client-worker`. Le site et l’app doivent pointer vers cette instance. Le symbole d’application est fourni par l’app iOS.
+Utiliser des profils Apple couvrant l’app et l’extension `com.danielersen.lumaris.fileprovider`, avec le groupe `group.fr.lumaris.shared` sur les deux cibles. Installer sur la même instance les versions compatibles de `authentication-client-worker`, `mega-client-worker`, `ed-client-worker`, puis `main-client-worker`. Le site et l’app doivent pointer vers cette instance. Le symbole d’application est fourni par l’app iOS.
 
 Les vérifications locales ci-dessous couvrent les trois sources, l’encodage des chemins, les collisions de noms et les droits des dossiers.
 

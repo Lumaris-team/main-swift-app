@@ -18,6 +18,7 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "AA00000000000000000021"
                BuildableName = "LumarisWidgets.appex"
+               BlueprintName = "LumarisWidgets"
                ReferencedContainer = "container:Lumaris.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -63,6 +64,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "AA00000000000000000021"
             BuildableName = "LumarisWidgets.appex"
+            BlueprintName = "LumarisWidgets"
             ReferencedContainer = "container:Lumaris.xcodeproj">
          </BuildableReference>
       </RemoteRunnable>

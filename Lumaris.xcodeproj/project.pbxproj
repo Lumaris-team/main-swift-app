@@ -492,7 +492,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
-				DEVELOPMENT_TEAM = NM3KC7FRAU;
+				DEVELOPMENT_TEAM = Q52JTDXG79;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Lumaris-Info.plist";
@@ -529,7 +529,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
-				DEVELOPMENT_TEAM = NM3KC7FRAU;
+				DEVELOPMENT_TEAM = Q52JTDXG79;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Lumaris-Info.plist";
@@ -563,7 +563,7 @@
 				CODE_SIGN_ENTITLEMENTS = widgets/LumarisWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = NM3KC7FRAU;
+				DEVELOPMENT_TEAM = Q52JTDXG79;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "LumarisWidgets-Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -588,7 +588,7 @@
 				CODE_SIGN_ENTITLEMENTS = widgets/LumarisWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = NM3KC7FRAU;
+				DEVELOPMENT_TEAM = Q52JTDXG79;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "LumarisWidgets-Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -613,7 +613,7 @@
 				CODE_SIGN_ENTITLEMENTS = deviceactivity/LumarisDeviceActivity.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = NM3KC7FRAU;
+				DEVELOPMENT_TEAM = Q52JTDXG79;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "deviceactivity/LumarisDeviceActivity-Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -623,7 +623,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.danielersen.lumaris.deviceactivity;
+				PRODUCT_BUNDLE_IDENTIFIER = com.danielersen.lumaris.activitymonitor;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -638,7 +638,7 @@
 				CODE_SIGN_ENTITLEMENTS = deviceactivity/LumarisDeviceActivity.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = NM3KC7FRAU;
+				DEVELOPMENT_TEAM = Q52JTDXG79;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "deviceactivity/LumarisDeviceActivity-Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -648,7 +648,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.danielersen.lumaris.deviceactivity;
+				PRODUCT_BUNDLE_IDENTIFIER = com.danielersen.lumaris.activitymonitor;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -664,7 +664,7 @@
 				CODE_SIGN_ENTITLEMENTS = FileProvider/LumarisFiles.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = NM3KC7FRAU;
+				DEVELOPMENT_TEAM = Q52JTDXG79;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "LumarisFiles-Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -674,7 +674,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.danielersen.lumaris.files;
+				PRODUCT_BUNDLE_IDENTIFIER = com.danielersen.lumaris.fileprovider;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -690,7 +690,7 @@
 				CODE_SIGN_ENTITLEMENTS = FileProvider/LumarisFiles.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = NM3KC7FRAU;
+				DEVELOPMENT_TEAM = Q52JTDXG79;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "LumarisFiles-Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -700,7 +700,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.danielersen.lumaris.files;
+				PRODUCT_BUNDLE_IDENTIFIER = com.danielersen.lumaris.fileprovider;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;

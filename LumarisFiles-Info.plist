@@ -25,7 +25,7 @@
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.fileprovider-nonui</string>
 		<key>NSExtensionFileProviderDocumentGroup</key>
-        <string>group.com.danielersen.lumaris</string>
+        <string>group.fr.lumaris.shared</string>
         <key>NSExtensionFileProviderSupportsEnumeration</key>
         <true/>
         <key>NSExtensionPrincipalClass</key>

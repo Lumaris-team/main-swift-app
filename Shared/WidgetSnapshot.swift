@@ -336,7 +336,7 @@ struct WidgetSnapshot: Codable {
 }
 
 enum WidgetSnapshotStore {
-    static let suiteName = "group.com.danielersen.lumaris"
+    static let suiteName = "group.fr.lumaris.shared"
     static let dataKey = "widget_snapshot_v1"
 
     static let defaults: UserDefaults? = UserDefaults(suiteName: suiteName)

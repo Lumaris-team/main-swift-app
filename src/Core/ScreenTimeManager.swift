@@ -28,7 +28,7 @@ struct ScreenTimeRule: Identifiable, Codable {
 @MainActor
 final class ScreenTimeManager: ObservableObject {
     static let shared = ScreenTimeManager()
-    static let groupID = "group.com.danielersen.lumaris"
+    static let groupID = "group.fr.lumaris.shared"
     static let hitsFile = "screen_time_hits.json"
 
     struct Hit {

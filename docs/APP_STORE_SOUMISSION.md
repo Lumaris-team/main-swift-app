@@ -8,7 +8,7 @@ Ces points peuvent bloquer l'envoi ou provoquer un refus.
 
 | Point | Pourquoi | Quoi faire |
 |---|---|---|
-| Family Controls (temps d'écran) | Apple doit autoriser sa distribution, pour l'app **et** pour l'extension | Faire deux demandes : `com.danielersen.lumaris` et `com.danielersen.lumaris.deviceactivity`. En attendant, retirer `com.apple.developer.family-controls` des deux fichiers `.entitlements` permet d'envoyer une version sans cette fonction |
+| Family Controls (temps d'écran) | Apple doit autoriser sa distribution, pour l'app **et** pour l'extension | Faire deux demandes : `com.danielersen.lumaris` et `com.danielersen.lumaris.activitymonitor`. En attendant, retirer `com.apple.developer.family-controls` des deux fichiers `.entitlements` permet d'envoyer une version sans cette fonction |
 | Lumaris Pro à 99 € | Une fonction numérique débloquée dans l'app doit en général passer par l'achat intégré (règle 3.1.1) | Ajouter l'achat intégré, ou n'afficher ni prix ni lien d'achat dans l'app et vérifier la règle applicable à ta situation |
 | ÉcoleDirecte | L'app utilise un service tiers et se présente comme son app mobile (`EDMOBILE`). Règle 5.2.2 | Obtenir une autorisation écrite d'Aplim. C'est le risque de refus le plus sérieux |
 | Envoi de données à des IA tierces | Règle 5.1.2 : le dire clairement et demander l'accord avant l'envoi | Ajouter un écran d'accord avant le premier usage de Luma et de l'assistant, avec le nom des fournisseurs |
