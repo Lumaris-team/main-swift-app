@@ -33,7 +33,7 @@ Sur developer.apple.com → Certificates, Identifiers & Profiles :
 
 1. Identifiant `com.danielersen.lumaris` : activer App Groups, Associated Domains, Push Notifications et Family Controls.
 2. Identifiant `com.danielersen.lumaris.mac` : App Groups, Associated Domains et Push Notifications.
-3. Extensions (`.widgets`, `.files`, `.deviceactivity`, `.mac.widgets`) : App Groups.
+3. Extensions (`.widgets`, `.fileprovider`, `.activitymonitor`, `.mac.widgets`) : App Groups.
 4. Keys → créer une clé APNs. Télécharger le fichier `.p8` (une seule fois possible) et noter son Key ID.
 
 Installer ensuite la clé côté serveur, dans `crons-client-worker` :
@@ -44,7 +44,7 @@ npx wrangler secret put APNS_TEAM_ID
 npx wrangler secret put APNS_AUTH_KEY
 ```
 
-Le Team ID est `NM3KC7FRAU`.
+Le Team ID est `Q52JTDXG79`. La clé APNs doit appartenir à cette équipe.
 
 ## 4. Déployer les serveurs, dans cet ordre
 
