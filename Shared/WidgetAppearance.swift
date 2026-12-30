@@ -8,15 +8,15 @@ struct WidgetAppearance: Codable, Equatable {
     var gradientStyle = "radial"
     var gradientOrientation = "135deg"
     var color1 = "#070913"
-    var color2 = "#13213E"
-    var color3 = "#17143A"
+    var color2 = "#17143A"
+    var color3 = "#13213E"
     var solidColor = "#080912"
     var appBackgroundType = "gradient"
     var appGradientStyle = "radial"
     var appGradientOrientation = "135deg"
     var appColor1 = "#070913"
-    var appColor2 = "#13213E"
-    var appColor3 = "#17143A"
+    var appColor2 = "#17143A"
+    var appColor3 = "#13213E"
     var appSolidColor = "#070913"
     var fontFamily = "rounded"
     var fontWeight = "500"
@@ -33,16 +33,16 @@ struct WidgetAppearance: Codable, Equatable {
                                        allowed: ["linear", "radial"], fallback: "radial")
         gradientOrientation = Self.orientation(Self.value(settings, "widget_gradient_orientation", fallback: "135deg"))
         color1 = Self.hexValue(Self.value(settings, "widget_background_color1", fallback: "#070913"), fallback: "#070913")
-        color2 = Self.hexValue(Self.value(settings, "widget_background_color2", fallback: "#13213E"), fallback: "#13213E")
-        color3 = Self.hexValue(Self.value(settings, "widget_background_color3", fallback: "#17143A"), fallback: "#17143A")
+        color2 = Self.hexValue(Self.value(settings, "widget_background_color2", fallback: "#17143A"), fallback: "#17143A")
+        color3 = Self.hexValue(Self.value(settings, "widget_background_color3", fallback: "#13213E"), fallback: "#13213E")
         solidColor = Self.hexValue(Self.value(settings, "widget_solid_color", fallback: "#080912"), fallback: "#080912")
 
         appBackgroundType = Self.enumValue(Self.value(settings, "background_type", fallback: "gradient"), allowed: ["gradient", "solid"], fallback: "gradient")
         appGradientStyle = Self.enumValue(Self.value(settings, "gradient_style", fallback: "radial"), allowed: ["linear", "radial"], fallback: "radial")
         appGradientOrientation = Self.orientation(Self.value(settings, "gradient_orientation", fallback: "135deg"))
         appColor1 = Self.hexValue(Self.value(settings, "color1", fallback: "#070913"), fallback: "#070913")
-        appColor2 = Self.hexValue(Self.value(settings, "color2", fallback: "#13213E"), fallback: "#13213E")
-        appColor3 = Self.hexValue(Self.value(settings, "color3", fallback: "#17143A"), fallback: "#17143A")
+        appColor2 = Self.hexValue(Self.value(settings, "color2", fallback: "#17143A"), fallback: "#17143A")
+        appColor3 = Self.hexValue(Self.value(settings, "color3", fallback: "#13213E"), fallback: "#13213E")
         appSolidColor = Self.hexValue(Self.value(settings, "solid_color", fallback: "#070913"), fallback: "#070913")
 
         fontFamily = Self.enumValue(Self.value(settings, "widget_font_family", fallback: "rounded"),
@@ -201,10 +201,10 @@ struct WidgetAppearanceSurface: View {
         if type == "solid" {
             ColorAppearance(hex: solid)
         } else if gradient == "radial" {
-            RadialGradient(colors: [colors[0], colors[2], colors[1]].map(WidgetAppearance.color),
+            RadialGradient(colors: [colors[0], colors[1], colors[2]].map(WidgetAppearance.color),
                            center: .center, startRadius: 0, endRadius: 470)
         } else {
-            LinearGradient(colors: [colors[0], colors[2], colors[1]].map(WidgetAppearance.color),
+            LinearGradient(colors: [colors[0], colors[1], colors[2]].map(WidgetAppearance.color),
                            startPoint: Self.gradientPoint(orientation, start: true),
                            endPoint: Self.gradientPoint(orientation, start: false))
         }
@@ -308,13 +308,13 @@ struct AppAppearancePreset: Identifiable {
          "font_family": fontFamily, "font_weight": fontWeight, "font_size": fontSize]
     }
 
-    var previewColors: [Color] { [color1, color3, color2].map(WidgetAppearance.color) }
+    var previewColors: [Color] { [color1, color2, color3].map(WidgetAppearance.color) }
 
     static let all: [AppAppearancePreset] = [
-        .init(id: "nuit-polaire", name: "Nuit polaire", description: "Bleu profond et lumière froide", backgroundType: "gradient", gradientStyle: "radial", gradientOrientation: "135deg", color1: "#070B18", color2: "#263C70", color3: "#171D3C", solidColor: "#080D1C", fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif", fontWeight: "500", fontSize: 16),
-        .init(id: "lagon", name: "Lagon", description: "Dégradé minéral aux reflets marins", backgroundType: "gradient", gradientStyle: "linear", gradientOrientation: "135deg", color1: "#071313", color2: "#14505A", color3: "#0D2C32", solidColor: "#081B1E", fontFamily: "'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif", fontWeight: "600", fontSize: 16),
-        .init(id: "velours", name: "Velours", description: "Prune feutré, esprit éditorial", backgroundType: "gradient", gradientStyle: "radial", gradientOrientation: "225deg", color1: "#120D18", color2: "#4A2B48", color3: "#29182E", solidColor: "#160F19", fontFamily: "'Lora', Georgia, serif", fontWeight: "500", fontSize: 17),
-        .init(id: "sable", name: "Sable", description: "Fond uni chaud et doux", backgroundType: "solid", gradientStyle: "linear", gradientOrientation: "180deg", color1: "#17100D", color2: "#533A28", color3: "#302319", solidColor: "#17100D", fontFamily: "'Poppins', ui-sans-serif, system-ui, sans-serif", fontWeight: "600", fontSize: 16),
-        .init(id: "atelier", name: "Atelier", description: "Graphite précis et compact", backgroundType: "gradient", gradientStyle: "linear", gradientOrientation: "315deg", color1: "#0B0E12", color2: "#303D4A", color3: "#1B242D", solidColor: "#101418", fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontWeight: "400", fontSize: 15.5),
+        .init(id: "nuit-polaire", name: "Nuit polaire", description: "Bleu profond et lumière froide", backgroundType: "gradient", gradientStyle: "radial", gradientOrientation: "135deg", color1: "#070B18", color2: "#171D3C", color3: "#263C70", solidColor: "#080D1C", fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif", fontWeight: "500", fontSize: 16),
+        .init(id: "lagon", name: "Lagon", description: "Dégradé minéral aux reflets marins", backgroundType: "gradient", gradientStyle: "linear", gradientOrientation: "135deg", color1: "#071313", color2: "#0D2C32", color3: "#14505A", solidColor: "#081B1E", fontFamily: "'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif", fontWeight: "600", fontSize: 16),
+        .init(id: "velours", name: "Velours", description: "Prune feutré, esprit éditorial", backgroundType: "gradient", gradientStyle: "radial", gradientOrientation: "225deg", color1: "#120D18", color2: "#29182E", color3: "#4A2B48", solidColor: "#160F19", fontFamily: "'Lora', Georgia, serif", fontWeight: "500", fontSize: 17),
+        .init(id: "sable", name: "Sable", description: "Fond uni chaud et doux", backgroundType: "solid", gradientStyle: "linear", gradientOrientation: "180deg", color1: "#17100D", color2: "#302319", color3: "#533A28", solidColor: "#17100D", fontFamily: "'Poppins', ui-sans-serif, system-ui, sans-serif", fontWeight: "600", fontSize: 16),
+        .init(id: "atelier", name: "Atelier", description: "Graphite précis et compact", backgroundType: "gradient", gradientStyle: "linear", gradientOrientation: "315deg", color1: "#0B0E12", color2: "#1B242D", color3: "#303D4A", solidColor: "#101418", fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontWeight: "400", fontSize: 15.5),
     ]
 }
