@@ -8,12 +8,21 @@ Ces points peuvent bloquer l'envoi ou provoquer un refus.
 
 | Point | Pourquoi | Quoi faire |
 |---|---|---|
-| Family Controls (temps d'écran) | Apple doit autoriser sa distribution, pour l'app **et** pour l'extension | Faire deux demandes : `com.danielersen.lumaris` et `com.danielersen.lumaris.activitymonitor`. En attendant, retirer `com.apple.developer.family-controls` des deux fichiers `.entitlements` permet d'envoyer une version sans cette fonction |
 | Lumaris Pro à 99 € | Une fonction numérique débloquée dans l'app doit en général passer par l'achat intégré (règle 3.1.1) | Ajouter l'achat intégré, ou n'afficher ni prix ni lien d'achat dans l'app et vérifier la règle applicable à ta situation |
 | ÉcoleDirecte | L'app utilise un service tiers et se présente comme son app mobile (`EDMOBILE`). Règle 5.2.2 | Obtenir une autorisation écrite d'Aplim. C'est le risque de refus le plus sérieux |
 | Envoi de données à des IA tierces | Règle 5.1.2 : le dire clairement et demander l'accord avant l'envoi | Ajouter un écran d'accord avant le premier usage de Luma et de l'assistant, avec le nom des fournisseurs |
 | Suppression du compte | Obligatoire dans l'app si un compte peut y être créé (règle 5.1.1) | La création se fait sur le site ; prévoir quand même un accès à la suppression, il n'y en a pas aujourd'hui dans les réglages |
 | Apple Watch | L'app Watch est un projet séparé, déclaré `WKWatchOnly`. Elle ne s'installe donc pas encore depuis l'iPhone | Dans Xcode, ajouter la cible Watch au projet iOS, l'intégrer (« Embed Watch Content »), retirer `WKWatchOnly` et ajouter `WKCompanionAppBundleIdentifier` = `com.danielersen.lumaris`. L'identifiant doit commencer par celui de l'app iPhone, par exemple `com.danielersen.lumaris.watchkitapp` |
+
+### Réactiver Temps d'écran après la v1
+
+La v1 sort sans Temps d'écran : le code est conservé mais n'est pas compilé, et l'extension `LumarisDeviceActivity` n'est plus embarquée. Pour le remettre :
+
+1. Obtenir Family Controls (Distribution) pour `com.danielersen.lumaris` et `com.danielersen.lumaris.activitymonitor`.
+2. Cible Lumaris → Build Settings → Active Compilation Conditions : ajouter `SCREEN_TIME` en Debug et en Release.
+3. Cible Lumaris → Signing & Capabilities : ajouter Family Controls.
+4. Cible Lumaris → General → Frameworks, Libraries, and Embedded Content : ajouter `LumarisDeviceActivity.appex`.
+5. Remettre Temps d'écran dans la description et les notes de revue.
 
 ## 2. Nettoyer Git
 
@@ -31,9 +40,9 @@ Les fichiers restent sur le Mac et disparaissent du dépôt au prochain commit.
 
 Sur developer.apple.com → Certificates, Identifiers & Profiles :
 
-1. Identifiant `com.danielersen.lumaris` : activer App Groups, Associated Domains, Push Notifications et Family Controls.
+1. Identifiant `com.danielersen.lumaris` : activer App Groups, Associated Domains et Push Notifications.
 2. Identifiant `com.danielersen.lumaris.mac` : App Groups, Associated Domains et Push Notifications.
-3. Extensions (`.widgets`, `.fileprovider`, `.activitymonitor`, `.mac.widgets`) : App Groups.
+3. Extensions (`.widgets`, `.fileprovider`, `.mac.widgets`) : App Groups.
 4. Keys → créer une clé APNs. Télécharger le fichier `.p8` (une seule fois possible) et noter son Key ID.
 
 Installer ensuite la clé côté serveur, dans `crons-client-worker` :
@@ -65,8 +74,7 @@ Depuis le 28 avril 2026, l'envoi exige Xcode 26 ou plus récent avec les SDK 26.
    - Luma : voix audible, y compris en mode silencieux, et volume du téléphone inchangé ;
    - Luma : fermer puis rouvrir l'écran, la discussion revient si elle a moins de 5 heures ;
    - lien `https://lumaris.fr.eu.org/lumaquiz?code=123456` reçu dans Messages, connecté puis déconnecté ;
-   - réglages de notifications élève et parent, puis une vraie nouvelle note ;
-   - temps d'écran : autorisation, règle de blocage, déblocage.
+   - réglages de notifications élève et parent, puis une vraie nouvelle note.
 
 Les liens LumaQuiz ne s'ouvrent dans l'app qu'une fois le site déployé et l'app réinstallée.
 
@@ -88,11 +96,6 @@ Les liens LumaQuiz ne s'ouvrent dans l'app qu'une fois le site déployé et l'ap
 > **Reste au courant**
 > - Reçois une alerte pour une nouvelle note, un cours annulé ou un cours modifié.
 > - Choisis les alertes utiles depuis les réglages.
->
-> **Protège ton temps de travail**
-> - Masque les apps de ton choix tant qu'il te reste des tâches à faire.
-
-N'ajouter le second bloc que si Family Controls est accordé.
 
 - **URL d'assistance** : une page publique avec un moyen de contact, à créer
 - **URL de confidentialité** : `https://lumaris.fr.eu.org/security`
@@ -125,8 +128,6 @@ Compte parent : [identifiant] / [mot de passe]
 - Sans compte : écran de connexion > Découvrir.
 - LumaQuiz : écran de connexion > LumaQuiz, sans compte.
 - Luma : onglet Autres > Luma. Le micro sert uniquement à la reconnaissance vocale.
-- Temps d'écran : Réglages > Services et automatisations > Temps d'écran. L'utilisateur
-  choisit lui-même les apps masquées tant qu'il lui reste des tâches.
 - ÉcoleDirecte est facultatif. Les données du compte de démonstration sont fictives.
 ```
 

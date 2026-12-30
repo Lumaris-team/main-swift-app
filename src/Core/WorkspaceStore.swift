@@ -1,4 +1,7 @@
+import Combine
+#if SCREEN_TIME
 import FamilyControls
+#endif
 import Foundation
 
 /// Workspace data store — mirrors `loadAll()` in workspace/script.js:
@@ -212,7 +215,9 @@ final class WorkspaceStore: ObservableObject {
         persistAndDump(tasksTables: tables, subjectsRows: subjects, chapterRows: chapters)
         // Refresh home-screen widgets with the fresh data (throttled).
         Task { await WidgetSync.refresh(store: self) }
+        #if SCREEN_TIME
         await applyScreenTime()
+        #endif
         Task { await CalendarSyncManager.shared.syncIfNeeded(self) }
     }
 
@@ -234,6 +239,7 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
+    #if SCREEN_TIME
     // MARK: - Temps d'écran (FamilyControls / DeviceActivity)
 
     /// Après chaque chargement : consomme les hits d'usage (→ coche les
@@ -312,6 +318,8 @@ final class WorkspaceStore: ObservableObject {
         }
         return n
     }
+
+    #endif
 
     // MARK: - Row helpers
 

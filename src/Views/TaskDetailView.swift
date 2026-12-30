@@ -1,4 +1,6 @@
+#if SCREEN_TIME
 import FamilyControls
+#endif
 import SwiftUI
 
 // MARK: - Detail (read view with quick actions)
@@ -184,9 +186,11 @@ struct TaskDetailView: View {
         if store.taskFieldIsVisible("homeworks_id"), !hw.isEmpty {
             facts.append(TaskDetailFact(label: "Réf. devoir", value: hw))
         }
+        #if SCREEN_TIME
         if let st = J.dict(additionalData(currentRow)["screen_time"]), J.bool(st, "enabled") {
             facts.append(TaskDetailFact(label: "Temps d'écran", value: "Coché auto après \(J.int(st, "minutes")) min"))
         }
+        #endif
         return facts
     }
 
@@ -878,11 +882,13 @@ struct TaskEditorView: View {
     @State private var skipCourseDays = false
     @State private var skipCourseDaySet: Set<Int> = []
     @State private var resolvingCourseDays = false
+    #if SCREEN_TIME
     // Lien « temps d'écran » (additional_data.screen_time) — cocher
     // automatiquement après N minutes d'usage sur les apps/sites choisis.
     @State private var stEnabled = false
     @State private var stSelection = FamilyActivitySelection()
     @State private var stMinutes = 15
+    #endif
     @State private var busy = false
     @State private var error: String?
     @State private var showSaveTemplate = false
@@ -1258,6 +1264,7 @@ struct TaskEditorView: View {
                     }
                 }
 
+                #if SCREEN_TIME
                 if ScreenTimeManager.familyControlsAvailable {
                 Section {
                     Toggle("Cocher après usage d'apps", isOn: $stEnabled)
@@ -1277,6 +1284,7 @@ struct TaskEditorView: View {
                     Text("Option avancée : utilise l'accès « Temps d'écran » d'iOS (FamilyControls) pour mesurer l'usage et cocher la tâche automatiquement.")
                 }
                 }
+                #endif
 
                 Section("Notes") {
                     if store.taskFieldIsVisible("comments") {
@@ -1427,11 +1435,13 @@ struct TaskEditorView: View {
         let cds = (skip["course_days"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue ?? Int("\($0)") } ?? []
         skipCourseDaySet = Set(cds)
         skipCourseDays = !cds.isEmpty
+        #if SCREEN_TIME
         if let st = ad["screen_time"] as? [String: Any], J.bool(st, "enabled") {
             stEnabled = true
             stMinutes = max(1, J.int(st, "minutes"))
             stSelection = ScreenTimeManager.selectionFromJSON(st["selection"]) ?? FamilyActivitySelection()
         }
+        #endif
         let total = J.int(row, "duration")
         durHours = total / 60
         durMinutes = total % 60
@@ -1821,6 +1831,7 @@ struct TaskEditorView: View {
             if edSync && !homeworksId.isEmpty { ad["ed_sync"] = true }
             else { ad.removeValue(forKey: "ed_sync") }
         }
+        #if SCREEN_TIME
         // Lien temps d'écran (opt-in) — additional_data.screen_time
         let selEmpty = stSelection.applicationTokens.isEmpty
             && stSelection.categoryTokens.isEmpty && stSelection.webDomainTokens.isEmpty
@@ -1829,6 +1840,7 @@ struct TaskEditorView: View {
         } else {
             ad.removeValue(forKey: "screen_time")
         }
+        #endif
         guard !ad.isEmpty,
               let data = try? JSONSerialization.data(withJSONObject: ad),
               let s = String(data: data, encoding: .utf8) else { return "" }

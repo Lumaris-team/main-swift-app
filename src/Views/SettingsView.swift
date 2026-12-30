@@ -1,4 +1,6 @@
+#if SCREEN_TIME
 import FamilyControls
+#endif
 import SwiftUI
 import UIKit
 
@@ -134,7 +136,9 @@ private struct SettingsCategoryPage<Content: View>: View {
 struct SettingsView: View {
     @ObservedObject var store: WorkspaceStore
     @EnvironmentObject var auth: AuthManager
+    #if SCREEN_TIME
     @ObservedObject private var screenTime = ScreenTimeManager.shared
+    #endif
     @ObservedObject private var calendarSync = CalendarSyncManager.shared
     @State private var confirmClearCalendar = false
     @State private var edRequestsPaused = false
@@ -983,6 +987,22 @@ struct SettingsView: View {
         }
     }
 
+    private var deviceParts: [SettingsSubpart] {
+        var parts = [
+            SettingsSubpart(id: "notifications", title: "Notifications"),
+            SettingsSubpart(id: "locked-screen", title: "Écran verrouillé"),
+        ]
+        #if SCREEN_TIME
+        parts.append(SettingsSubpart(id: "screen-time", title: "Temps d’écran"))
+        #endif
+        parts += [
+            SettingsSubpart(id: "calendar", title: "Calendrier"),
+            SettingsSubpart(id: "ed", title: "ÉcoleDirecte"),
+            SettingsSubpart(id: "ed-breaks", title: "Tâches pendant les congés"),
+        ]
+        return parts
+    }
+
     private func settingsPage<Content: View>(
         _ title: String,
         parts: [SettingsSubpart] = [],
@@ -1095,17 +1115,12 @@ struct SettingsView: View {
 
                 Section("Appareil et synchronisation") {
                     NavigationLink {
-                        settingsPage("Appareil et synchronisation", parts: [
-                            SettingsSubpart(id: "notifications", title: "Notifications"),
-                            SettingsSubpart(id: "locked-screen", title: "Écran verrouillé"),
-                            SettingsSubpart(id: "screen-time", title: "Temps d’écran"),
-                            SettingsSubpart(id: "calendar", title: "Calendrier"),
-                            SettingsSubpart(id: "ed", title: "ÉcoleDirecte"),
-                            SettingsSubpart(id: "ed-breaks", title: "Tâches pendant les congés"),
-                        ]) {
+                        settingsPage("Appareil et synchronisation", parts: deviceParts) {
                             NotificationSettingsSection(store: store).id("notifications").settingsPart("notifications")
                             lockedScreenSection.id("locked-screen").settingsPart("locked-screen")
+                            #if SCREEN_TIME
                             screenTimeSection.id("screen-time").settingsPart("screen-time")
+                            #endif
                             calendarSection.id("calendar").settingsPart("calendar")
                             edSection.id("ed").settingsPart("ed")
                             edBreakSettingsSection.id("ed-breaks").settingsPart("ed-breaks")
@@ -1114,7 +1129,7 @@ struct SettingsView: View {
                     } label: {
                         SettingsIndexLabel(
                             title: "Services et automatisations",
-                            detail: "Notifications, temps d’écran, calendrier et ÉcoleDirecte",
+                            detail: "Notifications, calendrier et ÉcoleDirecte",
                             systemImage: "arrow.triangle.2.circlepath",
                             tint: store.theme.accent
                         )
@@ -1171,6 +1186,7 @@ struct SettingsView: View {
 
     // MARK: - Stockage
 
+    #if SCREEN_TIME
     @ViewBuilder
     private var screenTimeSection: some View {
         Section {
@@ -1207,6 +1223,8 @@ struct SettingsView: View {
             Text("Chaque règle masque les apps, catégories ou sites choisis tant qu'il reste au moins le nombre de tâches indiqué — le bouclier se lève dès qu'il n'en reste plus assez. Le blocage utilise l'autorisation Family Controls d'Apple (disponible en développement ; une approbation Apple est requise pour la distribution).")
         }
     }
+
+    #endif
 
     private var calendarSection: some View {
         Section {
@@ -2029,6 +2047,7 @@ private struct LookupEditorView: View {
     }
 }
 
+#if SCREEN_TIME
 // MARK: - Règle de blocage temps d'écran
 
 private struct ScreenTimeRuleRow: View {
@@ -2054,3 +2073,4 @@ private struct ScreenTimeRuleRow: View {
         .padding(.vertical, 4)
     }
 }
+#endif

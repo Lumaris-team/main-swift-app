@@ -1,3 +1,5 @@
+// Absent de la v1 : voir « Réactiver Temps d'écran » dans docs/APP_STORE_SOUMISSION.md.
+#if SCREEN_TIME
 import Combine
 import DeviceActivity
 import FamilyControls
@@ -216,3 +218,4 @@ final class ScreenTimeManager: ObservableObject {
         return try? JSONDecoder().decode(FamilyActivitySelection.self, from: data)
     }
 }
+#endif
