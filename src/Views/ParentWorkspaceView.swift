@@ -43,20 +43,25 @@ private struct ParentWorkspaceContent: View {
                     Text("Accueil").tag(0)
                     Text("Planning").tag(1)
                     Text("Notes").tag(2)
+                    Text("Luma").tag(3)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
                 .padding(.top, 8)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if let error { Text(error).font(.footnote).foregroundStyle(.orange).padding(.horizontal) }
-                        switch tab {
-                        case 1: planning
-                        case 2: notes
-                        default: dashboard
+                if tab == 3 {
+                    LumaAssistantView(store: store, parentReadOnly: true)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            if let error { Text(error).font(.footnote).foregroundStyle(.orange).padding(.horizontal) }
+                            switch tab {
+                            case 1: planning
+                            case 2: notes
+                            default: dashboard
+                            }
                         }
+                        .padding()
                     }
-                    .padding()
                 }
             }
             .navigationTitle("Espace parents")

@@ -3,7 +3,7 @@ import Combine
 import Speech
 
 @MainActor
-final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+final class LumaVoiceEngine: NSObject, ObservableObject {
     @Published private(set) var isListening = false
     @Published private(set) var isSpeaking = false
     @Published private(set) var transcript = ""
@@ -18,7 +18,11 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
 
     private let audioEngine = AVAudioEngine()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "fr-FR"))
-    private let synthesizer = AVSpeechSynthesizer()
+    var requestSpeechAudio: ((String) async throws -> Data)?
+    private var speechPlayer: AVAudioPlayer?
+    private var speechQueue: [String] = []
+    private var speechGeneration = 0
+    private var speechPlaybackRunning = false
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var listeningGeneration = 0
@@ -30,15 +34,14 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
 
     override init() {
         super.init()
-        synthesizer.delegate = self
     }
 
     func startListening() async {
-        guard !isListening, !isSpeaking, !synthesizer.isSpeaking else { return }
+        guard !isListening, !isSpeaking else { return }
         guard let recognizer, recognizer.isAvailable else { error = "La reconnaissance vocale est indisponible."; return }
         let authorized = await requestPermissions()
         guard authorized else { error = "Autorise le micro et la reconnaissance vocale dans Réglages."; return }
-        guard !isListening, !isSpeaking, !synthesizer.isSpeaking else { return }
+        guard !isListening, !isSpeaking else { return }
         stopListening(cancel: true)
         listeningGeneration += 1
         let generation = listeningGeneration
@@ -154,42 +157,72 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
     func speak(_ text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { onSpeechFinished?(); return }
-        // Le micro doit être libéré avant de passer la session en lecture.
-        stopListening(cancel: true)
-        ensureSpeechAudioSession()
-        let utterance = AVSpeechUtterance(string: clean)
-        utterance.voice = AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.lowercased().hasPrefix("fr") }
-            .first(where: { $0.gender == .female && $0.quality == .enhanced })
-            ?? AVSpeechSynthesisVoice.speechVoices().first(where: { $0.language == "fr-FR" && $0.gender == .female })
-            ?? AVSpeechSynthesisVoice(language: "fr-FR")
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.94
-        utterance.pitchMultiplier = 1.08
-        synthesizer.speak(utterance)
+        speechQueue.append(clean)
+        guard !speechPlaybackRunning else { return }
+        speechPlaybackRunning = true
         isSpeaking = true
+        let generation = speechGeneration
+        Task { await playSpeechQueue(generation: generation) }
+    }
+
+    private func playSpeechQueue(generation: Int) async {
+        while generation == speechGeneration, !speechQueue.isEmpty {
+            let text = speechQueue.removeFirst()
+            guard let requestSpeechAudio else {
+                error = "La voix de Luma n’est pas disponible."
+                continue
+            }
+            do {
+                let data = try await requestSpeechAudio(text)
+                guard generation == speechGeneration else { return }
+                await ensureSpeechAudioSession()
+                let player = try AVAudioPlayer(data: data)
+                speechPlayer = player
+                player.prepareToPlay()
+                guard player.play() else { throw APIClient.APIError.badResponse }
+                while generation == speechGeneration, player.isPlaying {
+                    try await Task.sleep(nanoseconds: 40_000_000)
+                }
+            } catch {
+                guard generation == speechGeneration else { return }
+                self.error = error.localizedDescription
+            }
+        }
+        guard generation == speechGeneration else { return }
+        speechPlayer = nil
+        speechPlaybackRunning = false
+        isSpeaking = false
+        onSpeechFinished?()
     }
 
     func stopSpeaking() {
-        synthesizer.stopSpeaking(at: .immediate)
+        speechGeneration += 1
+        speechQueue.removeAll()
+        speechPlayer?.stop()
+        speechPlayer = nil
+        speechPlaybackRunning = false
         isSpeaking = false
     }
 
-    /// File série dédiée : setCategory/setActive peuvent bloquer — les sortir
-    /// du main thread évite le warning AVAudioSession (l'API async dédiée
-    /// n'existe qu'à partir d'iOS 27). L'ordre activate → deactivate est
-    /// garanti par la sérialisation FIFO de la queue.
-    private let audioSessionQueue = DispatchQueue(label: "lumaris.luma-audio-session")
-
-    /// Session de lecture simple : la voix sort au volume multimédia choisi
-    /// par l’utilisateur, même en mode silencieux. Aucun volume n’est lu ni
-    /// modifié et le son des autres apps n’est ni coupé ni atténué.
-    private func ensureSpeechAudioSession() {
+    /*
+     * The audio file returned by the shared Luma voice endpoint is played on
+     * the user-selected media volume. No output volume is queried or changed.
+     */
+    private func ensureSpeechAudioSession() async {
+        stopListening(cancel: true)
         let session = AVAudioSession.sharedInstance()
-        audioSessionQueue.sync {
-            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try? session.setActive(true, options: [])
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            audioSessionQueue.async {
+                try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                try? session.setActive(true, options: [])
+                continuation.resume()
+            }
         }
     }
+
+    /// File série dédiée : setCategory/setActive peuvent bloquer — les sortir
+    /// du main thread évite le warning AVAudioSession. L'ordre est FIFO.
+    private let audioSessionQueue = DispatchQueue(label: "lumaris.luma-audio-session")
 
     private func activateAudioSession() async throws {
         let session = AVAudioSession.sharedInstance()
@@ -270,16 +303,4 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
         return speechAllowed && microphoneAllowed
     }
 
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let stillSpeaking = synthesizer.isSpeaking
-        Task { @MainActor [weak self] in
-            guard !stillSpeaking, let self else { return }
-            self.isSpeaking = false
-            self.onSpeechFinished?()
-        }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in self?.isSpeaking = false }
-    }
 }

@@ -18,6 +18,7 @@ private struct LumaPending: Identifiable {
 struct LumaAssistantView: View {
     @ObservedObject var store: WorkspaceStore
     var startListeningOnAppear = false
+    var parentReadOnly = false
     @StateObject private var voice = LumaVoiceEngine()
     @StateObject private var activity = LumaActivityManager.shared
     @AppStorage("luma.palette", store: UserDefaults(suiteName: WidgetSnapshotStore.suiteName)) private var paletteRaw = LumaPalette.aurora.rawValue
@@ -64,14 +65,14 @@ struct LumaAssistantView: View {
         .navigationTitle("Luma")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            if !parentReadOnly { ToolbarItem(placement: .topBarTrailing) {
                 Button { Task { await refreshConversations(); showConversations = true } } label: { Image(systemName: "clock.arrow.circlepath") }
                     .accessibilityLabel("Discussions précédentes")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
+            } }
+            if !parentReadOnly { ToolbarItem(placement: .topBarTrailing) {
                 Button { showLastMessage() } label: { Image(systemName: "text.bubble") }
                     .accessibilityLabel("Afficher le dernier message")
-            }
+            } }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { voiceMode = true } label: { Label("Assistant vocal", systemImage: "waveform") }
@@ -84,11 +85,13 @@ struct LumaAssistantView: View {
                         Label(speechMuted ? "Rétablir la voix" : "Couper la voix",
                               systemImage: speechMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     }
-                    Button { showSettings = true } label: { Label("Autorisations et initiative", systemImage: "pencil.and.outline") }
-                    Button { showSettings = true } label: { Label("Réglages de Luma", systemImage: "slider.horizontal.3") }
-                    Button { Task { await refreshConversations(); showConversations = true } } label: { Label("Discussions précédentes", systemImage: "clock.arrow.circlepath") }
-                    Button { showLastMessage() } label: { Label("Afficher le dernier message", systemImage: "text.bubble") }
-                    Button(role: .destructive) { showReset = true } label: { Label("Effacer la conversation", systemImage: "trash") }
+                    if !parentReadOnly {
+                        Button { showSettings = true } label: { Label("Autorisations et initiative", systemImage: "pencil.and.outline") }
+                        Button { showSettings = true } label: { Label("Réglages de Luma", systemImage: "slider.horizontal.3") }
+                        Button { Task { await refreshConversations(); showConversations = true } } label: { Label("Discussions précédentes", systemImage: "clock.arrow.circlepath") }
+                        Button { showLastMessage() } label: { Label("Afficher le dernier message", systemImage: "text.bubble") }
+                        Button(role: .destructive) { showReset = true } label: { Label("Effacer la conversation", systemImage: "trash") }
+                    }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .accessibilityLabel("Réglages Luma")
             }
@@ -99,6 +102,13 @@ struct LumaAssistantView: View {
         .sheet(isPresented: $showSettings) { paletteSettings }
         .sheet(isPresented: $showConversations) { conversationSheet }
         .task {
+            writePolicy = parentReadOnly ? "read_only" : writePolicy
+            voice.requestSpeechAudio = { text in
+                guard let response = try await store.api.call("api/luma/speak", method: "POST", body: ["text": text]) as? [String: Any],
+                      let encoded = response["audio"] as? String,
+                      let data = Data(base64Encoded: encoded) else { throw APIClient.APIError.badResponse }
+                return data
+            }
             voice.onFinalTranscript = { text in
                 if voice.silenceExpired {
                     pauseVoiceAfterSilence = true
@@ -174,16 +184,20 @@ struct LumaAssistantView: View {
                 }
                 Task { await startListeningForCurrentMode() }
             }
-            async let historyTask = loadHistory()
-            async let paletteTask = loadPalette()
+            if parentReadOnly {
+                historyLoaded = true
+            } else {
+                async let historyTask = loadHistory()
+                async let paletteTask = loadPalette()
+                await historyTask
+                await paletteTask
+            }
             // Le widget Luma doit entrer directement en écoute : le démarrage
             // vocal ne dépend pas du temps de réponse de l'historique ou des préférences.
             if startListeningOnAppear && !autoStartConsumed {
                 autoStartConsumed = true
                 await toggleListening()
             }
-            await historyTask
-            await paletteTask
         }
         .onReceive(NotificationCenter.default.publisher(for: .lumaStopRequested)) { _ in
             stoppedByUser = true
@@ -304,15 +318,17 @@ struct LumaAssistantView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(speechMuted ? "Rétablir la voix de Luma" : "Couper la voix de Luma")
-                    Button { showSettings = true } label: {
-                        Label("Écriture", systemImage: "pencil.and.outline")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12).frame(height: 34)
-                            .foregroundStyle(palette.colors[0])
-                            .background(AppTheme.uiPanel, in: Capsule())
+                    if !parentReadOnly {
+                        Button { showSettings = true } label: {
+                            Label("Écriture", systemImage: "pencil.and.outline")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 12).frame(height: 34)
+                                .foregroundStyle(palette.colors[0])
+                                .background(AppTheme.uiPanel, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Choisir les autorisations d’écriture de Luma")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Choisir les autorisations d’écriture de Luma")
                 }
                 if listenOnlyMode && !listenOnlyTranscript.isEmpty {
                     Text(listenOnlyTranscript)

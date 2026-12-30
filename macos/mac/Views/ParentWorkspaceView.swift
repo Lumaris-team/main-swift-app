@@ -35,13 +35,18 @@ private struct MacParentContent: View {
                     tabButton("Accueil", 0, "house")
                     tabButton("Planning", 1, "calendar")
                     tabButton("Notes", 2, "chart.bar.fill")
+                    tabButton("Luma", 3, "waveform.circle.fill")
                     Spacer()
                     Button { showSettings = true } label: { Label("Réglages", systemImage: "gearshape") }
                         .popover(isPresented: $showSettings, arrowEdge: .bottom) { settingsPanel }
                 }
                 .padding(.horizontal, 22).padding(.vertical, 12)
                 Divider().opacity(0.35)
-                ScrollView { VStack(alignment: .leading, spacing: 16) { if let error { Text(error).foregroundStyle(.orange).font(.callout) }; if tab == 1 { planning } else if tab == 2 { notes } else { dashboard } }.padding(24).frame(maxWidth: 1120, alignment: .leading) }
+                if tab == 3 {
+                    MacLumaView(store: store, parentReadOnly: true)
+                } else {
+                    ScrollView { VStack(alignment: .leading, spacing: 16) { if let error { Text(error).foregroundStyle(.orange).font(.callout) }; if tab == 1 { planning } else if tab == 2 { notes } else { dashboard } }.padding(24).frame(maxWidth: 1120, alignment: .leading) }
+                }
             }
             .navigationTitle("Espace parents")
         }
