@@ -131,9 +131,11 @@ struct LumaGalaxy: View {
     /// Hash entier déterministe [0,1) — assez de jitter par particule et par
     /// frame sans le coût de transcendantes supplémentaires.
     private static func unitHash(_ a: Int, _ b: Int, _ salt: Int) -> Double {
-        var h = UInt64(truncatingIfNeeded: a &* 0x9E37_79B1)
-            &+ UInt64(truncatingIfNeeded: b &* 0x85EB_CA77)
-            &+ UInt64(truncatingIfNeeded: salt &* 0xC2B2_AE3D)
+        // Calcul en UInt64 : `Int` ne fait que 32 bits sur certaines Apple Watch.
+        let ha: UInt64 = UInt64(truncatingIfNeeded: a) &* 0x9E37_79B1
+        let hb: UInt64 = UInt64(truncatingIfNeeded: b) &* 0x85EB_CA77
+        let hc: UInt64 = UInt64(truncatingIfNeeded: salt) &* 0xC2B2_AE3D
+        var h: UInt64 = ha &+ hb &+ hc
         h ^= h >> 16; h &*= 0x7FEB_352D; h ^= h >> 15; h &*= 0x846C_A68B; h ^= h >> 16
         return Double(h & 0xFF_FFFF) / 16_777_216.0
     }

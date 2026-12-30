@@ -91,7 +91,8 @@ enum EDDirectClient {
 
     static func setHomeworkDone(id:String,done:Bool,domain:String) async throws {
         guard id.range(of:"^[1-9]\\d{0,14}$",options:.regularExpression) != nil,
-              let homeworkID = Int(id), homeworkID > 0 else { throw EDDirectClientError.invalidPath }
+              // Int64 : jusqu’à 15 chiffres, trop grand pour `Int` sur certaines Apple Watch.
+              let homeworkID = Int64(id), homeworkID > 0 else { throw EDDirectClientError.invalidPath }
         let session = try localSession(domain:domain)
         _ = try await json("Eleves/\(session.studentID)/cahierdetexte.awp",verb:"put",data:[
             "idDevoirsEffectues":done ? [homeworkID] : [],
