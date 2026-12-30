@@ -20,11 +20,11 @@ struct AppTheme {
     var fontWeightName = "500"
     var fontSize: CGFloat = 16
 
-    private var c1 = Color(red: 0.027, green: 0.035, blue: 0.075)   // #070913
-    private var c2 = Color(red: 0.090, green: 0.078, blue: 0.227)   // #17143A
-    private var c3 = Color(red: 0.075, green: 0.129, blue: 0.243)   // #13213E
+    private var c1 = Color(red: 0.016, green: 0.027, blue: 0.059)   // #04070F
+    private var c2 = Color(red: 0.043, green: 0.145, blue: 0.251)   // #0B2540
+    private var c3 = Color(red: 0.106, green: 0.306, blue: 0.549)   // #1B4E8C
     private var solidColor: Color?
-    private var gradientStyle = "radial"
+    private var gradientStyle = "diffuse"
     private var gradientOrientation = "135deg"
 
     static let fallback = AppTheme()
@@ -40,7 +40,7 @@ struct AppTheme {
             solidColor = c
         }
         let style = Self.setting(settings, ["gradient_style", "background_gradient_style"])
-        if style == "radial" || style == "linear" { gradientStyle = style }
+        if ["radial", "linear", "diffuse"].contains(style) { gradientStyle = style }
         let orient = Self.setting(settings, ["gradient_orientation", "background_gradient_orientation"])
         if !orient.isEmpty { gradientOrientation = orient }
         let family = Self.setting(settings, ["font_family", "background_font_family"])
@@ -101,7 +101,21 @@ struct AppTheme {
             solid.ignoresSafeArea()
         } else {
             let stops: [Color] = [c1, c2, c3]
-            if gradientStyle == "radial" {
+            if gradientStyle == "diffuse" {
+                ZStack {
+                    c1
+                    GeometryReader { geometry in
+                        let radius = max(geometry.size.width, geometry.size.height) * 0.72
+                        ZStack {
+                            RadialGradient(colors: [c2.opacity(0.48), c2.opacity(0.14), .clear], center: .init(x: 0.12, y: 0.16), startRadius: 0, endRadius: radius * 0.72)
+                            RadialGradient(colors: [c3.opacity(0.38), c3.opacity(0.10), .clear], center: .init(x: 0.86, y: 0.22), startRadius: 0, endRadius: radius * 0.66)
+                            RadialGradient(colors: [c2.opacity(0.30), .clear], center: .init(x: 0.57, y: 0.94), startRadius: 0, endRadius: radius * 0.68)
+                            RadialGradient(colors: [c3.opacity(0.20), .clear], center: .init(x: 0.06, y: 0.76), startRadius: 0, endRadius: radius * 0.54)
+                        }
+                    }
+                }
+                .ignoresSafeArea()
+            } else if gradientStyle == "radial" {
                 RadialGradient(colors: stops, center: .center, startRadius: 0, endRadius: 460)
                     .ignoresSafeArea()
             } else {

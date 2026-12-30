@@ -5,19 +5,19 @@ import SwiftUI
 /// dans le snapshot App Group afin que les extensions restent hors réseau.
 struct WidgetAppearance: Codable, Equatable {
     var backgroundStyle = "lumaris"
-    var gradientStyle = "radial"
+    var gradientStyle = "diffuse"
     var gradientOrientation = "135deg"
-    var color1 = "#070913"
-    var color2 = "#17143A"
-    var color3 = "#13213E"
+    var color1 = "#04070F"
+    var color2 = "#0B2540"
+    var color3 = "#1B4E8C"
     var solidColor = "#080912"
     var appBackgroundType = "gradient"
-    var appGradientStyle = "radial"
+    var appGradientStyle = "diffuse"
     var appGradientOrientation = "135deg"
-    var appColor1 = "#070913"
-    var appColor2 = "#17143A"
-    var appColor3 = "#13213E"
-    var appSolidColor = "#070913"
+    var appColor1 = "#04070F"
+    var appColor2 = "#0B2540"
+    var appColor3 = "#1B4E8C"
+    var appSolidColor = "#04070F"
     var fontFamily = "rounded"
     var fontWeight = "500"
     var fontScale = "regular"
@@ -29,21 +29,21 @@ struct WidgetAppearance: Codable, Equatable {
     init(settings: [String: Any]) {
         backgroundStyle = Self.enumValue(Self.value(settings, "widget_background_style", fallback: "lumaris"),
                                          allowed: ["lumaris", "app", "gradient", "liquid_glass", "system", "basic", "solid"], fallback: "lumaris")
-        gradientStyle = Self.enumValue(Self.value(settings, "widget_gradient_style", fallback: "radial"),
-                                       allowed: ["linear", "radial"], fallback: "radial")
+        gradientStyle = Self.enumValue(Self.value(settings, "widget_gradient_style", fallback: "diffuse"),
+                                       allowed: ["linear", "radial", "diffuse"], fallback: "diffuse")
         gradientOrientation = Self.orientation(Self.value(settings, "widget_gradient_orientation", fallback: "135deg"))
-        color1 = Self.hexValue(Self.value(settings, "widget_background_color1", fallback: "#070913"), fallback: "#070913")
-        color2 = Self.hexValue(Self.value(settings, "widget_background_color2", fallback: "#17143A"), fallback: "#17143A")
-        color3 = Self.hexValue(Self.value(settings, "widget_background_color3", fallback: "#13213E"), fallback: "#13213E")
+        color1 = Self.hexValue(Self.value(settings, "widget_background_color1", fallback: "#04070F"), fallback: "#04070F")
+        color2 = Self.hexValue(Self.value(settings, "widget_background_color2", fallback: "#0B2540"), fallback: "#0B2540")
+        color3 = Self.hexValue(Self.value(settings, "widget_background_color3", fallback: "#1B4E8C"), fallback: "#1B4E8C")
         solidColor = Self.hexValue(Self.value(settings, "widget_solid_color", fallback: "#080912"), fallback: "#080912")
 
         appBackgroundType = Self.enumValue(Self.value(settings, "background_type", fallback: "gradient"), allowed: ["gradient", "solid"], fallback: "gradient")
-        appGradientStyle = Self.enumValue(Self.value(settings, "gradient_style", fallback: "radial"), allowed: ["linear", "radial"], fallback: "radial")
+        appGradientStyle = Self.enumValue(Self.value(settings, "gradient_style", fallback: "diffuse"), allowed: ["linear", "radial", "diffuse"], fallback: "diffuse")
         appGradientOrientation = Self.orientation(Self.value(settings, "gradient_orientation", fallback: "135deg"))
-        appColor1 = Self.hexValue(Self.value(settings, "color1", fallback: "#070913"), fallback: "#070913")
-        appColor2 = Self.hexValue(Self.value(settings, "color2", fallback: "#17143A"), fallback: "#17143A")
-        appColor3 = Self.hexValue(Self.value(settings, "color3", fallback: "#13213E"), fallback: "#13213E")
-        appSolidColor = Self.hexValue(Self.value(settings, "solid_color", fallback: "#070913"), fallback: "#070913")
+        appColor1 = Self.hexValue(Self.value(settings, "color1", fallback: "#04070F"), fallback: "#04070F")
+        appColor2 = Self.hexValue(Self.value(settings, "color2", fallback: "#0B2540"), fallback: "#0B2540")
+        appColor3 = Self.hexValue(Self.value(settings, "color3", fallback: "#1B4E8C"), fallback: "#1B4E8C")
+        appSolidColor = Self.hexValue(Self.value(settings, "solid_color", fallback: "#04070F"), fallback: "#04070F")
 
         fontFamily = Self.enumValue(Self.value(settings, "widget_font_family", fallback: "rounded"),
                                     allowed: ["system", "rounded", "serif", "monospaced"], fallback: "rounded")
@@ -200,6 +200,17 @@ struct WidgetAppearanceSurface: View {
     @ViewBuilder private func configured(type: String, gradient: String, orientation: String, colors: [String], solid: String) -> some View {
         if type == "solid" {
             ColorAppearance(hex: solid)
+        } else if gradient == "diffuse" {
+            let base = WidgetAppearance.color(colors[0])
+            let color2 = WidgetAppearance.color(colors[1])
+            let color3 = WidgetAppearance.color(colors[2])
+            ZStack {
+                base
+                RadialGradient(colors: [color2.opacity(0.48), color2.opacity(0.14), .clear], center: .init(x: 0.12, y: 0.16), startRadius: 0, endRadius: 270)
+                RadialGradient(colors: [color3.opacity(0.38), color3.opacity(0.10), .clear], center: .init(x: 0.86, y: 0.22), startRadius: 0, endRadius: 250)
+                RadialGradient(colors: [color2.opacity(0.30), .clear], center: .init(x: 0.57, y: 0.94), startRadius: 0, endRadius: 270)
+                RadialGradient(colors: [color3.opacity(0.20), .clear], center: .init(x: 0.06, y: 0.76), startRadius: 0, endRadius: 220)
+            }
         } else if gradient == "radial" {
             RadialGradient(colors: [colors[0], colors[1], colors[2]].map(WidgetAppearance.color),
                            center: .center, startRadius: 0, endRadius: 470)
@@ -211,14 +222,8 @@ struct WidgetAppearanceSurface: View {
     }
 
     private var lumarisBackground: some View {
-        ZStack {
-            LinearGradient(colors: [WidgetAppearance.color("#070913"), WidgetAppearance.color("#141A37"), WidgetAppearance.color("#081D35")],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [Color(red: 0.55, green: 0.92, blue: 1).opacity(0.22), .clear],
-                           center: .topLeading, startRadius: 0, endRadius: 300)
-            RadialGradient(colors: [Color(red: 0.416, green: 0.659, blue: 1).opacity(0.2), .clear],
-                           center: .bottomTrailing, startRadius: 0, endRadius: 330)
-        }
+        configured(type: "gradient", gradient: "diffuse", orientation: "135deg",
+                   colors: ["#04070F", "#0B2540", "#1B4E8C"], solid: "#04070F")
     }
 
     private static func gradientPoint(_ value: String, start: Bool) -> UnitPoint {
@@ -311,7 +316,7 @@ struct AppAppearancePreset: Identifiable {
     var previewColors: [Color] { [color1, color2, color3].map(WidgetAppearance.color) }
 
     static let all: [AppAppearancePreset] = [
-        .init(id: "lumaris", name: "Lumaris", description: "Bleu nuit et cyan signature", backgroundType: "gradient", gradientStyle: "linear", gradientOrientation: "135deg", color1: "#04070F", color2: "#0B2540", color3: "#1B4E8C", solidColor: "#050912", fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif", fontWeight: "500", fontSize: 16),
+        .init(id: "lumaris", name: "Lumaris", description: "Bleu nuit et cyan signature", backgroundType: "gradient", gradientStyle: "diffuse", gradientOrientation: "135deg", color1: "#04070F", color2: "#0B2540", color3: "#1B4E8C", solidColor: "#050912", fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif", fontWeight: "500", fontSize: 16),
         .init(id: "nuit-polaire", name: "Nuit polaire", description: "Bleu profond et lumière froide", backgroundType: "gradient", gradientStyle: "radial", gradientOrientation: "135deg", color1: "#070B18", color2: "#171D3C", color3: "#263C70", solidColor: "#080D1C", fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif", fontWeight: "500", fontSize: 16),
         .init(id: "lagon", name: "Lagon", description: "Dégradé minéral aux reflets marins", backgroundType: "gradient", gradientStyle: "linear", gradientOrientation: "135deg", color1: "#071313", color2: "#0D2C32", color3: "#14505A", solidColor: "#081B1E", fontFamily: "'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif", fontWeight: "600", fontSize: 16),
         .init(id: "velours", name: "Velours", description: "Prune feutré, esprit éditorial", backgroundType: "gradient", gradientStyle: "radial", gradientOrientation: "225deg", color1: "#120D18", color2: "#29182E", color3: "#4A2B48", solidColor: "#160F19", fontFamily: "'Lora', Georgia, serif", fontWeight: "500", fontSize: 17),

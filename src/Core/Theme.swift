@@ -24,11 +24,11 @@ struct AppTheme {
     /// la page de login, pas le dégradé par défaut.
     private(set) var isDefault = true
 
-    private var c1 = Color(red: 0.035, green: 0.051, blue: 0.122)   // #090D1F
-    private var c2 = Color(red: 0.173, green: 0.125, blue: 0.322)     // #2C2052
-    private var c3 = Color(red: 0.098, green: 0.137, blue: 0.263)   // #192343
+    private var c1 = Color(red: 0.016, green: 0.027, blue: 0.059)   // #04070F
+    private var c2 = Color(red: 0.043, green: 0.145, blue: 0.251)   // #0B2540
+    private var c3 = Color(red: 0.106, green: 0.306, blue: 0.549)   // #1B4E8C
     private var solidColor: Color?
-    private var gradientStyle = "linear"
+    private var gradientStyle = "diffuse"
     private var gradientOrientation = "135deg"
 
     static let fallback = AppTheme()
@@ -57,7 +57,7 @@ struct AppTheme {
         }
         let style = Self.settingValue(settings, "gradient_style").isEmpty
             ? J.str(settings, "background_gradient_style") : Self.settingValue(settings, "gradient_style")
-        if style == "radial" || style == "linear" { gradientStyle = style }
+        if ["radial", "linear", "diffuse"].contains(style) { gradientStyle = style }
         let orient = Self.settingValue(settings, "gradient_orientation").isEmpty
             ? J.str(settings, "background_gradient_orientation") : Self.settingValue(settings, "gradient_orientation")
         if !orient.isEmpty { gradientOrientation = orient }
@@ -107,28 +107,20 @@ struct AppTheme {
     @ViewBuilder
     static func brandBackgroundView() -> some View {
         ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.024, green: 0.024, blue: 0.086),  // nuit profonde
-                    Color(red: 0.075, green: 0.043, blue: 0.180),  // violet central
-                    Color(red: 0.016, green: 0.031, blue: 0.110)   // bleu nuit
-                ],
-                startPoint: .top, endPoint: .bottom
-            )
-
-            // Halo cyan en haut à gauche (couleur dominante du logo)
-            RadialGradient(
-                colors: [uiAccent.opacity(0.20), .clear],
-                center: .init(x: 0.12, y: 0.18),
-                startRadius: 0, endRadius: 320
-            )
-
-            // Halo bleu en bas à droite
-            RadialGradient(
-                colors: [uiAccentStrong.opacity(0.22), .clear],
-                center: .init(x: 0.88, y: 0.82),
-                startRadius: 0, endRadius: 340
-            )
+            Color(red: 0.016, green: 0.027, blue: 0.059)
+            GeometryReader { geometry in
+                let radius = max(geometry.size.width, geometry.size.height) * 0.72
+                ZStack {
+                    RadialGradient(colors: [Color(red: 0.043, green: 0.145, blue: 0.251).opacity(0.48), Color(red: 0.043, green: 0.145, blue: 0.251).opacity(0.14), .clear],
+                                   center: .init(x: 0.12, y: 0.16), startRadius: 0, endRadius: radius * 0.72)
+                    RadialGradient(colors: [Color(red: 0.106, green: 0.306, blue: 0.549).opacity(0.38), Color(red: 0.106, green: 0.306, blue: 0.549).opacity(0.10), .clear],
+                                   center: .init(x: 0.86, y: 0.22), startRadius: 0, endRadius: radius * 0.66)
+                    RadialGradient(colors: [Color(red: 0.043, green: 0.145, blue: 0.251).opacity(0.30), .clear],
+                                   center: .init(x: 0.57, y: 0.94), startRadius: 0, endRadius: radius * 0.68)
+                    RadialGradient(colors: [Color(red: 0.106, green: 0.306, blue: 0.549).opacity(0.20), .clear],
+                                   center: .init(x: 0.06, y: 0.76), startRadius: 0, endRadius: radius * 0.54)
+                }
+            }
 
             // Voile subtil pour garder la lisibilité de la carte
             Color.black.opacity(0.18)
@@ -145,7 +137,21 @@ struct AppTheme {
             solid.ignoresSafeArea()
         } else {
             let stops: [Color] = [c1, c2, c3]
-            if gradientStyle == "radial" {
+            if gradientStyle == "diffuse" {
+                ZStack {
+                    c1
+                    GeometryReader { geometry in
+                        let radius = max(geometry.size.width, geometry.size.height) * 0.72
+                        ZStack {
+                            RadialGradient(colors: [c2.opacity(0.48), c2.opacity(0.14), .clear], center: .init(x: 0.12, y: 0.16), startRadius: 0, endRadius: radius * 0.72)
+                            RadialGradient(colors: [c3.opacity(0.38), c3.opacity(0.10), .clear], center: .init(x: 0.86, y: 0.22), startRadius: 0, endRadius: radius * 0.66)
+                            RadialGradient(colors: [c2.opacity(0.30), .clear], center: .init(x: 0.57, y: 0.94), startRadius: 0, endRadius: radius * 0.68)
+                            RadialGradient(colors: [c3.opacity(0.20), .clear], center: .init(x: 0.06, y: 0.76), startRadius: 0, endRadius: radius * 0.54)
+                        }
+                    }
+                }
+                .ignoresSafeArea()
+            } else if gradientStyle == "radial" {
                 RadialGradient(colors: stops, center: .center, startRadius: 0, endRadius: 460)
                     .ignoresSafeArea()
             } else {

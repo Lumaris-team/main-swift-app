@@ -21,21 +21,21 @@ struct SettingsView: View {
     @State private var selectedCategory: MacSettingsCategory = .appearance
 
     @State private var backgroundType = "gradient"
-    @State private var gradientStyle = "radial"
+    @State private var gradientStyle = "diffuse"
     @State private var gradientOrientation = "135deg"
-    @State private var color1 = Color(red: 0.027, green: 0.035, blue: 0.075)
-    @State private var color2 = Color(red: 0.090, green: 0.078, blue: 0.227)
-    @State private var color3 = Color(red: 0.075, green: 0.129, blue: 0.243)
-    @State private var solidColor = Color(red: 0.027, green: 0.035, blue: 0.075)
+    @State private var color1 = Color(red: 0.016, green: 0.027, blue: 0.059)
+    @State private var color2 = Color(red: 0.043, green: 0.145, blue: 0.251)
+    @State private var color3 = Color(red: 0.106, green: 0.306, blue: 0.549)
+    @State private var solidColor = Color(red: 0.016, green: 0.027, blue: 0.059)
     @State private var fontFamily = "Inter, ui-sans-serif, system-ui, sans-serif"
     @State private var fontWeight = "500"
     @State private var fontSize: Double = 16
     @State private var widgetBackgroundStyle = "lumaris"
-    @State private var widgetGradientStyle = "radial"
+    @State private var widgetGradientStyle = "diffuse"
     @State private var widgetGradientOrientation = "135deg"
-    @State private var widgetColor1 = Color(red: 0.027, green: 0.035, blue: 0.075)
-    @State private var widgetColor2 = Color(red: 0.090, green: 0.078, blue: 0.227)
-    @State private var widgetColor3 = Color(red: 0.075, green: 0.129, blue: 0.243)
+    @State private var widgetColor1 = Color(red: 0.016, green: 0.027, blue: 0.059)
+    @State private var widgetColor2 = Color(red: 0.043, green: 0.145, blue: 0.251)
+    @State private var widgetColor3 = Color(red: 0.106, green: 0.306, blue: 0.549)
     @State private var widgetSolidColor = Color(red: 0.031, green: 0.035, blue: 0.071)
     @State private var widgetFontFamily = "rounded"
     @State private var widgetFontWeight = "500"
@@ -128,6 +128,7 @@ struct SettingsView: View {
                 Picker("Style", selection: $gradientStyle) {
                     Text("Linéaire").tag("linear")
                     Text("Radial").tag("radial")
+                    Text("Diffus").tag("diffuse")
                 }
                 .pickerStyle(.segmented)
 
@@ -150,9 +151,9 @@ struct SettingsView: View {
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                 }
 
-                colorRow("Couleur 1 (accent)", $color1)
-                colorRow("Couleur 2 (milieu)", $color2)
-                colorRow("Couleur 3 (fin)", $color3)
+                colorRow(gradientStyle == "diffuse" ? "Fond · 1" : (gradientStyle == "radial" ? "Centre · 1" : "Départ · 1"), $color1)
+                colorRow(gradientStyle == "diffuse" ? "Halo · 2" : (gradientStyle == "radial" ? "Transition · 2" : "Étape · 2"), $color2)
+                colorRow(gradientStyle == "diffuse" ? "Halo · 3" : (gradientStyle == "radial" ? "Bord · 3" : "Fin · 3"), $color3)
             } else {
                 colorRow("Couleur unie", $solidColor)
             }
@@ -210,6 +211,7 @@ struct SettingsView: View {
                     Picker("Dégradé", selection: $widgetGradientStyle) {
                         Text("Radial").tag("radial")
                         Text("Linéaire").tag("linear")
+                        Text("Diffus").tag("diffuse")
                     }.pickerStyle(.segmented)
                     if widgetGradientStyle == "linear" {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -225,9 +227,9 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    colorRow(widgetGradientStyle == "radial" ? "Centre · 1" : "Départ · 1", $widgetColor1)
-                    colorRow(widgetGradientStyle == "radial" ? "Transition · 2" : "Étape · 2", $widgetColor2)
-                    colorRow(widgetGradientStyle == "radial" ? "Bord · 3" : "Fin · 3", $widgetColor3)
+                    colorRow(widgetGradientStyle == "radial" ? "Centre · 1" : (widgetGradientStyle == "diffuse" ? "Fond · 1" : "Départ · 1"), $widgetColor1)
+                    colorRow(widgetGradientStyle == "radial" ? "Transition · 2" : (widgetGradientStyle == "diffuse" ? "Halo · 2" : "Étape · 2"), $widgetColor2)
+                    colorRow(widgetGradientStyle == "radial" ? "Bord · 3" : (widgetGradientStyle == "diffuse" ? "Halo · 3" : "Fin · 3"), $widgetColor3)
                 } else if widgetBackgroundStyle == "solid" {
                     colorRow("Couleur du fond", $widgetSolidColor)
                 } else if widgetBackgroundStyle == "app" {
@@ -487,7 +489,7 @@ struct SettingsView: View {
         defaults = d
 
         backgroundType = sval(s, ["background_type"], fallback: "gradient")
-        gradientStyle = sval(s, ["gradient_style", "background_gradient_style"], fallback: "linear")
+        gradientStyle = sval(s, ["gradient_style", "background_gradient_style"], fallback: "diffuse")
         gradientOrientation = sval(s, ["gradient_orientation", "background_gradient_orientation"], fallback: "135deg")
         if let c = AppTheme.hex(sval(s, ["color1", "background_color_1"], fallback: "")) { color1 = c }
         if let c = AppTheme.hex(sval(s, ["color2", "background_color_2"], fallback: "")) { color2 = c }
@@ -497,11 +499,11 @@ struct SettingsView: View {
         fontWeight = sval(s, ["font_weight", "background_font_weight"], fallback: "500")
         fontSize = Double(sval(s, ["font_size", "background_font_size"], fallback: "16")) ?? 16
         widgetBackgroundStyle = sval(s, ["widget_background_style"], fallback: "lumaris")
-        widgetGradientStyle = sval(s, ["widget_gradient_style"], fallback: "radial")
+        widgetGradientStyle = sval(s, ["widget_gradient_style"], fallback: "diffuse")
         widgetGradientOrientation = sval(s, ["widget_gradient_orientation"], fallback: "135deg")
-        if let c = AppTheme.hex(sval(s, ["widget_background_color1"], fallback: "#070913")) { widgetColor1 = c }
-        if let c = AppTheme.hex(sval(s, ["widget_background_color2"], fallback: "#17143A")) { widgetColor2 = c }
-        if let c = AppTheme.hex(sval(s, ["widget_background_color3"], fallback: "#13213E")) { widgetColor3 = c }
+        if let c = AppTheme.hex(sval(s, ["widget_background_color1"], fallback: "#04070F")) { widgetColor1 = c }
+        if let c = AppTheme.hex(sval(s, ["widget_background_color2"], fallback: "#0B2540")) { widgetColor2 = c }
+        if let c = AppTheme.hex(sval(s, ["widget_background_color3"], fallback: "#1B4E8C")) { widgetColor3 = c }
         if let c = AppTheme.hex(sval(s, ["widget_solid_color"], fallback: "#080912")) { widgetSolidColor = c }
         widgetFontFamily = sval(s, ["widget_font_family"], fallback: "rounded")
         widgetFontWeight = sval(s, ["widget_font_weight"], fallback: "500")
@@ -541,21 +543,21 @@ struct SettingsView: View {
     /// que « Enregistrer » n'est pas tapé (comme le site).
     private func resetCustomization() {
         backgroundType = dval("background_type", "gradient")
-        gradientStyle = dval("gradient_style", "radial")
+        gradientStyle = dval("gradient_style", "diffuse")
         gradientOrientation = dval("gradient_orientation", "135deg")
-        if let c = AppTheme.hex(dval("color1", "#070913")) { color1 = c }
-        if let c = AppTheme.hex(dval("color2", "#17143A")) { color2 = c }
-        if let c = AppTheme.hex(dval("color3", "#13213E")) { color3 = c }
-        if let c = AppTheme.hex(dval("solid_color", "#070913")) { solidColor = c }
+        if let c = AppTheme.hex(dval("color1", "#04070F")) { color1 = c }
+        if let c = AppTheme.hex(dval("color2", "#0B2540")) { color2 = c }
+        if let c = AppTheme.hex(dval("color3", "#1B4E8C")) { color3 = c }
+        if let c = AppTheme.hex(dval("solid_color", "#04070F")) { solidColor = c }
         fontFamily = dval("font_family", "Inter, ui-sans-serif, system-ui, sans-serif")
         fontWeight = dval("font_weight", "500")
         fontSize = Double(dval("font_size", "16")) ?? 16
         widgetBackgroundStyle = dval("widget_background_style", "lumaris")
-        widgetGradientStyle = dval("widget_gradient_style", "radial")
+        widgetGradientStyle = dval("widget_gradient_style", "diffuse")
         widgetGradientOrientation = dval("widget_gradient_orientation", "135deg")
-        if let c = AppTheme.hex(dval("widget_background_color1", "#070913")) { widgetColor1 = c }
-        if let c = AppTheme.hex(dval("widget_background_color2", "#17143A")) { widgetColor2 = c }
-        if let c = AppTheme.hex(dval("widget_background_color3", "#13213E")) { widgetColor3 = c }
+        if let c = AppTheme.hex(dval("widget_background_color1", "#04070F")) { widgetColor1 = c }
+        if let c = AppTheme.hex(dval("widget_background_color2", "#0B2540")) { widgetColor2 = c }
+        if let c = AppTheme.hex(dval("widget_background_color3", "#1B4E8C")) { widgetColor3 = c }
         if let c = AppTheme.hex(dval("widget_solid_color", "#080912")) { widgetSolidColor = c }
         widgetFontFamily = dval("widget_font_family", "rounded")
         widgetFontWeight = dval("widget_font_weight", "500")
