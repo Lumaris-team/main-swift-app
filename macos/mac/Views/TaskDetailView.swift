@@ -178,7 +178,7 @@ struct TaskDetailView: View {
                                         Task { await store.toggleDone(table: entry.table, taskId: J.int(entry.row, "task_id")) }
                                     } label: {
                                         Image(systemName: subtaskIsDone(entry) ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(subtaskIsDone(entry) ? .green : .secondary)
+                                            .foregroundStyle(subtaskIsDone(entry) ? Color.green : Color.secondary)
                                             .font(.title3)
                                     }
                                     .buttonStyle(.plain)

@@ -471,7 +471,7 @@ struct ScheduleWidgetView: View {
                 let s = WP.minutes(WP.str(c, "start")) ?? 0
                 let ongoing = now >= s && now < (WP.minutes(WP.str(c, "end")) ?? 0)
                 HStack(spacing: 6) {
-                    Text(WP.str(c, "start")).font(.caption2.monospacedDigit()).foregroundStyle(ongoing ? .green : .secondary).frame(width: 38, alignment: .leading)
+                    Text(WP.str(c, "start")).font(.caption2.monospacedDigit()).foregroundStyle(ongoing ? Color.green : Color.secondary).frame(width: 38, alignment: .leading)
                     Text(WP.str(c, "subject")).font(.caption.weight(.medium)).lineLimit(1)
                     Spacer(minLength: 0)
                     let room = WP.str(c, "room")

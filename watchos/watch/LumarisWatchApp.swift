@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchKit
 
 @main
 struct LumarisWatchApp: App {
@@ -26,6 +27,8 @@ struct WatchRootView: View {
                 WatchLoginView()
             }
         }
-        .environment(\.accessibilityReduceMotion, systemReduceMotion || reduceMotion)
+        .transaction { transaction in
+            if systemReduceMotion || reduceMotion { transaction.disablesAnimations = true }
+        }
     }
 }

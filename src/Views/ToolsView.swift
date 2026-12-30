@@ -25,9 +25,8 @@ struct ToolsView: View {
                     toolLink(icon: "globe", title: "Traducteur", tint: .purple) {
                         TranslatorPane(store: store)
                     }
-                    toolLink(icon: "chart.xyaxis.line", title: "Grapheur", tint: .mint) {
-                        GrapherPane(store: store)
-                    }
+                    // Grapheur : à réafficher quand GrapherPane aura du contenu
+                    // (une page vide est un motif de refus App Store).
                 }
                 .padding(16)
             }
@@ -328,31 +327,16 @@ struct CalculatorPane: View {
         }
     }
 
-    /// Minimal safe evaluator: + − × ÷ % parentheses, π, √, unary minus.
     private func evaluate() {
-        var expr = expression
-            .replacingOccurrences(of: "×", with: "*")
-            .replacingOccurrences(of: "÷", with: "/")
-            .replacingOccurrences(of: "−", with: "-")
-            .replacingOccurrences(of: "π", with: "3.141592653589793")
-        // √(x) → sqrt(x) via NSExpression-compatible trick: replace √( with sqrt(
-        expr = expr.replacingOccurrences(of: "√(", with: "sqrt(")
-        guard !expr.isEmpty else { return }
-        let sanitized = expr.replacingOccurrences(of: " ", with: "")
-        guard sanitized.range(of: #"^[0-9+\-*/().a-z]+$"#, options: .regularExpression) != nil else { return }
-        let nsExpr = NSExpression(format: sanitized)
-        if let result = nsExpr.expressionValue(with: nil, context: nil) as? NSNumber {
-            let value = result.doubleValue
-            guard value.isFinite else { return }
-            let text = value == value.rounded() && abs(value) < 1e15
-                ? String(Int64(value))
-                : String(format: "%.10g", value)
-            let calc = expression
-            expression = text
-            history.insert(["calculation": calc, "result": text,
-                            "timestamp": ISO8601DateFormatter().string(from: Date())], at: 0)
-            Task { try? await store.api.calcHistoryAdd(calculation: calc, result: text) }
-        }
+        guard let value = CalculatorExpression.evaluate(expression) else { return }
+        let text = value == value.rounded() && abs(value) < 1e15
+            ? String(Int64(value))
+            : String(format: "%.10g", value)
+        let calc = expression
+        expression = text
+        history.insert(["calculation": calc, "result": text,
+                        "timestamp": ISO8601DateFormatter().string(from: Date())], at: 0)
+        Task { try? await store.api.calcHistoryAdd(calculation: calc, result: text) }
     }
 }
 

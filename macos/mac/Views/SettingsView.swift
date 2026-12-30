@@ -140,7 +140,7 @@ struct SettingsView: View {
                                         .font(.caption.weight(.semibold))
                                         .padding(.horizontal, 12).padding(.vertical, 7)
                                         .background(gradientOrientation == o ? store.theme.accent : Color.white.opacity(0.14))
-                                        .foregroundStyle(gradientOrientation == o ? .white : .primary)
+                                        .foregroundStyle(gradientOrientation == o ? Color.white : Color.primary)
                                         .clipShape(Capsule())
                                 }
                                 .buttonStyle(.plain)
@@ -202,7 +202,7 @@ struct SettingsView: View {
                     Text("Fond de l’app").tag("app")
                     Text("Dégradé personnalisé").tag("gradient")
                     Text("Verre liquide").tag("liquid_glass")
-                    Text("Système iOS").tag("system")
+                    Text("Système").tag("system")
                     Text("Sobre").tag("basic")
                     Text("Couleur unie").tag("solid")
                 }
@@ -219,7 +219,7 @@ struct SettingsView: View {
                                         Text(angle.replacingOccurrences(of: "deg", with: "°"))
                                             .font(.caption.weight(.semibold)).padding(.horizontal, 11).padding(.vertical, 7)
                                             .background(widgetGradientOrientation == angle ? store.theme.accent : Color.white.opacity(0.08), in: Capsule())
-                                            .foregroundStyle(widgetGradientOrientation == angle ? .white : .primary)
+                                            .foregroundStyle(widgetGradientOrientation == angle ? Color.white : Color.primary)
                                     }.buttonStyle(.plain)
                                 }
                             }
@@ -237,7 +237,7 @@ struct SettingsView: View {
                     Text("Le vrai verre Liquid Glass d’Apple — translucide, avec reflets et reliefs.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else if widgetBackgroundStyle == "system" {
-                    Text("Le matériau dépoli classique des widgets iOS.")
+                    Text("Le matériau dépoli classique des widgets.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

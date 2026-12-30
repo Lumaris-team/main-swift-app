@@ -211,52 +211,30 @@ private struct WatchSettingsView: View {
     @AppStorage("lumaris.homework.grouping") private var homeworkGrouping = "day"
     @State private var loaded = false
     @State private var status: String?
-    @State private var activePart = "accessibility"
 
     var body: some View {
-        ScrollViewReader { proxy in
-            List {
-                Section("Accessibilité") {
-                    Toggle("Réduire les animations", isOn: $reduceMotion)
-                }
-                .id("accessibility")
-                Section("Notes") {
-                    Picker("Trier par", selection: $notesSort) {
-                        Text("Date de la note").tag("noteDate")
-                        Text("Date d’ajout").tag("addedAt")
-                    }
-                }
-                .id("notes")
-                Section("Devoirs") {
-                    Picker("Grouper par", selection: $homeworkGrouping) {
-                        Text("Jour").tag("day")
-                        Text("Matière").tag("subject")
-                        Text("Type").tag("type")
-                    }
-                }
-                .id("homework")
-                if let status {
-                    Section { Text(status).font(.caption2).foregroundStyle(.secondary) }
+        List {
+            Section("Accessibilité") {
+                Toggle("Réduire les animations", isOn: $reduceMotion)
+            }
+            Section("Notes") {
+                Picker("Trier par", selection: $notesSort) {
+                    Text("Date de la note").tag("noteDate")
+                    Text("Date d’ajout").tag("addedAt")
                 }
             }
-            .navigationTitle("Réglages")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        ForEach(["accessibility", "notes", "homework"], id: \.self) { part in
-                            let title = part == "accessibility" ? "Accessibilité" : part == "notes" ? "Notes" : "Devoirs"
-                            Button {
-                                activePart = part
-                                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(part, anchor: .top) }
-                            } label: {
-                                Label(title, systemImage: activePart == part ? "checkmark.circle.fill" : "circle")
-                            }
-                        }
-                    } label: { Image(systemName: "list.bullet") }
-                    .accessibilityLabel("Sous-partie actuelle : \(activePart)")
+            Section("Devoirs") {
+                Picker("Grouper par", selection: $homeworkGrouping) {
+                    Text("Jour").tag("day")
+                    Text("Matière").tag("subject")
+                    Text("Type").tag("type")
                 }
+            }
+            if let status {
+                Section { Text(status).font(.caption2).foregroundStyle(.secondary) }
             }
         }
+        .navigationTitle("Réglages")
         .task { await load() }
         .onChange(of: reduceMotion) { _, _ in save() }
         .onChange(of: notesSort) { _, _ in save() }

@@ -32,6 +32,41 @@ private struct MacGraphSubject: Identifiable {
     let name: String
 }
 
+private struct MacTranslationRequest: Equatable {
+    let id = UUID()
+    let text: String
+    let target: String
+}
+
+#if canImport(Translation)
+/// Isolé dans un modificateur : une propriété stockée ne peut pas être réservée
+/// à macOS 15 dans une vue qui prend en charge macOS 14.
+@available(macOS 15.0, *)
+private struct MacLocalTranslation: ViewModifier {
+    let request: MacTranslationRequest?
+    let completion: (MacTranslationRequest, String?) -> Void
+    @State private var configuration: TranslationSession.Configuration?
+
+    func body(content: Content) -> some View {
+        content
+            .translationTask(configuration) { session in
+                guard let request else { return }
+                let response = try? await session.translate(request.text)
+                completion(request, response?.targetText)
+            }
+            .onChange(of: request) { _, next in
+                guard let next else { return }
+                let language = Locale.Language(identifier: next.target)
+                if configuration?.target == language {
+                    configuration?.invalidate()
+                } else {
+                    configuration = TranslationSession.Configuration(source: nil, target: language)
+                }
+            }
+    }
+}
+#endif
+
 struct MacTranslatorView: View {
     @ObservedObject var store: WorkspaceStore
     @State private var provider = "browser"
@@ -42,28 +77,22 @@ struct MacTranslatorView: View {
     @State private var output = ""
     @State private var busy = false
     @State private var message = "La traduction locale dépend des langues installées sur ce Mac."
-    #if canImport(Translation)
-    @available(macOS 15.0, *)
-    @State private var translationConfiguration: TranslationSession.Configuration?
-    @State private var translationInput = ""
-    #endif
+    @State private var translationRequest: MacTranslationRequest?
 
     @ViewBuilder
     var body: some View {
         #if canImport(Translation)
-        if #available(macOS 15.0, *), provider == "browser" {
-            content
-                .translationTask(translationConfiguration) { session in
-                    guard !translationInput.isEmpty else { return }
-                    do {
-                        let response = try await session.translate(translationInput)
-                        output = response.targetText
-                        message = "Traduction locale terminée."
-                    } catch {
-                        message = "Traduction locale indisponible : vérifie les langues de macOS ou choisis Gemini."
-                    }
-                    busy = false
+        if #available(macOS 15.0, *) {
+            content.modifier(MacLocalTranslation(request: translationRequest) { request, text in
+                guard request == translationRequest else { return }
+                if let text {
+                    output = text
+                    message = "Traduction locale terminée."
+                } else {
+                    message = "Traduction locale indisponible : vérifie les langues de macOS ou choisis Gemini."
                 }
+                busy = false
+            })
         } else {
             content
         }
@@ -138,13 +167,14 @@ struct MacTranslatorView: View {
         }
         .background { store.theme.backgroundView() }
         .task { await loadConfig() }
-        .onChange(of: provider) { _, _ in output = ""; busy = false }
-        .onChange(of: target) { _, _ in
-            output = ""
-            #if canImport(Translation)
-            if #available(macOS 15.0, *) { translationConfiguration = nil }
-            #endif
-        }
+        .onChange(of: provider) { _, _ in cancelTranslation() }
+        .onChange(of: target) { _, _ in cancelTranslation() }
+    }
+
+    private func cancelTranslation() {
+        translationRequest = nil
+        output = ""
+        busy = false
     }
 
     private func loadConfig() async {
@@ -196,14 +226,7 @@ struct MacTranslatorView: View {
         }
         #if canImport(Translation)
         if #available(macOS 15.0, *) {
-            busy = true
-            translationInput = text
-            let next = TranslationSession.Configuration(source: nil, target: Locale.Language(identifier: target))
-            if translationConfiguration != nil {
-                translationConfiguration?.invalidate()
-            } else {
-                translationConfiguration = next
-            }
+            translationRequest = MacTranslationRequest(text: text, target: target)
         } else {
             busy = false
             message = "La traduction intégrée nécessite macOS 15. Choisis Gemini ou mets macOS à jour."
@@ -600,7 +623,11 @@ private struct MacMathParser {
         guard !tokens.isEmpty, tokens.joined() == source, tokens.count <= 150 else { throw MacGraphError.expression }
     }
 
-    mutating func parse() throws -> MacMathNode {
+    func parse() throws -> MacMathNode {
+        var copy = self
+        return try copy.parseAll()
+    }
+    private mutating func parseAll() throws -> MacMathNode {
         let result = try sum()
         guard index == tokens.count else { throw MacGraphError.expression }
         return result
@@ -856,8 +883,7 @@ struct MacGrapherView: View {
 
     private var analysisFooter: some View {
         let tree: MacMathNode?
-        if var parser = try? MacMathParser(activeSeries.expr) { tree = try? parser.parse() }
-        else { tree = nil }
+        tree = try? MacMathParser(activeSeries.expr).parse()
         let f: (Double) -> Double = { x in
             guard let node = tree else { return .nan }
             return node.evaluate(x: x, n: x, u: activeSeries.initial ?? 0, a: graph.a, b: graph.b, c: graph.c)
@@ -898,7 +924,8 @@ struct MacGrapherView: View {
 
     private func sequenceSummary(_ tree: MacMathNode?) -> (rank: Int, value: Double, sum: Double) {
         guard let tree, let start = activeSeries.start, let end = activeSeries.end,
-              start.rounded() == start, end.rounded() == end, end >= start else { return (0, .nan, .nan) }
+              start.rounded() == start, end.rounded() == end, end >= start, end - start <= 2000,
+              abs(start) <= 1e9, abs(end) <= 1e9, graph.probe.isFinite, abs(graph.probe) <= 1e9 else { return (0, .nan, .nan) }
         let lower = Int(start), upper = Int(end)
         let selected = min(upper, max(lower, Int(graph.probe.rounded())))
         var previous = activeSeries.initial ?? 1
@@ -1020,7 +1047,7 @@ struct MacGrapherView: View {
             records = try JSONDecoder().decode([MacSavedGraph].self, from: bytes)
             selectedID = J.optStr(response, "id") ?? selectedID
             error = "Graphique enregistré dans \(graphSubjects.first(where: { $0.id == subjectID })?.name ?? "la matière") ; la révision serveur est synchronisée."
-        } catch { error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
     }
     private func deleteGraph() async {
         guard let selectedID, let saved = records.first(where: { $0.id == selectedID }) else { return }
@@ -1030,7 +1057,7 @@ struct MacGrapherView: View {
             records = try JSONDecoder().decode([MacSavedGraph].self, from: data)
             newGraph()
             error = "Graphique supprimé de la matière."
-        } catch { error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
     }
     private func parsePoints(_ input: String) throws -> [[Double]] {
         let rows = input.split(whereSeparator: \.isNewline).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -1336,13 +1363,13 @@ private struct MacGraphCanvas: View {
                    let tree=try? MacMathParser(series.expr).parse() {
                     var value=series.initial ?? 1, path=Path(), started=false
                     let start=Int(series.start ?? 0), end=Int(series.end ?? 0)
-                    for index in start..<min(end,start+16) {
+                    for index in start..<max(start,min(end,start+16)) {
                         let next=tree.evaluate(x:Double(index),n:Double(index),u:value,a:document.a,b:document.b,c:document.c)
                         guard value.isFinite,next.isFinite else { break }
                         if !started { path.move(to:map(value,0)); started=true }
                         path.addLine(to:map(value,next)); path.addLine(to:map(next,next)); value=next
                     }
-                    let diagonal=Path(); diagonal.move(to:map(document.xmin,document.xmin)); diagonal.addLine(to:map(document.xmax,document.xmax))
+                    var diagonal=Path(); diagonal.move(to:map(document.xmin,document.xmin)); diagonal.addLine(to:map(document.xmax,document.xmax))
                     layer.stroke(diagonal,with:.color(.purple.opacity(0.65)),style:StrokeStyle(lineWidth:1,dash:[5,4]))
                     layer.stroke(path,with:.color(.pink),lineWidth:1.4)
                 }

@@ -31,8 +31,10 @@ La première ouverture demande le compte Lumaris. L’app utilise le trousseau d
 Pour compiler le projet depuis la racine `main-swift-app` :
 
 ```sh
-xcodebuild -project watchos/LumarisWatch.xcodeproj -scheme LumarisWatch \
-  -destination 'generic/platform=watchOS Simulator' CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project Lumaris.xcodeproj -target LumarisWatch \
+  -sdk watchsimulator CODE_SIGNING_ALLOWED=NO build
 ```
 
-Le projet exige watchOS 10 ou ultérieur. Une soumission App Store doit aussi vérifier la signature de l’app et de son extension de widgets, ainsi que l’identifiant d’équipe configuré dans Xcode.
+L’app Watch est embarquée dans l’app iPhone (cibles `LumarisWatch` et `LumarisWatchWidgets` de `Lumaris.xcodeproj`) et part avec elle sur l’App Store. Ses identifiants sont `com.danielersen.lumaris.watchkitapp` et `com.danielersen.lumaris.watchkitapp.widgets`. Ses numéros de version et de build doivent rester identiques à ceux de l’iPhone.
+
+L’ancien projet `watchos/LumarisWatch.xcodeproj` n’est plus utilisé. Le projet exige watchOS 10 ou ultérieur.

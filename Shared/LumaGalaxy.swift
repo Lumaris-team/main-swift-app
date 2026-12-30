@@ -1,4 +1,6 @@
+#if os(iOS)
 import ActivityKit
+#endif
 import SwiftUI
 
 enum LumaPalette: String, CaseIterable, Identifiable {
@@ -302,9 +304,11 @@ struct LumaGalaxy: View {
     }
 }
 
+#if os(iOS)
 struct LumaActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable { var phase: LumaActivityPhase }
     var palette: String
     var startedAt: Date
 }
+#endif
 

@@ -27,17 +27,24 @@ struct WatchProvider: TimelineProvider {
 
 private let accent = Color(red: 0.435, green: 0.831, blue: 0.949)
 
+private extension View {
+    /// Lien profond et fond de conteneur, exigé par WidgetKit depuis watchOS 10.
+    func complication(_ destination: WidgetDestination) -> some View {
+        widgetURL(destination.url)
+            .containerBackground(for: .widget) { Color.clear }
+    }
+}
+
 // MARK: - 1. Aujourd'hui (tâches dues + prochain test + devoirs)
 
 struct TodayWatchWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "TodayWatchWidget", provider: WatchProvider()) { entry in
-            TodayWatchView(entry: entry)
+            TodayWatchView(entry: entry).complication(.home)
         }
         .configurationDisplayName("Aujourd'hui")
         .description("Tâches dues, prochain test et devoirs en un coup d'œil.")
         .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline, .accessoryCorner])
-        .widgetURL(WidgetDestination.home.url)
     }
 }
 
@@ -62,7 +69,6 @@ struct TodayWatchView: View {
                 Text("\(snap?.tasksDueToday ?? 0)")
             }
             .gaugeStyle(.accessoryCircular)
-            .accessoryWidgetBackground()
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Label("AUJOURD'HUI", systemImage: "sun.max.fill")
@@ -85,12 +91,11 @@ struct TodayWatchView: View {
 struct TasksWatchWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "TasksWatchWidget", provider: WatchProvider()) { entry in
-            TasksWatchView(entry: entry)
+            TasksWatchView(entry: entry).complication(.tasks)
         }
         .configurationDisplayName("Tâches")
         .description("Compteur de tâches restantes et prochaines échéances.")
         .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline, .accessoryCorner])
-        .widgetURL(WidgetDestination.tasks.url)
     }
 }
 
@@ -115,7 +120,6 @@ struct TasksWatchView: View {
                 Text("\(snap?.tasksRemaining ?? 0)")
             }
             .gaugeStyle(.accessoryCircular)
-            .accessoryWidgetBackground()
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Label("TÂCHES", systemImage: "checklist").font(.caption2.weight(.bold)).foregroundStyle(accent)
@@ -136,12 +140,11 @@ struct TasksWatchView: View {
 struct GradesWatchWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "GradesWatchWidget", provider: WatchProvider()) { entry in
-            GradesWatchView(entry: entry)
+            GradesWatchView(entry: entry).complication(.grades)
         }
         .configurationDisplayName("Notes")
         .description("Dernière note et moyenne ÉcoleDirecte.")
         .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline, .accessoryCorner])
-        .widgetURL(WidgetDestination.grades.url)
     }
 }
 
@@ -170,7 +173,6 @@ struct GradesWatchView: View {
                 Text(snap?.average.map { String(format: "%.1f", $0) } ?? "—")
             }
             .gaugeStyle(.accessoryCircular)
-            .accessoryWidgetBackground()
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Label("NOTES", systemImage: "chart.bar.fill").font(.caption2.weight(.bold)).foregroundStyle(.green)
@@ -200,12 +202,11 @@ struct GradesWatchView: View {
 struct FlashcardsWatchWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "FlashcardsWatchWidget", provider: WatchProvider()) { entry in
-            FlashcardsWatchView(entry: entry)
+            FlashcardsWatchView(entry: entry).complication(.review)
         }
         .configurationDisplayName("Flashcards")
         .description("Cartes SM-2 à réviser aujourd'hui.")
         .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline, .accessoryCorner])
-        .widgetURL(WidgetDestination.review.url)
     }
 }
 
@@ -230,7 +231,6 @@ struct FlashcardsWatchView: View {
                 Text("\(snap?.cardsDue ?? 0)")
             }
             .gaugeStyle(.accessoryCircular)
-            .accessoryWidgetBackground()
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Label("FLASHCARDS", systemImage: "rectangle.on.rectangle.angled")
@@ -251,12 +251,11 @@ struct FlashcardsWatchView: View {
 struct HomeworkWatchWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "HomeworkWatchWidget", provider: WatchProvider()) { entry in
-            HomeworkWatchView(entry: entry)
+            HomeworkWatchView(entry: entry).complication(.homework)
         }
         .configurationDisplayName("Devoirs")
         .description("Devoirs ÉcoleDirecte non faits et prochaine échéance.")
         .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline, .accessoryCorner])
-        .widgetURL(WidgetDestination.homework.url)
     }
 }
 
@@ -281,7 +280,6 @@ struct HomeworkWatchView: View {
                 Text("\(snap?.homeworkOpen ?? 0)")
             }
             .gaugeStyle(.accessoryCircular)
-            .accessoryWidgetBackground()
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Label("DEVOIRS", systemImage: "book.fill").font(.caption2.weight(.bold)).foregroundStyle(.orange)
@@ -302,12 +300,11 @@ struct HomeworkWatchView: View {
 struct CoursesWatchWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "CoursesWatchWidget", provider: WatchProvider()) { entry in
-            CoursesWatchView(entry: entry)
+            CoursesWatchView(entry: entry).complication(.planning)
         }
         .configurationDisplayName("Cours du jour")
         .description("Les cours d'aujourd'hui et le prochain horaire.")
         .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline, .accessoryCorner])
-        .widgetURL(WidgetDestination.planning.url)
     }
 }
 
@@ -345,7 +342,6 @@ struct CoursesWatchView: View {
                 Text("\(count)")
             }
             .gaugeStyle(.accessoryCircular)
-            .accessoryWidgetBackground()
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Label("COURS", systemImage: "calendar").font(.caption2.weight(.bold)).foregroundStyle(accent)
@@ -367,12 +363,11 @@ struct CoursesWatchView: View {
 struct NextCourseWatchWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NextCourseWatchWidget", provider: WatchProvider()) { entry in
-            NextCourseWatchView(entry: entry)
+            NextCourseWatchView(entry: entry).complication(.planning)
         }
         .configurationDisplayName("Prochain cours")
         .description("Matière, salle et temps avant le prochain cours.")
         .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline, .accessoryCorner])
-        .widgetURL(WidgetDestination.planning.url)
     }
 }
 
@@ -402,7 +397,6 @@ struct NextCourseWatchView: View {
                 if let course { Text(courseTimerTarget(course), style: .timer) } else { Text("—") }
             }
             .gaugeStyle(.accessoryCircular)
-            .accessoryWidgetBackground()
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Label("PROCHAIN COURS", systemImage: "calendar")
@@ -456,12 +450,11 @@ struct NextCourseWatchView: View {
 struct PomodoroWatchWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "PomodoroWatchWidget", provider: WatchProvider()) { entry in
-            PomodoroWatchView(entry: entry)
+            PomodoroWatchView(entry: entry).complication(.pomodoro)
         }
         .configurationDisplayName("Pomodoro")
         .description("Compte à rebours du minuteur de concentration de la montre.")
         .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline, .accessoryCorner])
-        .widgetURL(WidgetDestination.pomodoro.url)
     }
 }
 
@@ -494,7 +487,6 @@ struct PomodoroWatchView: View {
                 else { Text("Focus") }
             }
             .gaugeStyle(.accessoryCircular)
-            .accessoryWidgetBackground()
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Label(title.uppercased(), systemImage: "timer")

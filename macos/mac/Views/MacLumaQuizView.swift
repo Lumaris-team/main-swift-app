@@ -301,8 +301,8 @@ struct MacLumaQuizView: View {
             created = MacCreatedQuiz(title: J.optStr(response, "title") ?? subjectName,
                                      code: code, fetchKey: key,
                                      questionCount: J.int(response, "questions_count") > 0 ? J.int(response, "questions_count") : count,
-                                     formats: J.array(response["formats"]).compactMap { $0 as? String },
-                                     ttl: J.int(response, "ttl_seconds", fallback: 21_600))
+                                     formats: (response["formats"] as? [Any] ?? []).compactMap { $0 as? String },
+                                     ttl: J.int(response, "ttl_seconds") > 0 ? J.int(response, "ttl_seconds") : 21_600)
         } catch {
             self.error = error.localizedDescription
         }

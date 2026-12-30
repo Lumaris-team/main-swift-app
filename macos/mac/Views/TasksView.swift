@@ -439,7 +439,7 @@ private struct TaskRow: View {
 
     private var checkIcon: some View {
         Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-            .foregroundStyle(isDone ? .green : .secondary)
+            .foregroundStyle(isDone ? Color.green : Color.secondary)
             .font(.title3)
             .frame(width: 40, height: 40, alignment: .top)
             .contentTransition(.symbolEffect(.replace))
@@ -470,7 +470,7 @@ private struct TaskRow: View {
                         if let d = J.rowDate(entry.row, entry.table) {
                             Label(J.fmtDate(d), systemImage: "calendar")
                                 .font(.caption)
-                                .foregroundStyle(dueBucket == "overdue" ? .red : .secondary)
+                                .foregroundStyle(dueBucket == "overdue" ? Color.red : Color.secondary)
                         }
                         if J.int(entry.row, "chapter_id") > 0 {
                             Text(store.chapterName(J.int(entry.row, "chapter_id")))

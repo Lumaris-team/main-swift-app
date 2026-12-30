@@ -12,7 +12,6 @@ Ces points peuvent bloquer l'envoi ou provoquer un refus.
 | ÉcoleDirecte | L'app utilise un service tiers et se présente comme son app mobile (`EDMOBILE`). Règle 5.2.2 | Obtenir une autorisation écrite d'Aplim. C'est le risque de refus le plus sérieux |
 | Envoi de données à des IA tierces | Règle 5.1.2 : le dire clairement et demander l'accord avant l'envoi | Ajouter un écran d'accord avant le premier usage de Luma et de l'assistant, avec le nom des fournisseurs |
 | Suppression du compte | Obligatoire dans l'app si un compte peut y être créé (règle 5.1.1) | La création se fait sur le site ; prévoir quand même un accès à la suppression, il n'y en a pas aujourd'hui dans les réglages |
-| Apple Watch | L'app Watch est un projet séparé, déclaré `WKWatchOnly`. Elle ne s'installe donc pas encore depuis l'iPhone | Dans Xcode, ajouter la cible Watch au projet iOS, l'intégrer (« Embed Watch Content »), retirer `WKWatchOnly` et ajouter `WKCompanionAppBundleIdentifier` = `com.danielersen.lumaris`. L'identifiant doit commencer par celui de l'app iPhone, par exemple `com.danielersen.lumaris.watchkitapp` |
 
 ### Réactiver Temps d'écran après la v1
 
@@ -41,8 +40,8 @@ Les fichiers restent sur le Mac et disparaissent du dépôt au prochain commit.
 Sur developer.apple.com → Certificates, Identifiers & Profiles :
 
 1. Identifiant `com.danielersen.lumaris` : activer App Groups, Associated Domains et Push Notifications.
-2. Identifiant `com.danielersen.lumaris.mac` : App Groups, Associated Domains et Push Notifications.
-3. Extensions (`.widgets`, `.fileprovider`, `.mac.widgets`) : App Groups.
+2. Identifiant `com.danielersen.lumaris.watchkitapp` : App Groups et Push Notifications.
+3. Extensions (`.widgets`, `.fileprovider`, `.macwidgets`, `.watchkitapp.widgets`) : App Groups.
 4. Keys → créer une clé APNs. Télécharger le fichier `.p8` (une seule fois possible) et noter son Key ID.
 
 Installer ensuite la clé côté serveur, dans `crons-client-worker` :
@@ -69,7 +68,7 @@ Tant que l'étape 1 n'est pas faite, l'enregistrement d'un appareil parent est r
 
 Depuis le 28 avril 2026, l'envoi exige Xcode 26 ou plus récent avec les SDK 26.
 
-1. Ouvrir `Lumaris.xcodeproj`, choisir un vrai iPhone, puis ⌘B et ⌘R. Refaire de même avec `macos/LumarisMac.xcodeproj`.
+1. Ouvrir `Lumaris.xcodeproj`, choisir un vrai iPhone, puis ⌘B et ⌘R : l'app Watch est compilée en même temps (composant watchOS nécessaire : Xcode → Settings → Components). Refaire de même avec `macos/LumarisMac.xcodeproj`.
 2. Tester sur un vrai appareil :
    - Luma : voix audible, y compris en mode silencieux, et volume du téléphone inchangé ;
    - Luma : fermer puis rouvrir l'écran, la discussion revient si elle a moins de 5 heures ;
@@ -78,11 +77,11 @@ Depuis le 28 avril 2026, l'envoi exige Xcode 26 ou plus récent avec les SDK 26.
 
 Les liens LumaQuiz ne s'ouvrent dans l'app qu'une fois le site déployé et l'app réinstallée.
 
-## 6. Créer les fiches dans App Store Connect
+## 6. Créer la fiche commune dans App Store Connect
 
-1. Mes apps → + → Nouvelle app. Plateforme iOS, français, identifiant `com.danielersen.lumaris`, SKU `lumaris-ios`.
-2. Créer une seconde fiche macOS avec `com.danielersen.lumaris.mac`, SKU `lumaris-mac`. Les deux identifiants étant différents, ce sont deux apps distinctes.
-3. Dans Informations sur l'app, relever l'« Apple ID » numérique de chaque fiche et le reporter dans `main-website/wrangler.jsonc` (`APPLE_IOS_APP_ID` et `APPLE_MAC_APP_ID`) **le jour où l'app est disponible**. Le site active alors les boutons d'installation et la bannière de Safari.
+1. Mes apps → + → Nouvelle app. Cocher iOS **et** macOS, français, identifiant `com.danielersen.lumaris`, SKU `lumaris-ios`. Si la fiche iOS existe déjà, y ajouter la plateforme macOS.
+2. L'Apple Watch n'a pas de case : elle est envoyée avec l'app iPhone.
+3. Dans Informations sur l'app, relever l'« Apple ID » numérique et reporter le même numéro deux fois dans `main-website/wrangler.jsonc` (`APPLE_IOS_APP_ID` et `APPLE_MAC_APP_ID`) **le jour où l'app est disponible**. Le site active alors les boutons d'installation et la bannière de Safari.
 
 ### Textes prêts à coller
 
@@ -110,6 +109,7 @@ Les faire sur la version envoyée, avec un compte fictif (dans le simulateur : �
 | iPhone 6,9 pouces | 1320 × 2868 |
 | iPad 13 pouces | 2064 × 2752 |
 | Mac | 2880 × 1800 |
+| Apple Watch | 416 × 496 (Series 10 à 12) ou une autre taille acceptée, la même partout |
 
 Les sources consultées ne s'accordent pas sur la taille d'iPhone obligatoire : préparer les deux évite tout blocage. Ordre conseillé : accueil, tâches, chapitre avec flashcards, planning, notes, Luma, widgets.
 
@@ -135,7 +135,7 @@ Les identifiants se saisissent dans App Store Connect, jamais dans ce fichier.
 
 ## 7. Envoyer
 
-1. Dans Xcode : Any iOS Device → Product → Archive.
+1. Dans Xcode : Any iOS Device → Product → Archive (contient l'app Watch). Puis `macos/LumarisMac.xcodeproj` : Any Mac → Product → Archive. Chaque archive est envoyée séparément, vers la même fiche.
 2. Organizer → Validate App, corriger, puis Distribute App → App Store Connect.
 3. Répondre à la question sur le chiffrement selon l'usage réel de l'app.
 4. TestFlight : installer cette version et refaire les tests du point 5. Les notifications passent alors par le serveur Apple de production.
