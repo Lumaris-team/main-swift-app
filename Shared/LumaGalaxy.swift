@@ -61,6 +61,7 @@ private struct LumaGalaxyParticle {
 final class LumaDragBox {
     var yaw = 0.0
     var pitch = 0.0
+    var smoothedVoice = 0.0
     var dragging = false
     var anchorYaw = 0.0
     var anchorPitch = 0.0
@@ -85,7 +86,7 @@ struct LumaGalaxy: View {
     private var animationSpeed: Double {
         switch phase {
         case .listening: 0.32
-        case .hearing: 0.55 + min(1, max(0, voiceLevel)) * 1.65
+        case .hearing: 0.32 + dragBox.smoothedVoice * 0.32
         case .thinking: 1.30
         case .speaking: 0.38
         }
@@ -203,19 +204,19 @@ struct LumaGalaxy: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animates)) { timeline in
             let speed = animationSpeed
-            let activeVoice = min(1, max(0, voiceLevel))
+            let activeVoice = dragBox.smoothedVoice
             Canvas { context, size in
                 let canvasWidth = Double(size.width)
                 let canvasHeight = Double(size.height)
                 let t = motionTime
                 let scale = min(canvasWidth / 3.72, canvasHeight / 2.48)
                 let exploratory = 1 - facingBlend
-                let yaw = (rotationAngle + sin(t * 0.21) * 0.045 + smoothNoise(t * 0.78, seed: 4.1) * 0.48 * thinkingBlend + activeVoice * 0.12) * exploratory + dragBox.yaw
-                let pitch = (sin(t * 0.17) * 0.032 + smoothNoise(t * 1.07, seed: 8.7) * 0.28 * thinkingBlend + activeVoice * 0.10) * exploratory + dragBox.pitch
+                let yaw = (rotationAngle + sin(t * 0.21) * 0.045 + smoothNoise(t * 0.78, seed: 4.1) * 0.48 * thinkingBlend + activeVoice * 0.025) * exploratory + dragBox.yaw
+                let pitch = (sin(t * 0.17) * 0.032 + smoothNoise(t * 1.07, seed: 8.7) * 0.28 * thinkingBlend + activeVoice * 0.018) * exploratory + dragBox.pitch
                 let roll = (sin(t * 0.13) * 0.025 + smoothNoise(t * 0.56, seed: 13.2) * 0.22 * thinkingBlend) * exploratory
                 let driftX = smoothNoise(t * 1.18, seed: 19.4) * 0.028 * thinkingBlend * exploratory
                 let driftY = smoothNoise(t * 0.91, seed: 23.8) * 0.020 * thinkingBlend * exploratory
-                let pulse = 1 + sin(t * 1.6) * 0.012 + activeVoice * 0.07
+                let pulse = 1 + sin(t * 1.6) * 0.012 + activeVoice * 0.015
                 let cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch), cr = cos(roll), sr = sin(roll)
                 let colors = palette.gradient
                 // Source-over : jamais de bloom additif — le modèle ne doit pas
@@ -242,7 +243,7 @@ struct LumaGalaxy: View {
                     let py = canvasHeight / 2 + (driftY + rotated.1 * pulse * 0.70) * scale * depth
                     // Formule des bords appliquée à toute la galaxie — points
                     // aussi grands et doux que sur le web.
-                    let dotRadius = max(minDot, (0.95 + p.brightness * 1.25 + activeVoice * 0.8) * (0.82 + depth * 0.2))
+                    let dotRadius = max(minDot, (0.95 + p.brightness * 1.25 + activeVoice * 0.12) * (0.82 + depth * 0.2))
                     let alpha = min(0.98, (0.29 + p.brightness * 0.65) * (0.72 + max(0, rotated.2) * 0.22) * alphaScale)
                     let colorIndex = gradientIndex(u: p.u, v: p.v, t: t)
                     let alphaBucket = min(alphaLevels - 1, max(0, Int((alpha * Double(alphaLevels)).rounded())))
@@ -287,6 +288,9 @@ struct LumaGalaxy: View {
             .onChange(of: timeline.date) { previous, current in
                 let delta = min(0.1, max(0, current.timeIntervalSince(previous)))
                 motionTime += delta * speed
+                let targetVoice = min(1, max(0, voiceLevel))
+                let smoothing = 1 - exp(-delta * (targetVoice > dragBox.smoothedVoice ? 3.8 : 2.2))
+                dragBox.smoothedVoice += (targetVoice - dragBox.smoothedVoice) * smoothing
                 let target = phase == .thinking ? 1.0 : 0.0
                 thinkingBlend += (target - thinkingBlend) * min(1, delta * 2.7)
                 let faceTarget = phase == .speaking ? 1.0 : 0.0
@@ -294,7 +298,7 @@ struct LumaGalaxy: View {
                 if phase == .speaking {
                     rotationAngle *= exp(-delta * 4.4)
                 } else if !dragBox.dragging {
-                    let turnRate = phase == .thinking ? 0.62 : 0.10 + activeVoice * 0.44
+                    let turnRate = phase == .thinking ? 0.62 : 0.10 + activeVoice * 0.09
                     rotationAngle = (rotationAngle + delta * turnRate * speed).truncatingRemainder(dividingBy: 2 * .pi)
                 }
                 if !dragBox.dragging {

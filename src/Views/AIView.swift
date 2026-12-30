@@ -431,7 +431,7 @@ struct AIView: View {
                 // le message optimiste, comme sur le site.
                 if let lastUser = messages.lastIndex(where: { $0.role == "user" }) {
                     if let cid = conversationId {
-                        try? await store.api.aiTruncateConversation(cid, role: "user", content: messages[lastUser].text)
+                        _ = try? await store.api.aiTruncateConversation(cid, role: "user", content: messages[lastUser].text)
                     }
                     messages.remove(at: lastUser)
                 }

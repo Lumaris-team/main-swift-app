@@ -40,6 +40,7 @@ struct LumaAssistantView: View {
     @State private var isGalaxyPressed = false
     @State private var error: String?
     @State private var stoppedByUser = false
+    @State private var pauseVoiceAfterSilence = false
     @State private var listenOnlyMode = false
     @State private var writePolicy = "confirm_written"
     @State private var initiative = "balanced"
@@ -99,6 +100,16 @@ struct LumaAssistantView: View {
         .sheet(isPresented: $showConversations) { conversationSheet }
         .task {
             voice.onFinalTranscript = { text in
+                if voice.silenceExpired {
+                    pauseVoiceAfterSilence = true
+                    if listenOnlyMode {
+                        lockedTranscript = [lockedTranscript, text].filter { !$0.isEmpty }.joined(separator: " ")
+                        statusText = "MIC EN PAUSE · TOUCHE POUR REPRENDRE"
+                        phase = nil
+                        activity.stop()
+                        return
+                    }
+                }
                 if let pending, pending.confirmationMode == "confirm_voice" {
                     let answer = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                     if answer.hasPrefix("oui") || answer.hasPrefix("ok") || answer.hasPrefix("confirme") || answer.hasPrefix("enregistre") {
@@ -121,6 +132,13 @@ struct LumaAssistantView: View {
                 }
             }
             voice.onRecognitionFailure = { message in
+                if listenOnlyMode && message.hasPrefix("Micro en pause après 20 secondes") {
+                    error = nil
+                    statusText = "MIC EN PAUSE · TOUCHE POUR REPRENDRE"
+                    phase = nil
+                    activity.stop()
+                    return
+                }
                 if listenOnlyMode && message.hasPrefix("Je ne t’ai pas entendue") {
                     Task { await startListeningForCurrentMode() }
                     return
@@ -137,7 +155,7 @@ struct LumaAssistantView: View {
                 activity.update(phase: next)
             }
             voice.onSpeechFinished = {
-                guard voiceMode, !stoppedByUser, !isLoading, !speechMuted else { phase = nil; return }
+                guard voiceMode, !stoppedByUser, !isLoading, !speechMuted, !pauseVoiceAfterSilence else { phase = nil; return }
                 if let pending, pending.confirmationMode == "direct" {
                     autoConfirmDirect = false
                     Task { await confirm(pending, yes: true) }
@@ -260,7 +278,7 @@ struct LumaAssistantView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 }
                 if voice.isListening {
-                    Text(listenOnlyMode ? "Aucune réponse avant le déverrouillage" : "Envoi après 3 secondes de silence")
+                    Text(listenOnlyMode ? "Aucune réponse avant le déverrouillage" : "Luma détecte la fin de ta phrase · pause après 20 s")
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
                 // Les commandes sont repoussées vers le bas : ce spacer absorbe
@@ -701,6 +719,7 @@ struct LumaAssistantView: View {
             voice.finishListening()
             return
         }
+        pauseVoiceAfterSilence = false
         stoppedByUser = false
         sessionEpoch += 1
         voice.stopAll()
@@ -716,6 +735,7 @@ struct LumaAssistantView: View {
 
     private func startListeningForCurrentMode() async {
         guard voiceMode, !stoppedByUser, !isLoading else { return }
+        pauseVoiceAfterSilence = false
         hideLiveReply()
         if voice.isSpeaking { voice.stopSpeaking() }
         if !voice.isListening { await voice.startListening() }
@@ -730,6 +750,7 @@ struct LumaAssistantView: View {
 
     private func toggleListenOnly() {
         if !voiceMode { voiceMode = true }
+        pauseVoiceAfterSilence = false
         stoppedByUser = false
         if listenOnlyMode {
             let current = voice.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -818,7 +839,7 @@ struct LumaAssistantView: View {
                 activeRequestID = nil
                 activeRequest = nil
                 isLoading = false
-                if voiceMode && !listenOnlyMode && fromVoice && !stoppedByUser {
+                if voiceMode && !listenOnlyMode && fromVoice && !stoppedByUser && !pauseVoiceAfterSilence {
                     if pending?.confirmationMode == "direct" {
                         if speechMuted { autoConfirmDirect = false; if let item = pending { Task { await confirm(item, yes: true) } } }
                     } else if pending?.confirmationMode == "confirm_voice" {

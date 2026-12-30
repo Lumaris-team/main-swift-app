@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// un deep-link widget une fois SwiftUI prêt.
     func application(_ application: UIApplication,
                      performActionFor shortcutItem: UIApplicationShortcutItem,
-                     withCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+                     completionHandler: @escaping (Bool) -> Void) {
         let key = shortcutItem.type.split(separator: ".").last.map(String.init) ?? ""
         if let dest = WidgetDestination(rawValue: key) {
             ShortcutRouter.shared.pending = dest

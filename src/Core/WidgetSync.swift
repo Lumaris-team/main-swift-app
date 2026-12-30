@@ -376,9 +376,8 @@ enum WidgetSync {
             } else {
                 for (weekKey, weekLabel) in [("semaineA", "A"), ("semaineB", "B")] {
                     guard let week = J.dict(t[weekKey]) else { continue }
-                    for (dayIndex, dayName) in dayOrder.enumerated() {
+                    for dayName in dayOrder {
                         for c in J.array(week[dayName]) where isCancelled(c) {
-                            let day = cal.date(byAdding: .day, value: (weekLabel == "A" ? 0 : 7) + dayIndex, to: monday)!
                             cancelled.append([
                                 "week": weekLabel, "day": dayName,
                                 "subject": courseSubject(c),

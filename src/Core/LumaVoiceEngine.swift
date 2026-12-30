@@ -9,6 +9,7 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
     @Published private(set) var transcript = ""
     @Published private(set) var inputLevel = 0.0
     @Published private(set) var isVoiceActive = false
+    private(set) var silenceExpired = false
     @Published var error: String?
     var onFinalTranscript: ((String) -> Void)?
     var onRecognitionFailure: ((String) -> Void)?
@@ -73,6 +74,8 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
             error = nil
             inputLevel = 0
             isVoiceActive = false
+            silenceExpired = false
+            lastSilenceArm = 0
             isListening = true
             armSilenceTimeout()
             recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, failure in
@@ -92,13 +95,17 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
                     return
                 }
                 let text = result.bestTranscription.formattedString
+                let isFinal = result.isFinal
                 Task { @MainActor in
                     guard let self, self.isListening, self.listeningGeneration == generation else { return }
                     if text != self.transcript {
                         self.transcript = text
-                        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            self.armSilenceTimeout()
-                        }
+                    }
+                    // Speech.framework marks the end of a recognized utterance.
+                    // Use that endpoint instead of making every speaker wait for
+                    // an arbitrary silence timer after their sentence.
+                    if isFinal, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.finishListening()
                     }
                 }
             }
@@ -127,13 +134,16 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
     }
 
     /// Ends the current utterance and submits its final transcript immediately.
-    /// Automatic completion calls this after three seconds without recognized words.
-    func finishListening() {
+    /// The silence watchdog calls this only after twenty seconds without speech.
+    func finishListening(silenceExpired: Bool = false) {
         guard isListening else { return }
+        self.silenceExpired = silenceExpired
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         stopListening(cancel: true)
         guard !text.isEmpty else {
-            let message = "Je ne t’ai pas entendue. Réessaie quand tu veux."
+            let message = silenceExpired
+                ? "Micro en pause après 20 secondes sans parole."
+                : "Je ne t’ai pas entendue. Réessaie quand tu veux."
             error = message
             onRecognitionFailure?(message)
             return
@@ -211,9 +221,12 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
     private func armSilenceTimeout() {
         silenceTask?.cancel()
         silenceTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+            do { try await Task.sleep(nanoseconds: 20_000_000_000) } catch { return }
             guard !Task.isCancelled, let self, self.isListening else { return }
-            self.finishListening()
+            if self.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.error = "Micro en pause après 20 secondes sans parole."
+            }
+            self.finishListening(silenceExpired: true)
         }
     }
 
@@ -222,7 +235,7 @@ final class LumaVoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDele
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastMeterUpdate >= 0.07 else { return }
         lastMeterUpdate = now
-        inputLevel = min(1, max(0, rawLevel * 12))
+        inputLevel = min(1, max(0, rawLevel * 9))
         let activeThreshold = 0.025
         if rawLevel >= activeThreshold {
             lastVoiceActivity = now

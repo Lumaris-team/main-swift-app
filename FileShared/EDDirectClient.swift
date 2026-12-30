@@ -173,7 +173,7 @@ enum EDDirectClient {
     }
 
     static func upload(_ bytes:Data,filename:String,parent:String,domain:String) async throws {
-        let session = try localSession(domain:domain)
+        _ = try localSession(domain:domain)
         try validPath(parent,domain:domain,scope:"E")
         let boundary = "LumarisEDBoundary\(UUID().uuidString)"
         let escaped = filename.replacingOccurrences(of:"\"",with:"%22").replacingOccurrences(of:"\r",with:"").replacingOccurrences(of:"\n",with:"")
