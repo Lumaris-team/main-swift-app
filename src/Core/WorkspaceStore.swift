@@ -18,6 +18,7 @@ final class WorkspaceStore: ObservableObject {
         ("reminder", "Rappel"), ("push_tasks", "Notifications"), ("duration", "Durée estimée"),
         ("steps", "Étapes"), ("urls", "Liens"), ("attachements_id", "Pièces jointes"),
         ("is_homework", "Marqueur devoir"), ("after_class", "Après le cours"),
+        ("allow_luma_to_do_it", "Action réalisable par Luma"),
         ("scope", "Domaine"), ("daypart", "Moment de la journée"), ("chapter_part_id", "Partie du chapitre"),
         ("ai_comments", "Commentaire IA"), ("homeworks_id", "Devoir ÉcoleDirecte"), ("ed_blocks", "Interactions ÉcoleDirecte"),
         ("frequency", "Récurrence"), ("periods", "Périodes incluses"), ("excludes_periods", "Périodes exclues"),

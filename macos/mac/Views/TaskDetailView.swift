@@ -330,6 +330,7 @@ struct TaskEditorView: View {
     @State private var remindDate = Date()
     @State private var remind = false
     @State private var isHomework = false
+    @State private var allowLumaToDoIt = false
     @State private var pushTasks = false
     @State private var isDone = false
     @State private var subjectId = 0
@@ -439,6 +440,14 @@ struct TaskEditorView: View {
                     }
                     Toggle("Devoir", isOn: $isHomework)
                     Toggle("Notifications push", isOn: $pushTasks)
+                }
+
+                if ["tasks", "repeat_tasks"].contains(table), store.taskFieldIsVisible("allow_luma_to_do_it") {
+                    Section("Luma") {
+                        Toggle("Luma peut s’en charger", isOn: $allowLumaToDoIt)
+                        Text("Autorise Luma à réaliser l’action décrite par cette tâche. Cela ne coche pas la tâche comme terminée.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
 
                 Section("Planification") {
@@ -577,6 +586,7 @@ struct TaskEditorView: View {
         steps = parseSteps(row["steps"])
         isDone = J.rowDone(row, table)
         isHomework = J.bool(row, "is_homework")
+        allowLumaToDoIt = J.bool(row, "allow_luma_to_do_it")
         pushTasks = J.bool(row, "push_tasks")
         remind = J.bool(row, "remind")
         subjectId = J.int(row, "subject_id")
@@ -751,6 +761,9 @@ struct TaskEditorView: View {
             "frequency": frequency,
             "duration": durHours * 60 + durMinutes,
         ]
+        if ["tasks", "repeat_tasks"].contains(table), store.taskFieldIsVisible("allow_luma_to_do_it") {
+            f["allow_luma_to_do_it"] = allowLumaToDoIt ? 1 : 0
+        }
         if hasDate {
             let iso = ISO8601DateFormatter()
             iso.formatOptions = [.withInternetDateTime]

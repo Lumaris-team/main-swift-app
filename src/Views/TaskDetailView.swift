@@ -838,6 +838,7 @@ struct TaskEditorView: View {
     @State private var reminderMode = "none"   // none|day_before|same_day|custom
     @State private var reminderTime = Date()
     @State private var isHomework = false
+    @State private var allowLumaToDoIt = false
     @State private var pushTasks = false
     @State private var afterClass = false
     @State private var isDone = false
@@ -1071,6 +1072,14 @@ struct TaskEditorView: View {
                         if store.taskFieldIsVisible("after_class") { Toggle("Après le cours", isOn: $afterClass) }
                     }
                     if store.taskFieldIsVisible("push_tasks") { Toggle("Notifications push", isOn: $pushTasks) }
+                }
+
+                if ["tasks", "repeat_tasks"].contains(taskTable), store.taskFieldIsVisible("allow_luma_to_do_it") {
+                    Section("Luma") {
+                        Toggle("Luma peut s’en charger", isOn: $allowLumaToDoIt)
+                        Text("Autorise Luma à réaliser l’action décrite par cette tâche. Cela ne coche pas la tâche comme terminée.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
 
                 Section("Planification") {
@@ -1386,6 +1395,7 @@ struct TaskEditorView: View {
         aiComments = J.str(row, "ai_comments")
         isDone = J.rowDone(row, table)
         isHomework = J.bool(row, "is_homework")
+        allowLumaToDoIt = J.bool(row, "allow_luma_to_do_it")
         pushTasks = J.bool(row, "push_tasks")
         afterClass = J.int(row, "after_class") == 1
         scope = J.str(row, "scope").isEmpty ? "school" : J.str(row, "scope")
@@ -1465,6 +1475,7 @@ struct TaskEditorView: View {
         if !s("scope").isEmpty { scope = s("scope") }
         if !s("path").isEmpty { path = s("path") }
         if J.bool(p, "is_homework") { isHomework = true }
+        if J.bool(p, "allow_luma_to_do_it") { allowLumaToDoIt = true }
         if J.bool(p, "after_class") { afterClass = true }
         if J.bool(p, "push_tasks") { pushTasks = true }
         if J.int(p, "duration") > 0 { durHours = J.int(p, "duration") / 60; durMinutes = J.int(p, "duration") % 60 }
@@ -1878,6 +1889,9 @@ struct TaskEditorView: View {
             "urls": linesJSON(urlsText),
             "additional_data": mergedAdditionalData(),
         ]
+        if ["tasks", "repeat_tasks"].contains(taskTable), store.taskFieldIsVisible("allow_luma_to_do_it") {
+            f["allow_luma_to_do_it"] = allowLumaToDoIt ? 1 : 0
+        }
         if isRepeat {
             f["periods"] = periodRangesJSON(includedPeriods, legacy: legacyIncludedPeriods)
             f["excludes_periods"] = periodRangesJSON(excludedPeriods, legacy: legacyExcludedPeriods)
