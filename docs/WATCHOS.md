@@ -37,4 +37,6 @@ xcodebuild -project Lumaris.xcodeproj -target LumarisWatch \
 
 L’app Watch est embarquée dans l’app iPhone (cibles `LumarisWatch` et `LumarisWatchWidgets` de `Lumaris.xcodeproj`) et part avec elle sur l’App Store. Ses identifiants sont `com.danielersen.lumaris.watchkitapp` et `com.danielersen.lumaris.watchkitapp.widgets`. Ses numéros de version et de build doivent rester identiques à ceux de l’iPhone.
 
+L’icône de la montre est `watchos/watch/WatchIcon.icon` (Xcode 26 ou ultérieur) : logo à 68 % sur fond noir. La taille se règle avec `scale` dans `icon.json`, ou dans Icon Composer.
+
 L’ancien projet `watchos/LumarisWatch.xcodeproj` n’est plus utilisé. Le projet exige watchOS 10 ou ultérieur.
