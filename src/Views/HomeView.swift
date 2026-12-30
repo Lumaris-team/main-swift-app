@@ -17,6 +17,15 @@ struct HomeView: View {
     @State private var homeworkOpen = 0
     @State private var homeworkItems: [(title: String, subject: String, date: String)] = []
     @State private var recentMarks: [(subject: String, title: String, value: String, date: String)] = []
+    /// Cours de demain (emploi du temps ED) — début, fin, nombre, heures.
+    @State private var tomorrowStats: TomorrowStats?
+
+    private struct TomorrowStats {
+        var start: String
+        var end: String
+        var count: Int
+        var minutes: Int
+    }
 
     private var greetingName: String {
         guard let name = firstName?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return "vous" }
@@ -75,6 +84,7 @@ struct HomeView: View {
                         EDLoginErrorNotice(message: error)
                     }
                     kpiStrip
+                    tomorrowRow
                     weekPanel
                     panelsGrid
                     quickLinks
@@ -161,6 +171,79 @@ struct HomeView: View {
         .padding(.vertical, 10)
         .themeCard(padding: 0)
         .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Demain
+
+    /// Bloc carré (heures de cours) + bloc rectangulaire (début → fin,
+    /// nombre de cours) pour demain — mêmes `.themeCard` que les autres.
+    @ViewBuilder
+    private var tomorrowRow: some View {
+        if let t = tomorrowStats {
+            HStack(spacing: 8) {
+                VStack(spacing: 4) {
+                    Image(systemName: "clock").font(.caption).foregroundStyle(.blue)
+                    Text(t.count > 0 ? Self.fmtHours(t.minutes) : "—")
+                        .font(.headline.bold().monospacedDigit())
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                    Text("Demain").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .frame(width: 74, height: 74)
+                .themeCard(padding: 0)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(t.count > 0 && !t.start.isEmpty ? "\(t.start) → \(t.end)" : "—")
+                        .font(.headline.bold().monospacedDigit())
+                    Text(t.count > 0 ? "\(t.count) cours" : "Aucun cours")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .themeCard()
+            }
+        }
+    }
+
+    private static func fmtHours(_ minutes: Int) -> String {
+        let h = minutes / 60, m = minutes % 60
+        return m == 0 ? "\(h) h" : "\(h) h \(m)"
+    }
+
+    /// Stats « demain » depuis le miroir emploi du temps — `coursesNext3Months`,
+    /// repli sur la grille semaineA/B des anciens miroirs.
+    private static func tomorrowStats(from resp: [String: Any]?) -> TomorrowStats? {
+        guard let resp else { return nil }
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        guard let tomorrow = cal.date(byAdding: .day, value: 1, to: today) else { return nil }
+        let key = TimetableView.dayKey(tomorrow)
+        var rows = J.array(resp["coursesNext3Months"]).filter {
+            String(J.str($0, "date").prefix(10)) == key
+        }
+        if rows.isEmpty {
+            // Ancien miroir : grille 2 semaines (semaineA/semaineB × jour).
+            let weekday = cal.component(.weekday, from: today)
+            let monday = cal.date(byAdding: .day, value: -(weekday == 1 ? 6 : weekday - 2), to: today) ?? today
+            let delta = cal.dateComponents([.day], from: monday, to: cal.startOfDay(for: tomorrow)).day ?? -1
+            guard (0..<14).contains(delta) else {
+                return TomorrowStats(start: "", end: "", count: 0, minutes: 0)
+            }
+            let days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+            rows = J.array(J.dict(resp[delta < 7 ? "semaineA" : "semaineB"])?[days[delta % 7]])
+        }
+        rows = rows.filter { !(J.bool($0, "isAnnule") || J.str($0, "isAnnule") == "true") }
+        var startMin = Int.max, endMin = -1, minutes = 0
+        for c in rows {
+            guard let s = TimetableView.hmToMin(J.str(c, "horaireDebut")),
+                  let e = TimetableView.hmToMin(J.str(c, "horaireFin")), e > s else { continue }
+            startMin = min(startMin, s)
+            endMin = max(endMin, e)
+            minutes += e - s
+        }
+        func fmt(_ m: Int) -> String { String(format: "%02d:%02d", m / 60, m % 60) }
+        return TomorrowStats(start: startMin == Int.max ? "" : fmt(startMin),
+                             end: endMin < 0 ? "" : fmt(endMin),
+                             count: rows.count, minutes: minutes)
     }
 
     // MARK: - Charge & échéances
@@ -331,7 +414,9 @@ struct HomeView: View {
         guard store.api.isCurrentAccount else { return }
         async let hwReq = try? store.api.ed("homeworks", headers: ["filter": "true"])
         async let marksReq = try? store.api.ed("marks")
-        let (hw, marks) = await (hwReq, marksReq)
+        async let ttReq = try? store.api.ed("timetable", headers: ["filter": "true"])
+        let (hw, marks, tt) = await (hwReq, marksReq, ttReq)
+        tomorrowStats = Self.tomorrowStats(from: tt)
 
         // ----- Devoirs -----
         var items: [(title: String, subject: String, date: String, done: Bool)] = []
