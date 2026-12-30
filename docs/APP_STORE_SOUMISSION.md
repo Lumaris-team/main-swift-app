@@ -41,7 +41,7 @@ Sur developer.apple.com → Certificates, Identifiers & Profiles :
 
 1. Identifiant `com.danielersen.lumaris` : activer App Groups, Associated Domains et Push Notifications.
 2. Identifiant `com.danielersen.lumaris.watchkitapp` : App Groups et Push Notifications.
-3. Extensions (`.widgets`, `.fileprovider`, `.macwidgets`, `.watchkitapp.widgets`) : App Groups.
+3. Extensions (`.widgets`, `.fileprovider`, `.macwidgets`, `.watchkitapp.widgets`) : App Groups. L'extension Safari `.safari` n'a besoin d'aucune capacité.
 4. Keys → créer une clé APNs. Télécharger le fichier `.p8` (une seule fois possible) et noter son Key ID.
 
 Installer ensuite la clé côté serveur, dans `crons-client-worker` :
@@ -129,6 +129,7 @@ Compte parent : [identifiant] / [mot de passe]
 - LumaQuiz : écran de connexion > LumaQuiz, sans compte.
 - Luma : onglet Autres > Luma. Le micro sert uniquement à la reconnaissance vocale.
 - ÉcoleDirecte est facultatif. Les données du compte de démonstration sont fictives.
+- Extension Safari « Lumaris ED Connect » (facultative) : elle agit uniquement sur lumaris.fr.eu.org et permet à l'élève de connecter son propre compte ÉcoleDirecte au site. L'activer dans Réglages > Apps > Safari > Extensions.
 ```
 
 Les identifiants se saisissent dans App Store Connect, jamais dans ce fichier.

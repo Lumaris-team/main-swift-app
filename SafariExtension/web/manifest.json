@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Lumaris ED Connect",
+  "version": "2.0.0",
+  "description": "Connecte ton compte ÉcoleDirecte au site Lumaris, directement depuis ton appareil.",
+  "icons": {
+    "48": "icon.png",
+    "96": "icon.png",
+    "128": "icon.png",
+    "256": "icon.png",
+    "512": "icon.png"
+  },
+  "permissions": ["nativeMessaging", "storage"],
+  "host_permissions": ["https://lumaris.fr.eu.org/*"],
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": false
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://lumaris.fr.eu.org/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_title": "Lumaris ED Connect",
+    "default_icon": "icon.png",
+    "default_popup": "popup.html"
+  }
+}

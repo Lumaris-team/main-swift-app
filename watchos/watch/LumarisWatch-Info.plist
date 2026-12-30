@@ -33,7 +33,7 @@
 	</array>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.education</string>
-	<key>WKWatchKitApp</key>
+	<key>WKApplication</key>
 	<true/>
 	<key>WKCompanionAppBundleIdentifier</key>
 	<string>com.danielersen.lumaris</string>
