@@ -312,23 +312,37 @@ struct SettingsView: View {
 
     private var edBreakSettingsSection: some View {
         Section {
-            Toggle("Ignorer certaines tâches récurrentes pendant les congés ED", isOn: $edBreaksEnabled)
+            Toggle(isOn: $edBreaksEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Suspendre pendant les congés")
+                        .font(.body.weight(.semibold))
+                    Text("Les éléments choisis ne créeront pas d’occurrence sur ces périodes.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .tint(store.theme.accent)
             if edBreakTasks.isEmpty {
                 ContentUnavailableView("Aucune tâche récurrente", systemImage: "repeat", description: Text("Crée d’abord une tâche récurrente dans l’espace de travail."))
                     .frame(maxWidth: .infinity)
             } else {
-                TextField("Rechercher une tâche ou un dossier", text: $edBreakSearch)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                DisclosureGroup("Tâches récurrentes · \(edBreakTaskIds.count) choisie(s)") {
+                DisclosureGroup {
+                    TextField("Rechercher", text: $edBreakSearch)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                     ForEach(Array(filteredEDBreakTasks.enumerated()), id: \.offset) { item in
                         edBreakChoice(task: item.element, set: .tasks)
                     }
                     if filteredEDBreakTasks.isEmpty {
                         Text("Aucun résultat.").font(.footnote).foregroundStyle(.secondary)
                     }
+                } label: {
+                    edBreakDisclosureLabel(
+                        "Tâches précises", subtitle: "Choisir les récurrences à suspendre",
+                        selected: edBreakTasks.filter { edBreakTaskIds.contains(String(J.int($0, "task_id"))) }.count,
+                        total: edBreakTasks.count
+                    )
                 }
-                DisclosureGroup("Dossiers · \(edBreakFolderPaths.count) choisi(s)") {
+                DisclosureGroup {
                     if edBreakFolders.isEmpty {
                         Text("Aucun dossier ne contient de tâche récurrente.").font(.footnote).foregroundStyle(.secondary)
                     } else {
@@ -336,20 +350,38 @@ struct SettingsView: View {
                             edBreakFolderChoice(folder)
                         }
                     }
+                } label: {
+                    edBreakDisclosureLabel(
+                        "Dossiers", subtitle: "Suspendre un dossier entier",
+                        selected: edBreakFolders.filter { edBreakFolderPaths.contains($0.path) }.count,
+                        total: edBreakFolders.count
+                    )
                 }
-                DisclosureGroup("Exceptions · \(edBreakExcludedIds.count)") {
-                    Text("Ces tâches restent actives même si elles appartiennent à un dossier choisi.")
+                DisclosureGroup {
+                    Text("Ces tâches restent actives, même dans un dossier suspendu.")
                         .font(.caption).foregroundStyle(.secondary)
+                    TextField("Rechercher", text: $edBreakSearch)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                     ForEach(Array(filteredEDBreakTasks.enumerated()), id: \.offset) { item in
                         edBreakChoice(task: item.element, set: .excluded)
                     }
+                    if filteredEDBreakTasks.isEmpty {
+                        Text("Aucun résultat.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                } label: {
+                    edBreakDisclosureLabel(
+                        "Exceptions", subtitle: "Garder certaines tâches actives",
+                        selected: edBreakTasks.filter { edBreakExcludedIds.contains(String(J.int($0, "task_id"))) }.count,
+                        total: edBreakTasks.count
+                    )
                 }
             }
             Button {
                 Task { await saveEDBreakSettings() }
             } label: {
                 if edBreakSaving { ProgressView().frame(maxWidth: .infinity) }
-                else { Label("Enregistrer la règle des congés", systemImage: "checkmark.circle") }
+                else { Label("Enregistrer", systemImage: "checkmark.circle") }
             }
             .disabled(edBreakSaving || edBreakTasks.isEmpty)
             if let edBreakStatus {
@@ -358,8 +390,25 @@ struct SettingsView: View {
         } header: {
             Text("Tâches pendant les congés")
         } footer: {
-            Text("Les occurrences sélectionnées sont sautées pendant les dates de congés enregistrées par ÉcoleDirecte. Les tâches exclues dans la liste Exceptions restent planifiées.")
+            Text("Les exceptions restent actives, même si leur dossier est suspendu.")
         }
+    }
+
+    private func edBreakDisclosureLabel(_ title: String, subtitle: String, selected: Int, total: Int) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                Text(subtitle).font(.caption2).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Text("\(selected)/\(total)")
+                .font(.caption2.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(selected > 0 ? store.theme.accent : Color.secondary)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(store.theme.accent.opacity(selected > 0 ? 0.12 : 0.06), in: Capsule())
+        }
+        .contentShape(Rectangle())
     }
 
     private enum EDBreakSelection: Equatable { case tasks, excluded }
