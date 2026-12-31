@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Visuels App Store de Lumaris</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b0d16;color:#eef0fb;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:1100px;margin:0 auto;padding:40px 24px 80px}
+h1{margin:0 0 8px;font-size:32px;letter-spacing:-.02em}
+h2{margin:0;font-size:20px}
+p{margin:0;color:#a9aec8}
+#etat{margin:20px 0;padding:12px 16px;border-radius:10px;background:#5a3a08;color:#ffe3b0}
+#etat.ok{background:#0f4030;color:#b9f5dc}
+#etat.ko{background:#5b1622;color:#ffd0d8}
+.reglages{display:flex;flex-wrap:wrap;gap:16px;align-items:end;margin-bottom:32px}
+label{display:grid;gap:6px;font-size:14px;color:#c5c9e0}
+input,select,button{font:inherit;color:inherit}
+input[type=text],select{background:#171a29;border:1px solid #343a55;border-radius:8px;padding:9px 12px;min-width:0;width:100%}
+section{margin-top:40px}
+.tete{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;margin-bottom:12px}
+.textes{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:14px}
+canvas{display:block;width:100%;height:auto;border-radius:12px}
+button{background:#eef0fb;color:#0b0d16;border:0;border-radius:9px;padding:10px 18px;font-weight:600;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+:focus-visible{outline:3px solid #7fa8ff;outline-offset:2px}
+.final{margin-top:12px}
+.final img{width:240px;max-width:100%;display:block;margin-top:8px;border-radius:6px}
+</style>
+</head>
+<body>
+<main>
+<h1>Visuels App Store de Lumaris</h1>
+<p>Ajuste les textes, puis télécharge chaque PNG à sa taille exacte.</p>
+<div id="etat" role="status">Le script n'a pas démarré. Ouvre ce fichier directement avec Safari ou Chrome.</div>
+<div class="reglages">
+<label>Couleurs
+<select id="palette">
+<option value="galaxie">Galaxie</option>
+<option value="ocean">Océan</option>
+<option value="aurore">Aurore</option>
+<option value="braise">Braise</option>
+<option value="lune">Lune</option>
+</select></label>
+<label>Logo (facultatif)<input id="logo" type="file" accept="image/*"></label>
+</div>
+<div id="visuels"></div>
+</main>
+<script>
+(function () {
+  'use strict';
+  var etat = document.getElementById('etat');
+  function dire(texte, classe) { etat.textContent = texte; etat.className = classe; }
+  window.onerror = function (message, source, ligne) {
+    dire('Erreur : ' + message + ' (ligne ' + ligne + ')', 'ko');
+  };
+
+  var palettes = {
+    galaxie: [[92, 124, 255], [168, 110, 255], [255, 122, 200]],
+    ocean: [[40, 120, 255], [40, 200, 235], [130, 245, 215]],
+    aurore: [[60, 220, 160], [80, 170, 255], [170, 120, 255]],
+    braise: [[255, 90, 90], [255, 150, 70], [255, 215, 120]],
+    lune: [[130, 145, 190], [195, 205, 235], [250, 250, 255]]
+  };
+  var formats = [
+    { id: 'header', nom: 'Header', w: 3840, h: 1646, titre: 'Ne perds plus le fil.', sous: 'Tes cours, tes tâches et tes révisions au même endroit.' },
+    { id: 'search-results', nom: 'Search Results', w: 3840, h: 2560, titre: 'Révise sans perdre le fil.', sous: 'Cours, tâches et cartes de révision.' },
+    { id: 'universel', nom: 'Universel', w: 5244, h: 2950, titre: 'Ne perds plus le fil.', sous: 'Tes cours, tes tâches et tes révisions au même endroit.' }
+  ];
+  var logo = null;
+
+  function hasard(graine) {
+    return function () {
+      graine = (graine * 1664525 + 1013904223) >>> 0;
+      return graine / 4294967296;
+    };
+  }
+  function couleur(p, t) {
+    var x = Math.max(0, Math.min(1, t)) * 2, i = x < 1 ? 0 : 1, f = x - i;
+    return p[i].map(function (v, k) { return Math.round(v + (p[i + 1][k] - v) * f); }).join(',');
+  }
+  function police(taille, poids) {
+    return poids + ' ' + taille + 'px -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif';
+  }
+  function lignes(c, texte, max) {
+    var sortie = [], ligne = '';
+    texte.trim().split(/\s+/).forEach(function (mot) {
+      var essai = ligne ? ligne + ' ' + mot : mot;
+      if (ligne && c.measureText(essai).width > max) { sortie.push(ligne); ligne = mot; }
+      else { ligne = essai; }
+    });
+    if (ligne) sortie.push(ligne);
+    return sortie;
+  }
+
+  function dessiner(canvas, format, w, h) {
+    canvas.width = w; canvas.height = h;
+    var c = canvas.getContext('2d', { alpha: false });
+    if (!c) throw new Error('Le navigateur ne peut pas créer cette image.');
+    var p = palettes[document.getElementById('palette').value];
+    var r = hasard(42), i;
+
+    c.fillStyle = '#070912';
+    c.fillRect(0, 0, w, h);
+    [[0.12, 0.7, 0], [0.88, 0.3, 1]].forEach(function (g) {
+      var halo = c.createRadialGradient(w * g[0], h * g[1], 0, w * g[0], h * g[1], w * 0.42);
+      halo.addColorStop(0, 'rgba(' + couleur(p, g[2]) + ',0.24)');
+      halo.addColorStop(1, 'rgba(' + couleur(p, g[2]) + ',0)');
+      c.fillStyle = halo;
+      c.fillRect(0, 0, w, h);
+    });
+
+    for (i = 0; i < 350; i++) {
+      c.fillStyle = 'rgba(255,255,255,' + (0.08 + r() * 0.3) + ')';
+      c.beginPath();
+      c.arc(r() * w, r() * h, w * (0.00025 + r() * 0.0005), 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // Ruban de points torsadé, atténué derrière le texte.
+    c.globalCompositeOperation = 'lighter';
+    var brins = 38, pas = 330;
+    for (var b = 0; b < brins; b++) {
+      var v = b / (brins - 1) * 2 - 1;
+      for (i = 0; i <= pas; i++) {
+        var u = i / pas;
+        var torsion = u * Math.PI * 2.6 + 0.5;
+        var x = (u * 1.08 - 0.04) * w + v * Math.sin(torsion) * w * 0.025;
+        var y = h * (0.5 + 0.25 * Math.sin(u * Math.PI * 2 + 2.7)) + v * Math.cos(torsion) * h * 0.2;
+        var profondeur = 0.5 + 0.5 * Math.sin(torsion + v * 1.4);
+        var dx = (x / w - 0.5) / 0.34, dy = (y / h - 0.5) / 0.32;
+        var fondu = Math.min(1, 0.1 + 0.9 * Math.pow(Math.min(1, dx * dx + dy * dy), 1.5));
+        c.fillStyle = 'rgba(' + couleur(p, u + v * 0.12) + ',' + ((0.25 + 0.7 * profondeur) * fondu).toFixed(3) + ')';
+        c.beginPath();
+        c.arc(x, y, w * (0.00045 + 0.00085 * profondeur), 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+    c.globalCompositeOperation = 'source-over';
+
+    // Bloc central : logo, titre, sous-titre.
+    var max = w * 0.62, taille = Math.min(w * 0.062, h * 0.13), titres, sous;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    for (;;) {
+      c.font = police(taille, 700);
+      titres = lignes(c, format.champTitre.value, max);
+      var large = titres.some(function (t) { return c.measureText(t).width > max; });
+      if ((titres.length <= 2 && !large) || taille < w * 0.02) break;
+      taille *= 0.94;
+    }
+    var petite = taille * 0.38;
+    c.font = police(petite, 400);
+    sous = lignes(c, format.champSous.value, max);
+    var cote = logo ? taille * 1.7 : 0;
+    var total = (logo ? cote + taille * 0.45 : 0) + titres.length * taille * 1.12 +
+      (sous.length ? taille * 0.3 + sous.length * petite * 1.4 : 0);
+    var haut = (h - total) / 2;
+    if (logo) {
+      var ratio = Math.min(cote / logo.naturalWidth, cote / logo.naturalHeight);
+      var lw = logo.naturalWidth * ratio, lh = logo.naturalHeight * ratio;
+      c.drawImage(logo, (w - lw) / 2, haut + (cote - lh) / 2, lw, lh);
+      haut += cote + taille * 0.45;
+    }
+    c.font = police(taille, 700);
+    c.fillStyle = '#ffffff';
+    titres.forEach(function (t) { c.fillText(t, w / 2, haut + taille * 0.56, max); haut += taille * 1.12; });
+    haut += taille * 0.3;
+    c.font = police(petite, 400);
+    c.fillStyle = '#d3d8ee';
+    sous.forEach(function (t) { c.fillText(t, w / 2, haut + petite * 0.7, max); haut += petite * 1.4; });
+  }
+
+  function apercu(f) { dessiner(f.canvas, f, 1400, Math.round(1400 * f.h / f.w)); }
+  function tout() { formats.forEach(apercu); }
+
+  function champ(parent, nom, valeur) {
+    var l = document.createElement('label'), e = document.createElement('input');
+    l.textContent = nom; e.type = 'text'; e.value = valeur;
+    l.appendChild(e); parent.appendChild(l);
+    return e;
+  }
+
+  function telecharger(f) {
+    f.bouton.disabled = true;
+    f.bouton.textContent = 'Création du PNG…';
+    function fini() { f.bouton.disabled = false; f.bouton.textContent = 'Télécharger le PNG'; }
+    setTimeout(function () {
+      try {
+        var grand = document.createElement('canvas');
+        dessiner(grand, f, f.w, f.h);
+        grand.toBlob(function (blob) {
+          fini();
+          if (!blob) { dire("Erreur : le navigateur n'a pas pu créer le PNG. Essaie avec Chrome.", 'ko'); return; }
+          if (f.url) URL.revokeObjectURL(f.url);
+          f.url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = f.url;
+          a.download = 'lumaris-' + f.id + '-' + f.w + 'x' + f.h + '.png';
+          document.body.appendChild(a); a.click(); a.remove();
+          f.final.textContent = 'Si rien ne se télécharge, fais un clic droit sur cette image, puis enregistre-la.';
+          var img = document.createElement('img');
+          img.src = f.url; img.alt = 'PNG final ' + f.nom;
+          f.final.appendChild(img);
+        }, 'image/png');
+      } catch (e) { fini(); dire('Erreur : ' + e.message, 'ko'); }
+    }, 50);
+  }
+
+  try {
+    formats.forEach(function (f) {
+      var s = document.createElement('section'), tete = document.createElement('div');
+      var h2 = document.createElement('h2'), textes = document.createElement('div');
+      tete.className = 'tete'; textes.className = 'textes';
+      h2.textContent = f.nom + ' (' + f.w + ' × ' + f.h + ')';
+      f.bouton = document.createElement('button');
+      f.bouton.type = 'button';
+      f.bouton.textContent = 'Télécharger le PNG';
+      f.bouton.onclick = function () { telecharger(f); };
+      tete.appendChild(h2); tete.appendChild(f.bouton);
+      f.champTitre = champ(textes, 'Titre', f.titre);
+      f.champSous = champ(textes, 'Sous-titre', f.sous);
+      f.champTitre.oninput = f.champSous.oninput = function () { apercu(f); };
+      f.canvas = document.createElement('canvas');
+      f.canvas.setAttribute('role', 'img');
+      f.canvas.setAttribute('aria-label', 'Aperçu ' + f.nom);
+      f.final = document.createElement('p');
+      f.final.className = 'final';
+      [tete, textes, f.canvas, f.final].forEach(function (e) { s.appendChild(e); });
+      document.getElementById('visuels').appendChild(s);
+    });
+    document.getElementById('palette').onchange = tout;
+    document.getElementById('logo').onchange = function () {
+      var fichier = this.files[0];
+      if (!fichier) { logo = null; tout(); return; }
+      var img = new Image();
+      img.onload = function () { logo = img; tout(); };
+      img.onerror = function () { dire("Erreur : ce logo n'a pas pu être lu. Essaie avec un PNG.", 'ko'); };
+      img.src = URL.createObjectURL(fichier);
+    };
+    tout();
+    dire('Tout fonctionne : tu peux télécharger les PNG.', 'ok');
+  } catch (e) { dire('Erreur : ' + e.message, 'ko'); }
+})();
+</script>
+</body>
+</html>
