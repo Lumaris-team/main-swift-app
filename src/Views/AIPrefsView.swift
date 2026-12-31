@@ -106,7 +106,7 @@ final class AIPrefsModel {
     ]
 
     static let defaultOrder = ["gemini", "groq", "workers"]
-    static let fallbackProviderOrder = defaultOrder + ["openrouter", "openai", "anthropic", "hackclub"]
+    static let fallbackProviderOrder = defaultOrder + ["openrouter", "openai", "anthropic"]
     static let providerLabels = ["gemini": "Gemini", "groq": "Groq", "workers": "Workers AI",
                                  "openrouter": "OpenRouter", "openai": "OpenAI · GPT", "anthropic": "Anthropic · Claude",
                                  "hackclub": "Hack Club AI"]
