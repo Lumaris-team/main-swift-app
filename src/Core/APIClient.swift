@@ -22,9 +22,26 @@ final class APIClient {
         var errorDescription: String? {
             switch self {
             case .notAuthenticated: return "Session expirée — reconnectez-vous."
-            case .http(let code, let msg): return "Erreur \(code) : \(msg)"
-            case .workerError(let msg): return msg
-            case .badResponse: return "Réponse invalide du serveur."
+            case .http(let code, let msg): return Self.readable(msg) ?? Self.message(for: code)
+            case .workerError(let msg): return Self.readable(msg) ?? Self.message(for: 500)
+            case .badResponse: return Self.message(for: 500)
+            }
+        }
+
+        /// Les codes techniques du serveur (« service_unavailable ») ne sont
+        /// jamais affichés ; les phrases destinées à l’élève le restent.
+        private static func readable(_ message: String) -> String? {
+            message.isEmpty || message.range(of: #"^[A-Za-z0-9_.:-]+$"#, options: .regularExpression) != nil ? nil : message
+        }
+
+        private static func message(for code: Int) -> String {
+            switch code {
+            case 401: return "Session expirée — reconnectez-vous."
+            case 403: return "Cette action n’est pas autorisée avec ce compte."
+            case 404: return "Cet élément est introuvable."
+            case 413: return "Ce contenu est trop volumineux."
+            case 429: return "Trop de demandes. Réessayez dans quelques minutes."
+            default: return "Le service est momentanément indisponible. Réessayez dans un instant."
             }
         }
     }
