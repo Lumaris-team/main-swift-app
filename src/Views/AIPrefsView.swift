@@ -584,18 +584,6 @@ struct ExamTemplateSheet: View {
          "offset": 0, "action": "flashcards", "method": ""],
     ]
 
-    private static let actions: [(value: String, label: String)] = [
-        ("import", "Importer une leçon"),
-        ("course", "Générer le cours"),
-        ("flashcards", "Flashcards"),
-        ("activities", "Activités / tests"),
-        ("review", "Révision"),
-        ("examplan", "Planifier le contrôle"),
-        ("ask", "Poser une question IA"),
-        ("edit", "Modifier le cours"),
-        ("eval", "Évaluation"),
-    ]
-
     @State private var items: [Step] = []
     @State private var customized = false
     @State private var loading = true
@@ -604,6 +592,13 @@ struct ExamTemplateSheet: View {
     @State private var notice: String?
 
     private var methods: [(id: Int, name: String)] { store.methodOptions() }
+
+    private func moveStep(id: UUID, by offset: Int) {
+        guard let source = items.firstIndex(where: { $0.id == id }) else { return }
+        let destination = source + offset
+        guard items.indices.contains(destination) else { return }
+        items.swapAt(source, destination)
+    }
 
     var body: some View {
         NavigationStack {
@@ -626,6 +621,12 @@ struct ExamTemplateSheet: View {
                                                 .frame(minWidth: 44)
                                         }
                                         .labelsHidden()
+                                        Button("↑") { moveStep(id: item.id, by: -1) }
+                                            .disabled(items.firstIndex(where: { $0.id == item.id }) == 0)
+                                            .accessibilityLabel("Déplacer l’étape vers le haut")
+                                        Button("↓") { moveStep(id: item.id, by: 1) }
+                                            .disabled(items.firstIndex(where: { $0.id == item.id }) == items.count - 1)
+                                            .accessibilityLabel("Déplacer l’étape vers le bas")
                                         Button(role: .destructive) {
                                             items.removeAll { $0.id == item.id }
                                         } label: {
@@ -638,7 +639,7 @@ struct ExamTemplateSheet: View {
                                     HStack {
                                         Picker("Action", selection: $item.action) {
                                             Text("Action —").tag("")
-                                            ForEach(Self.actions, id: \.value) { a in
+                                            ForEach(examLinkedActions, id: \.value) { a in
                                                 Text(a.label).tag(a.value)
                                             }
                                         }

@@ -800,13 +800,7 @@ struct TaskDetailView: View {
     }
 
     private func actionLabel(_ action: String) -> String {
-        [
-            "import": "Importer une leçon", "course": "Générer le cours",
-            "flashcards": "Flashcards", "activities": "Activités / tests",
-            "review": "Révision", "examplan": "Planifier le contrôle",
-            "ask": "Poser une question IA", "edit": "Modifier le cours",
-            "eval": "Évaluation",
-        ][action] ?? action
+        examLinkedActions.first(where: { $0.value == action })?.label ?? action
     }
 
     private func freqLabel(_ f: String) -> String {
@@ -926,12 +920,7 @@ struct TaskEditorView: View {
     ]
     private let scopeOptions: [(String, String)] = [("school", "Scolaire"), ("extra", "Extrascolaire")]
     private let daypartOptions: [(String, String)] = [("", "—"), ("morning", "Matin"), ("afternoon", "Après-midi"), ("allday", "Toute la journée")]
-    private let actions: [(String, String)] = [
-        ("", "—"), ("import", "Importer une leçon"), ("course", "Générer le cours"),
-        ("flashcards", "Flashcards"), ("activities", "Activités / tests"),
-        ("review", "Révision"), ("examplan", "Planifier le contrôle"),
-        ("ask", "Poser une question IA"), ("edit", "Modifier le cours"), ("eval", "Évaluation"),
-    ]
+    private var actions: [(String, String)] { [("", "—")] + examLinkedActions.map { ($0.value, $0.label) } }
     private let weekdays = [(1, "L"), (2, "M"), (3, "M"), (4, "J"), (5, "V"), (6, "S"), (0, "D")]
     private let months = ["janvier", "février", "mars", "avril", "mai", "juin",
                           "juillet", "août", "septembre", "octobre", "novembre", "décembre"]

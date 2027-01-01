@@ -1420,6 +1420,25 @@ let examLinkedActions: [(value: String, label: String)] = [
     ("ask", "Poser une question IA"),
     ("edit", "Modifier le cours"),
     ("eval", "Évaluation"),
+    ("course-view", "Consulter le cours"),
+    ("graph", "Laboratoire de graphiques"),
+    ("translator", "Traducteur de cours"),
+    ("quiz", "Lancer un quiz"),
+    ("lumaquiz", "Quiz Luma"),
+    ("learn", "Apprentissage guidé"),
+    ("run", "Lancer un test"),
+    ("session-dashboard", "Tableau de bord d’apprentissage"),
+    ("session-exercise", "Séance d’exercices"),
+    ("session-review", "Réviser les flashcards"),
+    ("flashcards-review", "Révision des flashcards"),
+    ("editai", "Modifier le cours avec l’IA"),
+    ("evaluations", "Voir les évaluations"),
+    ("mindmap", "Carte mentale"),
+    ("diagram", "Schéma"),
+    ("translations", "Traductions"),
+    ("definitions", "Définitions"),
+    ("export", "Exporter le chapitre"),
+    ("visuals-refresh", "Régénérer les visuels"),
 ]
 
 struct ExamPlanRowsEditor: View {
@@ -1428,6 +1447,13 @@ struct ExamPlanRowsEditor: View {
     var defaultDate: String = ""
 
     private var methods: [(id: Int, name: String)] { store.methodOptions() }
+
+    private func moveRow(id: UUID, by offset: Int) {
+        guard let source = rows.firstIndex(where: { $0.id == id }) else { return }
+        let destination = source + offset
+        guard rows.indices.contains(destination) else { return }
+        rows.swapAt(source, destination)
+    }
 
     var body: some View {
         ForEach($rows) { $row in
@@ -1455,6 +1481,14 @@ struct ExamPlanRowsEditor: View {
                             Text(m.name.isEmpty ? "#\(m.id)" : m.name).tag(String(m.id))
                         }
                     }
+                }
+                HStack {
+                    Button("↑") { moveRow(id: row.id, by: -1) }
+                        .disabled(rows.firstIndex(where: { $0.id == row.id }) == 0)
+                        .accessibilityLabel("Déplacer l’étape vers le haut")
+                    Button("↓") { moveRow(id: row.id, by: 1) }
+                        .disabled(rows.firstIndex(where: { $0.id == row.id }) == rows.count - 1)
+                        .accessibilityLabel("Déplacer l’étape vers le bas")
                 }
                 .font(.caption)
             }
@@ -2063,6 +2097,13 @@ private struct TemplateItemsEditor: View {
 
     private var methods: [(id: Int, name: String)] { store.methodOptions() }
 
+    private func moveStep(id: UUID, by offset: Int) {
+        guard let source = template.items.firstIndex(where: { $0.id == id }) else { return }
+        let destination = source + offset
+        guard template.items.indices.contains(destination) else { return }
+        template.items.swapAt(source, destination)
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -2080,6 +2121,12 @@ private struct TemplateItemsEditor: View {
                                         .frame(minWidth: 44)
                                 }
                                 .labelsHidden()
+                                Button("↑") { moveStep(id: item.id, by: -1) }
+                                    .disabled(template.items.firstIndex(where: { $0.id == item.id }) == 0)
+                                    .accessibilityLabel("Déplacer l’étape vers le haut")
+                                Button("↓") { moveStep(id: item.id, by: 1) }
+                                    .disabled(template.items.firstIndex(where: { $0.id == item.id }) == template.items.count - 1)
+                                    .accessibilityLabel("Déplacer l’étape vers le bas")
                             }
                             TextField("Détails pour la tâche (optionnel)", text: $item.desc, axis: .vertical)
                                 .lineLimit(2...4)
