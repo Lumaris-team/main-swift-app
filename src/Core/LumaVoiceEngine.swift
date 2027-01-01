@@ -20,7 +20,8 @@ final class LumaVoiceEngine: NSObject, ObservableObject {
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "fr-FR"))
     var requestSpeechAudio: ((String) async throws -> Data)?
     private var speechPlayer: AVAudioPlayer?
-    private var speechQueue: [String] = []
+    private var speechQueue: [SpeechClip] = []
+    private var currentClip: SpeechClip?
     private var speechGeneration = 0
     private var speechPlaybackRunning = false
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -31,6 +32,14 @@ final class LumaVoiceEngine: NSObject, ObservableObject {
     private var lastMeterUpdate = 0.0
     private var lastVoiceActivity = 0.0
     private var lastSilenceArm = 0.0
+
+    /// A sentence whose audio is requested as soon as it is queued: the answer
+    /// is being prepared while the first sentence is still heard.
+    private struct SpeechClip {
+        let id = UUID()
+        let isAnnouncement: Bool
+        let audio: Task<Data, Error>
+    }
 
     override init() {
         super.init()
@@ -154,10 +163,10 @@ final class LumaVoiceEngine: NSObject, ObservableObject {
         onFinalTranscript?(text)
     }
 
-    func speak(_ text: String) {
+    func speak(_ text: String, isAnnouncement: Bool = false) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { onSpeechFinished?(); return }
-        speechQueue.append(clean)
+        guard !clean.isEmpty, let requestSpeechAudio else { onSpeechFinished?(); return }
+        speechQueue.append(SpeechClip(isAnnouncement: isAnnouncement, audio: Task { try await requestSpeechAudio(clean) }))
         guard !speechPlaybackRunning else { return }
         speechPlaybackRunning = true
         isSpeaking = true
@@ -167,15 +176,15 @@ final class LumaVoiceEngine: NSObject, ObservableObject {
 
     private func playSpeechQueue(generation: Int) async {
         while generation == speechGeneration, !speechQueue.isEmpty {
-            let text = speechQueue.removeFirst()
-            guard let requestSpeechAudio else {
-                error = "La voix de Luma n’est pas disponible."
-                continue
-            }
+            let clip = speechQueue.removeFirst()
+            currentClip = clip
             do {
-                let data = try await requestSpeechAudio(text)
+                let data = try await clip.audio.value
                 guard generation == speechGeneration else { return }
                 await ensureSpeechAudioSession()
+                guard generation == speechGeneration else { return }
+                // Dropped while its audio was arriving.
+                guard currentClip?.id == clip.id else { continue }
                 let player = try AVAudioPlayer(data: data)
                 speechPlayer = player
                 player.prepareToPlay()
@@ -184,19 +193,34 @@ final class LumaVoiceEngine: NSObject, ObservableObject {
                     try await Task.sleep(nanoseconds: 40_000_000)
                 }
             } catch {
+                // The reply stays on screen: no other voice replaces this one.
                 guard generation == speechGeneration else { return }
-                self.error = error.localizedDescription
             }
+            speechPlayer = nil
         }
         guard generation == speechGeneration else { return }
+        currentClip = nil
         speechPlayer = nil
         speechPlaybackRunning = false
         isSpeaking = false
         onSpeechFinished?()
     }
 
+    /// The answer is ready: an announcement that is not being heard yet is useless.
+    func dropPendingAnnouncements() {
+        speechQueue.filter(\.isAnnouncement).forEach { $0.audio.cancel() }
+        speechQueue.removeAll(where: \.isAnnouncement)
+        if let clip = currentClip, clip.isAnnouncement, speechPlayer == nil {
+            currentClip = nil
+            clip.audio.cancel()
+        }
+    }
+
     func stopSpeaking() {
         speechGeneration += 1
+        speechQueue.forEach { $0.audio.cancel() }
+        currentClip?.audio.cancel()
+        currentClip = nil
         speechQueue.removeAll()
         speechPlayer?.stop()
         speechPlayer = nil

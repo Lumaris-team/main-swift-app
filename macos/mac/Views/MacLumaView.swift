@@ -6,13 +6,21 @@ private final class MacLumaSpeech: ObservableObject {
     @Published var muted = false
     var requestSpeechAudio: ((String) async throws -> Data)?
     private var player: AVAudioPlayer?
-    private var queue: [String] = []
+    private var queue: [Clip] = []
+    private var currentClip: Clip?
     private var generation = 0
     private var running = false
 
-    func speak(_ text: String) {
-        guard !muted, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        queue.append(text)
+    /// The audio is requested as soon as the sentence is queued.
+    private struct Clip {
+        let id = UUID()
+        let isAnnouncement: Bool
+        let audio: Task<Data, Error>
+    }
+
+    func speak(_ text: String, isAnnouncement: Bool = false) {
+        guard !muted, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let requestSpeechAudio else { return }
+        queue.append(Clip(isAnnouncement: isAnnouncement, audio: Task { try await requestSpeechAudio(text) }))
         guard !running else { return }
         running = true
         let current = generation
@@ -20,27 +28,46 @@ private final class MacLumaSpeech: ObservableObject {
     }
 
     private func playQueue(_ current: Int) async {
-        while current == generation, !queue.isEmpty, let requestSpeechAudio {
-            let text = queue.removeFirst()
+        while current == generation, !queue.isEmpty {
+            let clip = queue.removeFirst()
+            currentClip = clip
             do {
-                let data = try await requestSpeechAudio(text)
+                let data = try await clip.audio.value
                 guard current == generation else { return }
+                // Dropped while its audio was arriving.
+                guard currentClip?.id == clip.id else { continue }
                 let audio = try AVAudioPlayer(data: data)
                 player = audio
                 audio.prepareToPlay()
                 guard audio.play() else { throw APIClient.APIError.badResponse }
                 while current == generation, audio.isPlaying { try await Task.sleep(nanoseconds: 40_000_000) }
             } catch {
+                // The reply stays on screen: no other voice replaces this one.
                 guard current == generation else { return }
             }
+            player = nil
         }
         guard current == generation else { return }
+        currentClip = nil
         player = nil
         running = false
     }
 
+    /// The answer is ready: an announcement that is not being heard yet is useless.
+    func dropPendingAnnouncements() {
+        queue.filter(\.isAnnouncement).forEach { $0.audio.cancel() }
+        queue.removeAll(where: \.isAnnouncement)
+        if let clip = currentClip, clip.isAnnouncement, player == nil {
+            currentClip = nil
+            clip.audio.cancel()
+        }
+    }
+
     func stop() {
         generation += 1
+        queue.forEach { $0.audio.cancel() }
+        currentClip?.audio.cancel()
+        currentClip = nil
         queue.removeAll()
         player?.stop()
         player = nil
@@ -80,6 +107,7 @@ struct MacLumaView: View {
     @State private var conversations: [[String: Any]] = []
     @State private var showConversations = false
     @StateObject private var speech = MacLumaSpeech()
+    @State private var parentQuota: LumaParentQuota?
 
     private let policyLabels = [
         "read_only": "Lecture seule",
@@ -107,6 +135,7 @@ struct MacLumaView: View {
                             Text("Équilibrée").tag("balanced")
                             Text("Étendue").tag("autonomous")
                         }
+                        if let parentQuota { parentQuotaPicker(parentQuota) }
                         Divider()
                         Button("Discussions précédentes") { Task { await refreshConversations(); showConversations = true } }
                         Button("Afficher le dernier message") { showLastMessage() }
@@ -158,15 +187,49 @@ struct MacLumaView: View {
         }
         .background { store.theme.backgroundView() }
         .task {
-            speech.requestSpeechAudio = { text in
-                guard let response = try await store.api.call("api/luma/speak", method: "POST", body: ["text": text]) as? [String: Any],
-                      let encoded = response["audio"] as? String,
-                      let data = Data(base64Encoded: encoded) else { throw APIClient.APIError.badResponse }
-                return data
-            }
+            speech.requestSpeechAudio = { text in try await store.api.lumaSpeech(text) }
             await load()
+            if !parentReadOnly { parentQuota = try? await store.api.lumaParentQuota() }
+            // Saved once on the device: the first sentence then starts at once.
+            if !speech.muted { await store.api.preloadLumaPhrases(parent: parentReadOnly) }
         }
         .sheet(isPresented: $showConversations) { conversationSheet }
+    }
+
+    private func parentQuotaPicker(_ quota: LumaParentQuota) -> some View {
+        let daily: [Int?] = [nil, 0, 5, 10, 20, 50]
+        let weekly: [Int?] = [20, 50, 100]
+        var options: [LumaParentQuota] = daily.map { LumaParentQuota(limit: $0, period: "day", used: 0) }
+        options += weekly.map { LumaParentQuota(limit: $0, period: "week", used: 0) }
+        // A value chosen on the website stays visible in the list.
+        if !options.contains(where: { quotaKey($0) == quotaKey(quota) }) { options.append(quota) }
+        let choices = options
+        return Picker("Luma pour les parents", selection: Binding(
+            get: { quotaKey(quota) },
+            set: { key in
+                guard let choice = choices.first(where: { quotaKey($0) == key }) else { return }
+                Task {
+                    do { try await store.api.lumaParentQuotaPut(choice) }
+                    catch { self.error = "Le réglage des parents n’a pas été enregistré. Réessaie." }
+                    parentQuota = (try? await store.api.lumaParentQuota()) ?? parentQuota
+                }
+            }
+        )) {
+            ForEach(Array(choices.enumerated()), id: \.offset) { _, choice in
+                Text(quotaLabel(choice)).tag(quotaKey(choice))
+            }
+        }
+    }
+
+    private func quotaKey(_ quota: LumaParentQuota) -> String {
+        guard let limit = quota.limit else { return "none" }
+        return limit == 0 ? "off" : "\(limit).\(quota.period)"
+    }
+
+    private func quotaLabel(_ quota: LumaParentQuota) -> String {
+        guard let limit = quota.limit else { return "Sans limite" }
+        if limit == 0 { return "Désactivée" }
+        return "\(limit) question\(limit == 1 ? "" : "s") par \(quota.period == "week" ? "semaine" : "jour")"
     }
 
     @ViewBuilder private func pendingCard(_ item: MacLumaPending) -> some View {
@@ -247,6 +310,7 @@ struct MacLumaView: View {
     private func openConversation(_ id: String) async {
         guard !id.isEmpty, let result = try? await store.api.lumaConversation(id) else { return }
         conversationId = result["conversation_id"] as? String ?? id
+        conversationName = conversations.first { $0["id"] as? String == id }?["name"] as? String ?? "Luma"
         lines = (result["messages"] as? [[String: Any]] ?? []).compactMap { row in
             guard row["show"] as? Bool != false, let role = row["role"] as? String, let text = row["text"] as? String else { return nil }
             return MacLumaLine(role: role, text: text)
@@ -269,20 +333,30 @@ struct MacLumaView: View {
     private func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }
+        let recent: [[String: String]] = parentReadOnly ? [] : lines.suffix(8).map { ["role": $0.role, "text": String($0.text.prefix(600))] }
         draft = ""; lines.append(MacLumaLine(role: "user", text: text)); busy = true; status = "Luma réfléchit…"; error = nil
         defer {
             busy = false
             if pending?.confirmationMode == "direct", let item = pending { Task { await confirm(item, yes: true) } }
             else if pending == nil { status = "Prête quand tu veux" }
         }
+        // First sentence, spoken while the request is already running.
+        let announcement = LumaPhrases.announcement(for: text, parent: parentReadOnly)
+        if !announcement.isEmpty { speech.speak(announcement, isAnnouncement: true) }
+        let waiting = Task {
+            do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return }
+            guard busy, announcement.isEmpty else { return }
+            speech.speak(LumaPhrases.waiting, isAnnouncement: true)
+        }
+        defer { waiting.cancel(); speech.dropPendingAnnouncements() }
         do {
-            speech.speak("Je regarde les informations utiles.")
-            let result = try await store.api.lumaTurn(text, writePolicy: parentReadOnly ? "read_only" : writePolicy, initiative: initiative, conversationId: parentReadOnly ? nil : conversationId, conversationName: parentReadOnly ? nil : conversationName)
+            let result = try await store.api.lumaTurn(text, writePolicy: parentReadOnly ? "read_only" : writePolicy, initiative: initiative, conversationId: parentReadOnly ? nil : conversationId, conversationName: parentReadOnly ? nil : conversationName, recent: recent)
             if !parentReadOnly {
                 conversationId = result["conversation_id"] as? String ?? conversationId
                 conversationName = result["conversation_name"] as? String ?? conversationName
             }
-            for event in J.array(result["events"]) { if let message = event["text"] as? String { status = message; speech.speak(message) } }
+            waiting.cancel()
+            speech.dropPendingAnnouncements()
             let reply = J.str(result, "text")
             if result["show"] as? Bool != false, !reply.isEmpty { lines.append(MacLumaLine(role: "assistant", text: reply)) }
             if result["show"] as? Bool != false, !reply.isEmpty { speech.speak(reply) }
@@ -300,6 +374,8 @@ struct MacLumaView: View {
 
     private func reset() async {
         if parentReadOnly { conversationId = nil; conversationName = "Luma"; lines.removeAll(); pending = nil; error = nil; return }
-        try? await store.api.lumaReset(conversationId: conversationId); conversationId = nil; conversationName = "Luma"; lines.removeAll(); pending = nil; error = nil
+        do { try await store.api.lumaReset(conversationId: conversationId) }
+        catch { self.error = error.localizedDescription; return }
+        conversationId = nil; conversationName = "Luma"; lines.removeAll(); pending = nil; error = nil
     }
 }

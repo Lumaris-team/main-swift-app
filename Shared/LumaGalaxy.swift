@@ -66,6 +66,40 @@ final class LumaDragBox {
     var anchorYaw = 0.0
     var anchorPitch = 0.0
     var hasAnchor = false
+
+    // Réflexion : un axe tiré au hasard, gardé jusqu’à la réponse, et une
+    // vitesse constante. Même logique que `galaxy.js` sur le site.
+    var spinAxis = (0.0, 1.0, 0.0)
+    var spinAngle = 0.0
+    var spinSpeed = 0.0
+
+    func advanceSpin(thinking: Bool, delta: Double) {
+        let turn = 2 * Double.pi
+        if thinking {
+            if spinAngle == 0 {
+                let z = Double.random(in: -1...1), angle = Double.random(in: 0..<turn), radius = sqrt(1 - z * z)
+                spinAxis = (radius * cos(angle), radius * sin(angle), z)
+                spinSpeed = 0
+            }
+            spinSpeed += (1.5 - spinSpeed) * min(1, delta * 1.8)
+            spinAngle = (spinAngle + max(spinSpeed * delta, 1e-6)).truncatingRemainder(dividingBy: turn)
+        } else if spinAngle > 0 {
+            // Termine le tour sur le même axe, en ralentissant.
+            spinAngle += min((turn - spinAngle) * 2.4, 2.6) * delta
+            if turn - spinAngle < 0.004 { spinAngle = 0 }
+        }
+    }
+
+    /// Matrice de rotation autour de l’axe (formule de Rodrigues), ligne par ligne.
+    var spinMatrix: [Double] {
+        let (x, y, z) = spinAxis
+        let c: Double = cos(spinAngle), s: Double = sin(spinAngle), k: Double = 1 - c
+        // Produits séparés : une seule grande expression ralentit le compilateur.
+        let xy: Double = x * y * k, xz: Double = x * z * k, yz: Double = y * z * k
+        let xs: Double = x * s, ys: Double = y * s, zs: Double = z * s
+        let xx: Double = c + x * x * k, yy: Double = c + y * y * k, zz: Double = c + z * z * k
+        return [xx, xy - zs, xz + ys, xy + zs, yy, yz - xs, xz - ys, yz + xs, zz]
+    }
 }
 
 /// A point-cloud projection of an inverted, single-twist Möbius ribbon.
@@ -87,7 +121,7 @@ struct LumaGalaxy: View {
         switch phase {
         case .listening: 0.32
         case .hearing: 0.32 + dragBox.smoothedVoice * 0.32
-        case .thinking: 1.30
+        case .thinking: 0.60
         case .speaking: 0.38
         }
     }
@@ -100,17 +134,6 @@ struct LumaGalaxy: View {
     private static func normalized(_ vector: (Double, Double, Double)) -> (Double, Double, Double) {
         let length = max(0.0001, sqrt(vector.0 * vector.0 + vector.1 * vector.1 + vector.2 * vector.2))
         return (vector.0 / length, vector.1 / length, vector.2 / length)
-    }
-
-    private func smoothNoise(_ time: Double, seed: Double) -> Double {
-        let segment = floor(time), blend = time - segment
-        let eased = blend * blend * (3 - 2 * blend)
-        func sample(_ index: Double) -> Double {
-            let raw = sin((index + seed) * 127.1 + seed * 311.7) * 43_758.5453
-            return (raw - floor(raw)) * 2 - 1
-        }
-        let first = sample(segment)
-        return first + (sample(segment + 1) - first) * eased
     }
 
     private func rotate(_ point: (Double, Double, Double), yawCos cy: Double, yawSin sy: Double,
@@ -211,11 +234,14 @@ struct LumaGalaxy: View {
                 let t = motionTime
                 let scale = min(canvasWidth / 3.72, canvasHeight / 2.48)
                 let exploratory = 1 - facingBlend
-                let yaw = (rotationAngle + sin(t * 0.21) * 0.045 + smoothNoise(t * 0.78, seed: 4.1) * 0.48 * thinkingBlend + activeVoice * 0.025) * exploratory + dragBox.yaw
-                let pitch = (sin(t * 0.17) * 0.032 + smoothNoise(t * 1.07, seed: 8.7) * 0.28 * thinkingBlend + activeVoice * 0.018) * exploratory + dragBox.pitch
-                let roll = (sin(t * 0.13) * 0.025 + smoothNoise(t * 0.56, seed: 13.2) * 0.22 * thinkingBlend) * exploratory
-                let driftX = smoothNoise(t * 1.18, seed: 19.4) * 0.028 * thinkingBlend * exploratory
-                let driftY = smoothNoise(t * 0.91, seed: 23.8) * 0.020 * thinkingBlend * exploratory
+                // Le léger balancement au repos s’efface pendant la réflexion.
+                let sway = 1 - thinkingBlend
+                let idleYaw = (sin(t * 0.21) * 0.045 + activeVoice * 0.025) * sway
+                let yaw = (rotationAngle + idleYaw) * exploratory + dragBox.yaw
+                let pitch = (sin(t * 0.17) * 0.032 + activeVoice * 0.018) * sway * exploratory + dragBox.pitch
+                let roll = sin(t * 0.13) * 0.025 * sway * exploratory
+                let m = dragBox.spinMatrix
+                let m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], m4 = m[4], m5 = m[5], m6 = m[6], m7 = m[7], m8 = m[8]
                 let pulse = 1 + sin(t * 1.6) * 0.012 + activeVoice * 0.015
                 let cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch), cr = cos(roll), sr = sin(roll)
                 let colors = palette.gradient
@@ -237,14 +263,17 @@ struct LumaGalaxy: View {
                 let alphaLevels = 12
 
                 func project(_ p: LumaGalaxyParticle) {
-                    let rotated = rotate((p.x, p.y, p.z), yawCos: cy, yawSin: sy, pitchCos: cp, pitchSin: sp, rollCos: cr, rollSin: sr)
-                    let depth = 1.0 / (1.0 + rotated.2 * 0.16)
-                    let px = canvasWidth / 2 + (driftX + rotated.0 * pulse) * scale * depth
-                    let py = canvasHeight / 2 + (driftY + rotated.1 * pulse * 0.70) * scale * depth
+                    let base = rotate((p.x, p.y, p.z), yawCos: cy, yawSin: sy, pitchCos: cp, pitchSin: sp, rollCos: cr, rollSin: sr)
+                    let spunX: Double = m0 * base.0 + m1 * base.1 + m2 * base.2
+                    let spunY: Double = m3 * base.0 + m4 * base.1 + m5 * base.2
+                    let spunZ: Double = m6 * base.0 + m7 * base.1 + m8 * base.2
+                    let depth = 1.0 / (1.0 + spunZ * 0.16)
+                    let px = canvasWidth / 2 + spunX * pulse * scale * depth
+                    let py = canvasHeight / 2 + spunY * pulse * 0.70 * scale * depth
                     // Formule des bords appliquée à toute la galaxie — points
                     // aussi grands et doux que sur le web.
                     let dotRadius = max(minDot, (0.95 + p.brightness * 1.25 + activeVoice * 0.12) * (0.82 + depth * 0.2))
-                    let alpha = min(0.98, (0.29 + p.brightness * 0.65) * (0.72 + max(0, rotated.2) * 0.22) * alphaScale)
+                    let alpha = min(0.98, (0.29 + p.brightness * 0.65) * (0.72 + max(0, spunZ) * 0.22) * alphaScale)
                     let colorIndex = gradientIndex(u: p.u, v: p.v, t: t)
                     let alphaBucket = min(alphaLevels - 1, max(0, Int((alpha * Double(alphaLevels)).rounded())))
                     let key = colorIndex * alphaLevels + alphaBucket
@@ -265,8 +294,8 @@ struct LumaGalaxy: View {
             }
             .accessibilityHidden(true)
             // Drag direct de la galaxie — inerte dans les widgets/Live Activity
-            // (rendu statique) et désactivé en « réflexion » (phase .thinking,
-            // mouvement aléatoire). Les offsets retombent à zéro à la relâche.
+            // (rendu statique) et désactivé en « réflexion », où la galaxie
+            // tourne seule. Les offsets retombent à zéro à la relâche.
             .gesture(
                 DragGesture(minimumDistance: 4)
                     .onChanged { value in
@@ -298,9 +327,10 @@ struct LumaGalaxy: View {
                 if phase == .speaking {
                     rotationAngle *= exp(-delta * 4.4)
                 } else if !dragBox.dragging {
-                    let turnRate = phase == .thinking ? 0.62 : 0.10 + activeVoice * 0.09
-                    rotationAngle = (rotationAngle + delta * turnRate * speed).truncatingRemainder(dividingBy: 2 * .pi)
+                    let turnRate = (0.10 + activeVoice * 0.09) * (1 - thinkingBlend)
+                    rotationAngle = (rotationAngle + delta * turnRate).truncatingRemainder(dividingBy: 2 * .pi)
                 }
+                dragBox.advanceSpin(thinking: phase == .thinking, delta: delta)
                 if !dragBox.dragging {
                     dragBox.yaw *= exp(-delta * 3.4)
                     dragBox.pitch *= exp(-delta * 3.4)

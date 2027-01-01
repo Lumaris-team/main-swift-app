@@ -1,12 +1,14 @@
 # Luma sur iPhone
 
-Luma est une seule conversation vocale dans l’onglet **Autres**. Elle partage l’historique D1 avec le site et peut passer en chat depuis le menu de la conversation. Le widget d’écran d’accueil ouvre Luma et commence l’écoute; le widget n’existe pas sur l’écran verrouillé.
+Luma est un assistant vocal dans l’onglet **Autres**. Elle partage ses discussions avec le site et peut passer en chat depuis le menu de la conversation. Le widget d’écran d’accueil ouvre Luma et commence l’écoute; le widget n’existe pas sur l’écran verrouillé.
 
 ## Voix
 
 - Speech reconnaît le français. Luma n’utilise ni le mode appel (`voiceChat`) ni le traitement vocal du micro, car ils modifient le niveau sonore de l’appareil. L’écho est évité en libérant le micro avant chaque lecture.
 - La lecture utilise la catégorie `playback` avec `mixWithOthers` : la voix reste audible en mode silencieux, sans toucher au volume ni au son des autres apps.
-- La synthèse passe par le service vocal Luma commun à toutes les plateformes : voix française féminine Hélène, générée côté serveur puis lue en mémoire par l’app.
+- La synthèse passe par le service vocal Luma commun à toutes les plateformes : une seule voix, générée côté serveur puis lue en mémoire par l’app. Si elle est indisponible, la réponse reste affichée; aucune autre voix ne la remplace.
+- Pendant la recherche, Luma dit une première phrase (`LumaPhrases`), gardée dans le cache de l’appareil pour partir tout de suite. Si l’audio arrive après la réponse, elle reste silencieuse.
+- Pendant la réflexion, la galaxie tourne autour d’un seul axe, tiré au hasard et conservé jusqu’à la réponse.
 - Les permissions micro et reconnaissance vocale sont demandées au premier usage et décrites dans les propriétés de confidentialité iOS.
 - **Écoute seule** garde le micro ouvert, accumule les phrases après les silences et ne lance pas de tour IA avant le déverrouillage. Au déverrouillage, Luma traite ce qui a été entendu.
 - **Voix coupée** désactive la synthèse, sans couper le micro. Le choix est mémorisé sur le compte et repris sur le site.
@@ -21,4 +23,4 @@ Les cinq palettes sont partagées via `luma.appearance` dans les préférences W
 
 ## Écritures et initiative
 
-Le bouton d’autorisations propose quatre modes synchronisés avec le site : lecture seule, confirmation dans l’interface, confirmation orale et enregistrement direct. Même en enregistrement direct, Luma annonce d’abord l’espace consulté, attend le contrôle indépendant du worker puis déclenche automatiquement la confirmation technique; les suppressions, secrets et données d’authentification restent bloqués. Le niveau d’initiative (guidée, équilibrée ou étendue) indique si Luma doit demander les labels, méthodes et dates ou proposer des valeurs raisonnables. Les schémas D1 peuvent être consultés avant une tâche, un événement ou une évaluation afin d’expliquer tous les champs utiles.
+La page **Réglages de Luma** réunit l’apparence, les autorisations et le nombre de questions des parents. Elle propose quatre modes synchronisés avec le site : lecture seule, confirmation dans l’interface, confirmation orale et enregistrement direct. Même en enregistrement direct, Luma annonce d’abord l’espace consulté, attend le contrôle indépendant du worker puis déclenche automatiquement la confirmation technique; les suppressions, secrets et données d’authentification restent bloqués. Le niveau d’initiative (guidée, équilibrée ou étendue) indique si Luma doit demander les labels, méthodes et dates ou proposer des valeurs raisonnables. Les schémas D1 peuvent être consultés avant une tâche, un événement ou une évaluation afin d’expliquer tous les champs utiles.

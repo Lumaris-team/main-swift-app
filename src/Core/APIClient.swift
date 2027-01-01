@@ -136,7 +136,8 @@ final class APIClient {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        req.timeoutInterval = 30
+        // Luma can chain several reads before answering.
+        req.timeoutInterval = path.hasPrefix("api/luma/") ? 90 : 30
         return req
     }
 
@@ -242,11 +243,58 @@ final class APIClient {
         _ = try await call("api/settings/workspace", method: "DELETE", body: ["setting": setting])
     }
 
-    func lumaTurn(_ text: String, writePolicy: String = "confirm_written", initiative: String = "balanced", conversationId: String? = nil, conversationName: String? = "Luma") async throws -> [String: Any] {
+    func lumaTurn(_ text: String, writePolicy: String = "confirm_written", initiative: String = "balanced", conversationId: String? = nil, conversationName: String? = "Luma", recent: [[String: String]] = []) async throws -> [String: Any] {
         var body: [String: Any] = ["text": text, "write_policy": writePolicy, "initiative": initiative]
+        // No copy is kept by Lumaris: the app sends the last exchanges itself.
+        if !recent.isEmpty { body["recent"] = recent }
         if let conversationId { body["conversation_id"] = conversationId }
         if let conversationName { body["conversation_name"] = conversationName }
+        let first = J.dict(try await call("api/luma/turn", body: body)) ?? [:]
+        guard first["type"] as? String == "research" else { return first }
+        // First answer = what Luma wants to read; the second call reads it.
+        if let plan = first["plan"] as? [String: Any] {
+            body = ["text": text, "execute_plan": plan]
+        } else {
+            body["execute_turn_id"] = first["turn_id"] as? String ?? ""
+            body["databases"] = first["databases"] as? [String] ?? []
+            if let id = first["conversation_id"] as? String { body["conversation_id"] = id }
+            if let name = first["conversation_name"] as? String { body["conversation_name"] = name }
+        }
         return J.dict(try await call("api/luma/turn", body: body)) ?? [:]
+    }
+
+    /// Luma's voice. The short first sentences stay on the device so that they
+    /// start at once; replies are never written to disk.
+    func lumaSpeech(_ text: String) async throws -> Data {
+        let file = LumaPhrases.cacheFile(for: text)
+        if let file, let saved = try? Data(contentsOf: file) { return saved }
+        guard let response = J.dict(try await call("api/luma/speak", body: ["text": text])),
+              let encoded = response["audio"] as? String,
+              let data = Data(base64Encoded: encoded), !data.isEmpty else { throw APIError.badResponse }
+        if let file {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+        return data
+    }
+
+    func preloadLumaPhrases(parent: Bool) async {
+        for text in LumaPhrases.all(parent: parent) {
+            guard !Task.isCancelled, (try? await lumaSpeech(text)) != nil else { return }
+        }
+    }
+
+    /// Questions parents may ask Luma (student account only).
+    func lumaParentQuota() async throws -> LumaParentQuota {
+        let raw = J.dict(try await call("api/luma/parent-quota", method: "GET")) ?? [:]
+        return LumaParentQuota(limit: (raw["limit"] as? NSNumber)?.intValue,
+                               period: raw["period"] as? String == "week" ? "week" : "day",
+                               used: (raw["used"] as? NSNumber)?.intValue ?? 0)
+    }
+
+    func lumaParentQuotaPut(_ quota: LumaParentQuota) async throws {
+        let limit: Any = quota.limit.map { $0 as Any } ?? NSNull()
+        try await workspacePrefPut(setting: "luma.parent.quota", value: ["limit": limit, "period": quota.period])
     }
 
     func lumaHistory() async throws -> [[String: Any]] {
@@ -677,6 +725,49 @@ final class APIClient {
         if let inner = J.dict(resp["result"]) { return J.str(inner, "result") }
         if let s = resp["result"] as? String { return s }
         return J.str(resp, "result")
+    }
+}
+
+struct LumaParentQuota: Equatable {
+    /// nil = unlimited, 0 = Luma is off for parents.
+    var limit: Int?
+    var period: String
+    var used: Int
+}
+
+/// First sentence Luma says while she works. Same rules as `announcementFor`
+/// in the website (lib/luma-voice.js) and SharedCore/APIClient.swift.
+enum LumaPhrases {
+    static let waiting = sentence("ça")
+
+    private static let topics: [(pattern: String, mine: String, theirs: String)] = [
+        (#"\b(?:notes?|moyennes?|bulletins?|resultats?|evaluations?)\b"#, "tes notes", "les notes"),
+        (#"\b(?:devoirs?|taches?|exercices?|echeances?)\b"#, "tes devoirs", "les devoirs"),
+        (#"\b(?:planning|emploi du temps|agenda|calendrier|horaires?|semaine)\b"#, "ton planning", "le planning"),
+    ]
+    private static let longRequest = #"\b(?:compare|analyse|resume|synthese|bilan|fais le point|planifie|organise|prepare|explique[- ]moi en detail)"#
+    /// « Garde ces notes » is an order, not an analysis.
+    private static let order = #"^(?:garde|ajoute|cree|note|enregistre|rappelle|mets|modifie|supprime|marque|retiens|annule)\b"#
+
+    private static func sentence(_ subject: String) -> String { "Je vais analyser \(subject), un instant." }
+
+    /// Empty when no announcement is useful.
+    static func announcement(for text: String, parent: Bool) -> String {
+        let plain = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))
+            .replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: .whitespacesAndNewlines)
+        func matches(_ pattern: String) -> Bool { plain.range(of: pattern, options: .regularExpression) != nil }
+        guard !plain.isEmpty, !matches(order) else { return "" }
+        if let topic = topics.first(where: { matches($0.pattern) }) { return sentence(parent ? topic.theirs : topic.mine) }
+        return matches(longRequest) ? waiting : ""
+    }
+
+    static func all(parent: Bool) -> [String] { [waiting] + topics.map { sentence(parent ? $0.theirs : $0.mine) } }
+
+    static func cacheFile(for text: String) -> URL? {
+        guard all(parent: false).contains(text) || all(parent: true).contains(text),
+              let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let name = String(String.UnicodeScalarView(text.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }))
+        return caches.appendingPathComponent("luma-voice-v1", isDirectory: true).appendingPathComponent(name + ".audio")
     }
 }
 

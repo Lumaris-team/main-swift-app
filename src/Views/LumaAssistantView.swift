@@ -54,6 +54,9 @@ struct LumaAssistantView: View {
     @State private var sessionEpoch = 0
     @State private var activeRequestID: UUID?
     @State private var activeRequest: Task<Void, Never>?
+    @State private var parentQuota: LumaParentQuota?
+    @State private var parentQuotaError: String?
+    @State private var parentQuotaSave: Task<Void, Never>?
 
     private var palette: LumaPalette { LumaPalette(rawValue: paletteRaw) ?? .aurora }
 
@@ -86,7 +89,6 @@ struct LumaAssistantView: View {
                               systemImage: speechMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     }
                     if !parentReadOnly {
-                        Button { showSettings = true } label: { Label("Autorisations et initiative", systemImage: "pencil.and.outline") }
                         Button { showSettings = true } label: { Label("Réglages de Luma", systemImage: "slider.horizontal.3") }
                         Button { Task { await refreshConversations(); showConversations = true } } label: { Label("Discussions précédentes", systemImage: "clock.arrow.circlepath") }
                         Button { showLastMessage() } label: { Label("Afficher le dernier message", systemImage: "text.bubble") }
@@ -98,17 +100,12 @@ struct LumaAssistantView: View {
         }
         .confirmationDialog("Effacer toute la conversation Luma ?", isPresented: $showReset, titleVisibility: .visible) {
             Button("Effacer la conversation", role: .destructive) { Task { await resetConversation() } }
-        } message: { Text("Les messages enregistrés dans ton compte et leur mémoire sémantique seront supprimés.") }
+        } message: { Text("Cette discussion sera supprimée de la Gateway, le seul endroit où elle est gardée.") }
         .sheet(isPresented: $showSettings) { paletteSettings }
         .sheet(isPresented: $showConversations) { conversationSheet }
         .task {
             writePolicy = parentReadOnly ? "read_only" : writePolicy
-            voice.requestSpeechAudio = { text in
-                guard let response = try await store.api.call("api/luma/speak", method: "POST", body: ["text": text]) as? [String: Any],
-                      let encoded = response["audio"] as? String,
-                      let data = Data(base64Encoded: encoded) else { throw APIClient.APIError.badResponse }
-                return data
-            }
+            voice.requestSpeechAudio = { text in try await store.api.lumaSpeech(text) }
             voice.onFinalTranscript = { text in
                 if voice.silenceExpired {
                     pauseVoiceAfterSilence = true
@@ -165,7 +162,9 @@ struct LumaAssistantView: View {
                 activity.update(phase: next)
             }
             voice.onSpeechFinished = {
-                guard voiceMode, !stoppedByUser, !isLoading, !speechMuted, !pauseVoiceAfterSilence else { phase = nil; return }
+                // The announcement is over but the answer is still on its way.
+                if isLoading && !stoppedByUser { phase = .thinking; return }
+                guard voiceMode, !stoppedByUser, !speechMuted, !pauseVoiceAfterSilence else { phase = nil; return }
                 if let pending, pending.confirmationMode == "direct" {
                     autoConfirmDirect = false
                     Task { await confirm(pending, yes: true) }
@@ -198,6 +197,8 @@ struct LumaAssistantView: View {
                 autoStartConsumed = true
                 await toggleListening()
             }
+            // Saved once on the device: the first sentence then starts at once.
+            if !speechMuted { await store.api.preloadLumaPhrases(parent: parentReadOnly) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .lumaStopRequested)) { _ in
             stoppedByUser = true
@@ -318,17 +319,6 @@ struct LumaAssistantView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(speechMuted ? "Rétablir la voix de Luma" : "Couper la voix de Luma")
-                    if !parentReadOnly {
-                        Button { showSettings = true } label: {
-                            Label("Écriture", systemImage: "pencil.and.outline")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 12).frame(height: 34)
-                                .foregroundStyle(palette.colors[0])
-                                .background(AppTheme.uiPanel, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Choisir les autorisations d’écriture de Luma")
-                    }
                 }
                 if listenOnlyMode && !listenOnlyTranscript.isEmpty {
                     Text(listenOnlyTranscript)
@@ -588,12 +578,75 @@ struct LumaAssistantView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                     Link("Voix et données personnelles", destination: URL(string: "https://lumaris.fr.eu.org/security#donnees")!)
                 }
+                parentQuotaSection
             }
-            .navigationTitle("Apparence de Luma")
+            .navigationTitle("Réglages de Luma")
             .navigationBarTitleDisplayMode(.inline)
+            .task { await loadParentQuota() }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Terminé") { showSettings = false } } }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private var parentQuotaSection: some View {
+        Section {
+            if let quota = parentQuota {
+                Toggle("Limiter le nombre de questions", isOn: Binding(
+                    get: { quota.limit != nil },
+                    set: { limited in saveParentQuota { $0.limit = limited ? 10 : nil } }
+                ))
+                if let limit = quota.limit {
+                    let label: String = limit == 0 ? "Luma désactivée" : "\(limit) question\(limit == 1 ? "" : "s")"
+                    Stepper(label, value: Binding(
+                        get: { limit },
+                        set: { value in saveParentQuota { $0.limit = value } }
+                    ), in: 0...500)
+                    Picker("Période", selection: Binding(
+                        get: { quota.period },
+                        set: { value in saveParentQuota { $0.period = value } }
+                    )) {
+                        Text("Par jour").tag("day")
+                        Text("Par semaine").tag("week")
+                    }
+                }
+                Text("Déjà posées \(quota.period == "week" ? "cette semaine" : "aujourd’hui") : \(quota.used)")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if parentQuotaError == nil {
+                ProgressView()
+            }
+            if let parentQuotaError { Text(parentQuotaError).font(.footnote).foregroundStyle(.red) }
+        } header: { Text("Luma pour les parents") }
+    }
+
+    private func loadParentQuota() async {
+        do { parentQuota = try await store.api.lumaParentQuota(); parentQuotaError = nil }
+        catch { if !APIClient.isCancellation(error) { parentQuotaError = error.localizedDescription } }
+    }
+
+    /// The stepper changes quickly: only the last value is sent.
+    private func saveParentQuota(_ change: (inout LumaParentQuota) -> Void) {
+        guard var quota = parentQuota else { return }
+        let periodBefore = quota.period
+        change(&quota)
+        let periodChanged = quota.period != periodBefore
+        parentQuota = quota
+        parentQuotaSave?.cancel()
+        parentQuotaSave = Task { [quota] in
+            do { try await Task.sleep(nanoseconds: 500_000_000) } catch { return }
+            do {
+                try await store.api.lumaParentQuotaPut(quota)
+                parentQuotaError = nil
+                if periodChanged { await loadParentQuota() }
+            } catch {
+                guard !Task.isCancelled else { return }
+                await loadParentQuota()
+                parentQuotaError = "Ce réglage n’a pas été enregistré. Réessaie."
+            }
+        }
+    }
+
+    private func conversationTitle(_ id: String) -> String {
+        conversations.first { $0["id"] as? String == id }?["name"] as? String ?? "Luma"
     }
 
     private var conversationSheet: some View {
@@ -658,6 +711,7 @@ struct LumaAssistantView: View {
         do {
             let result = try await store.api.lumaConversation(id)
             conversationId = result["conversation_id"] as? String ?? id
+            conversationName = conversationTitle(id)
             messages = (result["messages"] as? [[String: Any]] ?? []).compactMap { row in
                 guard row["show"] as? Bool != false, let role = row["role"] as? String, let text = row["text"] as? String else { return nil }
                 return LumaMessage(role: role, text: text)
@@ -697,6 +751,7 @@ struct LumaAssistantView: View {
                let id = latest["id"] as? String {
                 let result = try await store.api.lumaConversation(id)
                 conversationId = result["conversation_id"] as? String ?? id
+                conversationName = conversationTitle(id)
                 messages = (result["messages"] as? [[String: Any]] ?? []).compactMap { row in
                     guard row["show"] as? Bool != false, let role = row["role"] as? String, let text = row["text"] as? String else { return nil }
                     return LumaMessage(id: UUID().uuidString, role: role, text: text)
@@ -845,11 +900,20 @@ struct LumaAssistantView: View {
         let requestEpoch = sessionEpoch
         let requestID = UUID()
         activeRequestID = requestID
+        let recent: [[String: String]] = parentReadOnly ? [] : messages.suffix(8).map { ["role": $0.role, "text": String($0.text.prefix(600))] }
         messages.append(LumaMessage(role: "user", text: text))
         if !fromVoice { draft = "" }
         isLoading = true; error = nil; phase = .thinking; statusText = nil
         if fromVoice { activity.update(phase: .thinking) }
-        if voiceMode && !speechMuted { voice.speak("Je réfléchis.") }
+        // First sentence, spoken while the request is already running.
+        let announcement = LumaPhrases.announcement(for: text, parent: parentReadOnly)
+        if voiceMode && !speechMuted && !announcement.isEmpty { voice.speak(announcement, isAnnouncement: true) }
+        let waiting = Task {
+            do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return }
+            guard activeRequestID == requestID, isLoading, announcement.isEmpty, voiceMode, !speechMuted else { return }
+            voice.speak(LumaPhrases.waiting, isAnnouncement: true)
+        }
+        defer { waiting.cancel() }
         defer {
             if activeRequestID == requestID {
                 activeRequestID = nil
@@ -871,20 +935,12 @@ struct LumaAssistantView: View {
             }
         }
         do {
-            let result = try await store.api.lumaTurn(text, writePolicy: writePolicy, initiative: initiative, conversationId: conversationId, conversationName: conversationName)
+            let result = try await store.api.lumaTurn(text, writePolicy: writePolicy, initiative: initiative, conversationId: conversationId, conversationName: conversationName, recent: recent)
             guard requestEpoch == sessionEpoch, !stoppedByUser else { return }
+            waiting.cancel()
+            voice.dropPendingAnnouncements()
             conversationId = result["conversation_id"] as? String ?? conversationId
             conversationName = result["conversation_name"] as? String ?? conversationName
-            let events = result["events"] as? [[String: Any]] ?? []
-            for event in events {
-                let phaseName = event["phase"] as? String ?? "analyse"
-                phase = phaseName == "lecture" ? .thinking : .thinking
-                if let line = event["text"] as? String {
-                    statusText = line
-                    if voiceMode && !speechMuted { voice.speak(line) }
-                }
-                activity.update(phase: .thinking)
-            }
             let reply = result["text"] as? String ?? "Je n’ai pas pu répondre pour le moment."
             statusText = nil
             let showReply = result["show"] as? Bool != false
@@ -912,6 +968,7 @@ struct LumaAssistantView: View {
             }
         } catch {
             guard requestEpoch == sessionEpoch, !stoppedByUser else { return }
+            voice.dropPendingAnnouncements()
             self.error = error.localizedDescription
             phase = nil; statusText = nil
             activity.stop()
