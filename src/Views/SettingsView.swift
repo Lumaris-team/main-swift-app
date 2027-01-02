@@ -146,6 +146,9 @@ struct SettingsView: View {
     @State private var edPauseChoice = "manual"
     @State private var edPauseBusy = false
     @State private var edPauseMessage: String?
+    @State private var edTestRefreshBusy = false
+    @State private var edTestRefreshAwaitingQCM = false
+    @State private var edTestRefreshMessage: String?
 
     @State private var backgroundType = "gradient"
     @State private var gradientStyle = "diffuse"
@@ -1387,10 +1390,56 @@ struct SettingsView: View {
                     Text(o.label).tag(o.hours)
                 }
             }
+            Button {
+                Task { await testEDRefresh() }
+            } label: {
+                Label(edTestRefreshBusy ? "Test d’actualisation…" : "Tester l’actualisation",
+                      systemImage: edTestRefreshBusy ? "arrow.triangle.2.circlepath" : "arrow.clockwise.circle")
+            }
+            .disabled(edTestRefreshBusy)
+            if let edTestRefreshMessage {
+                Text(edTestRefreshMessage)
+                    .font(.caption)
+                    .foregroundStyle(edTestRefreshMessage.hasPrefix("Actualisation") ? Color.secondary : Color.orange)
+            }
         } header: {
             Text("ÉcoleDirecte")
         } footer: {
             Text("La pause empêche les connexions, actualisations et accès directs aux fichiers ÉcoleDirecte depuis Lumaris. Les données déjà synchronisées dans les D1 restent lisibles. Si tu as enregistré tes identifiants, l’actualisation de fond reprend après réactivation. iOS décide du moment exact de chaque passage planifié ; l’intervalle choisi est un minimum.")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .edSessionRefreshed)) { _ in
+            guard edTestRefreshAwaitingQCM else { return }
+            edTestRefreshAwaitingQCM = false
+            Task {
+                await store.loadAll()
+                edTestRefreshMessage = EDSessionKeeper.shared.lastWarning ?? "Actualisation test terminée."
+                edTestRefreshBusy = false
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .edAutoLoginFailed)) { _ in
+            guard edTestRefreshAwaitingQCM else { return }
+            edTestRefreshAwaitingQCM = false
+            edTestRefreshMessage = EDSessionKeeper.shared.lastError ?? "Le test d’actualisation a échoué."
+            edTestRefreshBusy = false
+        }
+    }
+
+    private func testEDRefresh() async {
+        edTestRefreshBusy = true
+        edTestRefreshAwaitingQCM = false
+        edTestRefreshMessage = nil
+        let keeper = EDSessionKeeper.shared
+        switch await keeper.refreshNow(api: store.api) {
+        case .done:
+            await store.loadAll()
+            edTestRefreshMessage = keeper.lastWarning ?? "Actualisation test terminée."
+            edTestRefreshBusy = false
+        case .needsQCM:
+            edTestRefreshAwaitingQCM = true
+            edTestRefreshMessage = "Réponds au contrôle ÉcoleDirecte pour terminer l’actualisation."
+        case .failed, .skipped:
+            edTestRefreshMessage = keeper.lastError ?? "Le test d’actualisation a échoué."
+            edTestRefreshBusy = false
         }
     }
 

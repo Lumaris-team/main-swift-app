@@ -197,27 +197,6 @@ final class APIClient {
         return J.dict(try await call("api/luma/turn", body: body)) ?? [:]
     }
 
-    /// Luma's voice. The short first sentences stay on the device so that they
-    /// start at once; replies are never written to disk.
-    func lumaSpeech(_ text: String) async throws -> Data {
-        let file = LumaPhrases.cacheFile(for: text)
-        if let file, let saved = try? Data(contentsOf: file) { return saved }
-        guard let response = J.dict(try await call("api/luma/speak", body: ["text": text])),
-              let encoded = response["audio"] as? String,
-              let data = Data(base64Encoded: encoded), !data.isEmpty else { throw APIError.badResponse }
-        if let file {
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: file, options: .atomic)
-        }
-        return data
-    }
-
-    func preloadLumaPhrases(parent: Bool) async {
-        for text in LumaPhrases.all(parent: parent) {
-            guard !Task.isCancelled, (try? await lumaSpeech(text)) != nil else { return }
-        }
-    }
-
     /// Questions parents may ask Luma (student account only).
     func lumaParentQuota() async throws -> LumaParentQuota {
         let raw = J.dict(try await call("api/luma/parent-quota", method: "GET")) ?? [:]
@@ -442,12 +421,4 @@ enum LumaPhrases {
         return matches(longRequest) ? waiting : ""
     }
 
-    static func all(parent: Bool) -> [String] { [waiting] + topics.map { sentence(parent ? $0.theirs : $0.mine) } }
-
-    static func cacheFile(for text: String) -> URL? {
-        guard all(parent: false).contains(text) || all(parent: true).contains(text),
-              let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let name = String(String.UnicodeScalarView(text.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }))
-        return caches.appendingPathComponent("luma-voice-v1", isDirectory: true).appendingPathComponent(name + ".audio")
-    }
 }

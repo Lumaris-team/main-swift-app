@@ -8,9 +8,9 @@ function dispatch(name, detail) {
   window.dispatchEvent(new CustomEvent(name, { detail: JSON.stringify(detail) }));
 }
 
-function publishExtensionInfo() {
+function publishExtensionInfo(challenge = "") {
   document.documentElement.dataset.lumarisEdConnect = JSON.stringify(extensionInfo);
-  dispatch("lumaris-ed-connect-ready", extensionInfo);
+  dispatch("lumaris-ed-connect-ready", challenge ? { ...extensionInfo, challenge } : extensionInfo);
 }
 
 if (document.documentElement) publishExtensionInfo();
@@ -19,6 +19,15 @@ else new MutationObserver((_, observer) => {
   observer.disconnect();
   publishExtensionInfo();
 }).observe(document, { childList: true, subtree: true });
+
+// Vérification active demandée par la page de connexion. Le défi prouve que
+// ce content script Safari répond dans l’onglet courant et évite un ancien
+// marqueur DOM resté après la désactivation de l’extension.
+window.addEventListener("lumaris-ed-connect-ping", (event) => {
+  const challenge = typeof event.detail === "string" ? event.detail : "";
+  if (!challenge || challenge.length > 128) return;
+  publishExtensionInfo(challenge);
+});
 
 function readDetail(event) {
   try { return typeof event.detail === "string" ? JSON.parse(event.detail) : null; } catch { return null; }

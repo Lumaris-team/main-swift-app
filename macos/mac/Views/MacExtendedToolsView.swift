@@ -266,7 +266,7 @@ struct MacPomodoroView: View {
                 Text("Pause · 5 min").tag(true)
             }
             .pickerStyle(.segmented).frame(maxWidth: 460)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+            TimelineView(PeriodicTimelineSchedule(from: .now, by: 1)) { (context: TimelineViewDefaultContext) in
                 let seconds = Int(ceil(left(at: context.date)))
                 VStack(spacing: 16) {
                     ZStack {
@@ -281,7 +281,7 @@ struct MacPomodoroView: View {
                     Text(seconds == 0 ? (isBreak ? "Pause terminée" : "Séance terminée") : (isBreak ? "Respire et éloigne-toi de l’écran." : "Une tâche, une séance, sans distraction."))
                         .font(.title3).foregroundStyle(.secondary)
                     HStack(spacing: 10) {
-                        Button(deadline > 0 ? "Suspendre" : (seconds < duration ? "Reprendre" : "Démarrer")) { toggle(at: context.date) }
+                        Button(deadline > 0 ? "Suspendre" : (Double(seconds) < duration ? "Reprendre" : "Démarrer")) { toggle(at: context.date) }
                             .buttonStyle(.borderedProminent).controlSize(.large)
                         Button("Réinitialiser") { reset(); syncWidget() }.buttonStyle(.bordered).controlSize(.large)
                     }
@@ -1263,7 +1263,7 @@ private struct MacGraphCanvas: View {
                 if document.xmin <= 0 && document.xmax >= 0 { var p = Path(); let x = map(0,0).x; p.move(to: CGPoint(x:x,y:rect.minY)); p.addLine(to: CGPoint(x:x,y:rect.maxY)); context.stroke(p, with: .color(.secondary.opacity(0.7)), lineWidth: 1) }
             }
             context.drawLayer { layer in
-                layer.clip(to: rect)
+                layer.clip(to: Path(rect))
                 let samples = 720
                 for series in document.series where series.visible {
                     let points = graphPoints(series, document: document, count: samples)

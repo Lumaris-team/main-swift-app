@@ -24,6 +24,10 @@ final class WorkspaceStore: ObservableObject {
 
     static let tableOrder = ["tasks", "repeat_tasks", "events", "repeat_events", "trash_tasks", "trash_events"]
 
+    /// The macOS workspace currently has no per-field visibility preference;
+    /// keep the shared task editor fully visible until it exposes that setting.
+    func taskFieldIsVisible(_ key: String) -> Bool { true }
+
     /// Populate the store from the on-disk mirror so the app works fully
     /// offline; the network refresh in loadAll() overwrites it.
     private func hydrateFromMirror() {

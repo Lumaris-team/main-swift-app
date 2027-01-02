@@ -17,9 +17,8 @@ final class LumaVoiceEngine: NSObject, ObservableObject {
     var onVoiceActivity: ((Bool) -> Void)?
 
     private let audioEngine = AVAudioEngine()
+    private let speechSynthesizer = AVSpeechSynthesizer()
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "fr-FR"))
-    var requestSpeechAudio: ((String) async throws -> Data)?
-    private var speechPlayer: AVAudioPlayer?
     private var speechQueue: [SpeechClip] = []
     private var currentClip: SpeechClip?
     private var speechGeneration = 0
@@ -33,12 +32,12 @@ final class LumaVoiceEngine: NSObject, ObservableObject {
     private var lastVoiceActivity = 0.0
     private var lastSilenceArm = 0.0
 
-    /// A sentence whose audio is requested as soon as it is queued: the answer
-    /// is being prepared while the first sentence is still heard.
+    /// Text is synthesized locally by AVSpeechSynthesizer; no speech request
+    /// or audio cache is sent to the worker.
     private struct SpeechClip {
         let id = UUID()
         let isAnnouncement: Bool
-        let audio: Task<Data, Error>
+        let text: String
     }
 
     override init() {
@@ -165,8 +164,8 @@ final class LumaVoiceEngine: NSObject, ObservableObject {
 
     func speak(_ text: String, isAnnouncement: Bool = false) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, let requestSpeechAudio else { onSpeechFinished?(); return }
-        speechQueue.append(SpeechClip(isAnnouncement: isAnnouncement, audio: Task { try await requestSpeechAudio(clean) }))
+        guard !clean.isEmpty else { onSpeechFinished?(); return }
+        speechQueue.append(SpeechClip(isAnnouncement: isAnnouncement, text: clean))
         guard !speechPlaybackRunning else { return }
         speechPlaybackRunning = true
         isSpeaking = true
@@ -178,29 +177,22 @@ final class LumaVoiceEngine: NSObject, ObservableObject {
         while generation == speechGeneration, !speechQueue.isEmpty {
             let clip = speechQueue.removeFirst()
             currentClip = clip
-            do {
-                let data = try await clip.audio.value
-                guard generation == speechGeneration else { return }
-                await ensureSpeechAudioSession()
-                guard generation == speechGeneration else { return }
-                // Dropped while its audio was arriving.
-                guard currentClip?.id == clip.id else { continue }
-                let player = try AVAudioPlayer(data: data)
-                speechPlayer = player
-                player.prepareToPlay()
-                guard player.play() else { throw APIClient.APIError.badResponse }
-                while generation == speechGeneration, player.isPlaying {
-                    try await Task.sleep(nanoseconds: 40_000_000)
-                }
-            } catch {
-                // The reply stays on screen: no other voice replaces this one.
-                guard generation == speechGeneration else { return }
+            guard currentClip?.id == clip.id else { continue }
+            await ensureSpeechAudioSession()
+            guard generation == speechGeneration else { return }
+            // An answer may have made this announcement obsolete while the
+            // audio session was switching back from the microphone.
+            guard currentClip?.id == clip.id else { continue }
+            let utterance = AVSpeechUtterance(string: LumaSpeechText.prepare(clip.text))
+            utterance.voice = LumaSpeechText.preferredFrenchVoice()
+            utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.94
+            speechSynthesizer.speak(utterance)
+            while generation == speechGeneration, speechSynthesizer.isSpeaking {
+                try? await Task.sleep(nanoseconds: 40_000_000)
             }
-            speechPlayer = nil
         }
         guard generation == speechGeneration else { return }
         currentClip = nil
-        speechPlayer = nil
         speechPlaybackRunning = false
         isSpeaking = false
         onSpeechFinished?()
@@ -208,22 +200,17 @@ final class LumaVoiceEngine: NSObject, ObservableObject {
 
     /// The answer is ready: an announcement that is not being heard yet is useless.
     func dropPendingAnnouncements() {
-        speechQueue.filter(\.isAnnouncement).forEach { $0.audio.cancel() }
         speechQueue.removeAll(where: \.isAnnouncement)
-        if let clip = currentClip, clip.isAnnouncement, speechPlayer == nil {
+        if let clip = currentClip, clip.isAnnouncement, !speechSynthesizer.isSpeaking {
             currentClip = nil
-            clip.audio.cancel()
         }
     }
 
     func stopSpeaking() {
         speechGeneration += 1
-        speechQueue.forEach { $0.audio.cancel() }
-        currentClip?.audio.cancel()
         currentClip = nil
         speechQueue.removeAll()
-        speechPlayer?.stop()
-        speechPlayer = nil
+        speechSynthesizer.stopSpeaking(at: .immediate)
         speechPlaybackRunning = false
         isSpeaking = false
     }

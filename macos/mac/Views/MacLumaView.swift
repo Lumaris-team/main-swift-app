@@ -4,23 +4,23 @@ import AVFoundation
 @MainActor
 private final class MacLumaSpeech: ObservableObject {
     @Published var muted = false
-    var requestSpeechAudio: ((String) async throws -> Data)?
-    private var player: AVAudioPlayer?
+    private let synthesizer = AVSpeechSynthesizer()
     private var queue: [Clip] = []
     private var currentClip: Clip?
     private var generation = 0
     private var running = false
 
-    /// The audio is requested as soon as the sentence is queued.
+    /// Text is spoken by the local system voice; no audio request is made.
     private struct Clip {
         let id = UUID()
         let isAnnouncement: Bool
-        let audio: Task<Data, Error>
+        let text: String
     }
 
     func speak(_ text: String, isAnnouncement: Bool = false) {
-        guard !muted, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let requestSpeechAudio else { return }
-        queue.append(Clip(isAnnouncement: isAnnouncement, audio: Task { try await requestSpeechAudio(text) }))
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !muted, !clean.isEmpty else { return }
+        queue.append(Clip(isAnnouncement: isAnnouncement, text: clean))
         guard !running else { return }
         running = true
         let current = generation
@@ -31,46 +31,31 @@ private final class MacLumaSpeech: ObservableObject {
         while current == generation, !queue.isEmpty {
             let clip = queue.removeFirst()
             currentClip = clip
-            do {
-                let data = try await clip.audio.value
-                guard current == generation else { return }
-                // Dropped while its audio was arriving.
-                guard currentClip?.id == clip.id else { continue }
-                let audio = try AVAudioPlayer(data: data)
-                player = audio
-                audio.prepareToPlay()
-                guard audio.play() else { throw APIClient.APIError.badResponse }
-                while current == generation, audio.isPlaying { try await Task.sleep(nanoseconds: 40_000_000) }
-            } catch {
-                // The reply stays on screen: no other voice replaces this one.
-                guard current == generation else { return }
-            }
-            player = nil
+            guard currentClip?.id == clip.id else { continue }
+            let utterance = AVSpeechUtterance(string: LumaSpeechText.prepare(clip.text))
+            utterance.voice = LumaSpeechText.preferredFrenchVoice()
+            utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.94
+            synthesizer.speak(utterance)
+            while current == generation, synthesizer.isSpeaking { try? await Task.sleep(nanoseconds: 40_000_000) }
         }
         guard current == generation else { return }
         currentClip = nil
-        player = nil
         running = false
     }
 
     /// The answer is ready: an announcement that is not being heard yet is useless.
     func dropPendingAnnouncements() {
-        queue.filter(\.isAnnouncement).forEach { $0.audio.cancel() }
         queue.removeAll(where: \.isAnnouncement)
-        if let clip = currentClip, clip.isAnnouncement, player == nil {
+        if let clip = currentClip, clip.isAnnouncement, !synthesizer.isSpeaking {
             currentClip = nil
-            clip.audio.cancel()
         }
     }
 
     func stop() {
         generation += 1
-        queue.forEach { $0.audio.cancel() }
-        currentClip?.audio.cancel()
         currentClip = nil
         queue.removeAll()
-        player?.stop()
-        player = nil
+        synthesizer.stopSpeaking(at: .immediate)
         running = false
     }
 }
@@ -187,11 +172,8 @@ struct MacLumaView: View {
         }
         .background { store.theme.backgroundView() }
         .task {
-            speech.requestSpeechAudio = { text in try await store.api.lumaSpeech(text) }
             await load()
             if !parentReadOnly { parentQuota = try? await store.api.lumaParentQuota() }
-            // Saved once on the device: the first sentence then starts at once.
-            if !speech.muted { await store.api.preloadLumaPhrases(parent: parentReadOnly) }
         }
         .sheet(isPresented: $showConversations) { conversationSheet }
     }

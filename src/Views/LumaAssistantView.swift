@@ -43,6 +43,7 @@ struct LumaAssistantView: View {
     @State private var stoppedByUser = false
     @State private var pauseVoiceAfterSilence = false
     @State private var listenOnlyMode = false
+    @State private var voiceMicPaused = false
     @State private var writePolicy = "confirm_written"
     @State private var initiative = "balanced"
     @State private var voiceConfirmationPrompted = false
@@ -105,10 +106,10 @@ struct LumaAssistantView: View {
         .sheet(isPresented: $showConversations) { conversationSheet }
         .task {
             writePolicy = parentReadOnly ? "read_only" : writePolicy
-            voice.requestSpeechAudio = { text in try await store.api.lumaSpeech(text) }
             voice.onFinalTranscript = { text in
                 if voice.silenceExpired {
                     pauseVoiceAfterSilence = true
+                    voiceMicPaused = true
                     if listenOnlyMode {
                         lockedTranscript = [lockedTranscript, text].filter { !$0.isEmpty }.joined(separator: " ")
                         statusText = "MIC EN PAUSE · TOUCHE POUR REPRENDRE"
@@ -141,6 +142,7 @@ struct LumaAssistantView: View {
             voice.onRecognitionFailure = { message in
                 if listenOnlyMode && message.hasPrefix("Micro en pause après 20 secondes") {
                     error = nil
+                    voiceMicPaused = true
                     statusText = "MIC EN PAUSE · TOUCHE POUR REPRENDRE"
                     phase = nil
                     activity.stop()
@@ -197,8 +199,6 @@ struct LumaAssistantView: View {
                 autoStartConsumed = true
                 await toggleListening()
             }
-            // Saved once on the device: the first sentence then starts at once.
-            if !speechMuted { await store.api.preloadLumaPhrases(parent: parentReadOnly) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .lumaStopRequested)) { _ in
             stoppedByUser = true
@@ -211,6 +211,7 @@ struct LumaAssistantView: View {
             phase = nil
             statusText = nil
             listenOnlyMode = false
+            voiceMicPaused = false
             lockedTranscript = ""
         }
         .onDisappear {
@@ -222,6 +223,7 @@ struct LumaAssistantView: View {
             voice.stopAll()
             activity.stop()
             listenOnlyMode = false
+            voiceMicPaused = false
             lockedTranscript = ""
         }
         .background { store.theme.backgroundView() }
@@ -257,7 +259,7 @@ struct LumaAssistantView: View {
         GeometryReader { geometry in
             VStack(spacing: 6) {
                 Spacer(minLength: 0)
-                Button {} label: {
+                Button { toggleGalaxy() } label: {
                     LumaGalaxy(palette: palette, phase: phase ?? .listening, voiceLevel: voice.inputLevel)
                         .frame(width: min(geometry.size.width - 12, geometry.size.height * 1.28),
                                height: min(geometry.size.height * 0.62, geometry.size.width * 0.94))
@@ -265,7 +267,9 @@ struct LumaAssistantView: View {
                         .offset(y: isGalaxyPressed ? 2 : 0)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Galaxie de Luma")
+                .accessibilityLabel(galaxyAccessibilityLabel)
+                .accessibilityValue(listenOnlyMode ? "Écoute seule activée" : voice.isListening ? "Micro ouvert" : voice.isSpeaking ? "Luma parle" : "Micro en pause")
+                .accessibilityAddTraits(listenOnlyMode ? .isSelected : [])
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { _ in
@@ -356,14 +360,16 @@ struct LumaAssistantView: View {
 
     private var hero: some View {
         VStack(spacing: 10) {
-            Button {} label: {
+            Button { toggleGalaxy() } label: {
                 LumaGalaxy(palette: palette, phase: phase ?? .listening)
                     .frame(width: 174, height: 136)
                     .scaleEffect(isGalaxyPressed ? 0.976 : 1)
                     .offset(y: isGalaxyPressed ? 2 : 0)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Galaxie de Luma")
+            .accessibilityLabel(galaxyAccessibilityLabel)
+            .accessibilityValue(listenOnlyMode ? "Écoute seule activée" : voice.isListening ? "Micro ouvert" : voice.isSpeaking ? "Luma parle" : "Micro en pause")
+            .accessibilityAddTraits(listenOnlyMode ? .isSelected : [])
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
@@ -404,7 +410,15 @@ struct LumaAssistantView: View {
         if voice.isListening { return voice.isVoiceActive ? "Je t’entends" : "Je t’écoute" }
         if isLoading { return "Je réfléchis" }
         if phase == .speaking { return voice.isSpeaking ? "Je te réponds" : "Luma a répondu" }
+        if voiceMicPaused { return "Micro en pause · touche la galaxie" }
         return "Prête quand tu veux"
+    }
+
+    private var galaxyAccessibilityLabel: String {
+        if listenOnlyMode { return "Déverrouiller et envoyer la phrase" }
+        if voice.isListening { return voice.transcript.isEmpty ? "Mettre le micro en pause" : "Terminer et envoyer la phrase" }
+        if voice.isSpeaking { return "Interrompre Luma et reprendre l’écoute" }
+        return voiceMode ? "Reprendre le micro" : "Passer à l’assistant vocal"
     }
 
     private var listenOnlyTranscript: String {
@@ -791,6 +805,7 @@ struct LumaAssistantView: View {
             return
         }
         pauseVoiceAfterSilence = false
+        voiceMicPaused = false
         stoppedByUser = false
         sessionEpoch += 1
         voice.stopAll()
@@ -807,6 +822,7 @@ struct LumaAssistantView: View {
     private func startListeningForCurrentMode() async {
         guard voiceMode, !stoppedByUser, !isLoading else { return }
         pauseVoiceAfterSilence = false
+        voiceMicPaused = false
         hideLiveReply()
         if voice.isSpeaking { voice.stopSpeaking() }
         if !voice.isListening { await voice.startListening() }
@@ -822,6 +838,7 @@ struct LumaAssistantView: View {
     private func toggleListenOnly() {
         if !voiceMode { voiceMode = true }
         pauseVoiceAfterSilence = false
+        voiceMicPaused = false
         stoppedByUser = false
         if listenOnlyMode {
             let current = voice.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -843,6 +860,7 @@ struct LumaAssistantView: View {
         listenOnlyMode = true
         lockedTranscript = ""
         error = nil
+        if voice.isSpeaking { voice.stopSpeaking() }
         if isLoading {
             sessionEpoch += 1
             activeRequest?.cancel()
@@ -858,6 +876,44 @@ struct LumaAssistantView: View {
             voice.stopAll()
             Task { await startListeningForCurrentMode() }
         }
+    }
+
+    /// The lock and the galaxy share the same listening state. The galaxy
+    /// pauses/resumes the microphone when unlocked and unlocks/submits the
+    /// buffered sentence when listen-only mode is active.
+    private func toggleGalaxy() {
+        guard historyLoaded, !isLoading else { return }
+        if !voiceMode {
+            voiceMode = true
+            voiceMicPaused = false
+            Task { await startListeningForCurrentMode() }
+            return
+        }
+        if listenOnlyMode {
+            toggleListenOnly()
+            return
+        }
+        stoppedByUser = false
+        pauseVoiceAfterSilence = false
+        if voice.isSpeaking {
+            voice.stopSpeaking()
+            phase = nil
+            if pending == nil { Task { await startListeningForCurrentMode() } }
+            return
+        }
+        if voice.isListening {
+            if !voice.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                voice.finishListening()
+            } else {
+                voice.stopListening(cancel: true)
+                voiceMicPaused = true
+                phase = nil
+                activity.stop()
+            }
+            return
+        }
+        voiceMicPaused = false
+        Task { await startListeningForCurrentMode() }
     }
 
     private func toggleMute() {
